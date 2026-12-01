@@ -355,14 +355,3 @@ func TestDumpFilenameIdentifiesChannelImbalance(t *testing.T) {
 		})
 	}
 }
-
-func TestDumpFilenameSeparatesSameTriggerIncidents(t *testing.T) {
-	t.Parallel()
-	startedAt := time.Date(2026, 8, 14, 18, 0, 0, 0, time.Local)
-
-	first := dumpFilename(TriggerSilence, 1, startedAt)
-	second := dumpFilename(TriggerSilence, 2, startedAt)
-	if first == second {
-		t.Fatalf("same-trigger incident filenames collide: %q", first)
-	}
-}

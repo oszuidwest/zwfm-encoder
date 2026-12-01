@@ -92,75 +92,7 @@ func TestMalformedMediaIsDropped(t *testing.T) {
 	}
 }
 
-func TestMediaReordering(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	var output bytes.Buffer
-	processor := newMediaProcessor(16, &output)
-	packets := []struct {
-		position uint32
-		value    byte
-	}{
-		{position: 0, value: 1},
-		{position: 2, value: 3},
-		{position: 1, value: 2},
-	}
-	for _, packet := range packets {
-		if _, err := processor.receive(samplePacket(packet.position, packet.value), now); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := append(sampleOutput(1), sampleOutput(2)...)
-	want = append(want, sampleOutput(3)...)
-	if !bytes.Equal(output.Bytes(), want) {
-		t.Fatalf("output = %x, want %x", output.Bytes(), want)
-	}
-}
-
-func TestMediaGapFilling(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	var output bytes.Buffer
-	processor := newMediaProcessor(16, &output)
-	if _, err := processor.receive(samplePacket(0, 1), now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := processor.receive(samplePacket(2, 3), now); err != nil {
-		t.Fatal(err)
-	}
-	if err := processor.advance(now.Add(gapWait)); err != nil {
-		t.Fatal(err)
-	}
-	want := append(sampleOutput(1), []byte{0, 0, 0, 0}...)
-	want = append(want, sampleOutput(3)...)
-	if !bytes.Equal(output.Bytes(), want) {
-		t.Fatalf("output = %x, want %x", output.Bytes(), want)
-	}
-}
-
-func TestMediaGapTimerSurvivesForwardProgress(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	var output bytes.Buffer
-	processor := newMediaProcessor(16, &output)
-	if _, err := processor.receive(samplePacket(0, 1), now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := processor.receive(samplePacket(3, 4), now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := processor.receive(samplePacket(1, 2), now.Add(gapWait)); err != nil {
-		t.Fatal(err)
-	}
-	want := append(sampleOutput(1), sampleOutput(2)...)
-	want = append(want, []byte{0, 0, 0, 0}...)
-	want = append(want, sampleOutput(4)...)
-	if !bytes.Equal(output.Bytes(), want) {
-		t.Fatalf("output = %x, want %x", output.Bytes(), want)
-	}
-}
-
-func TestMediaGapTimerFollowsLongestWaitingPacket(t *testing.T) {
+func TestMediaProcessorOutput(t *testing.T) {
 	t.Parallel()
 	const packetFrames = 32
 	packet := func(index uint32, value byte) []byte {
@@ -185,11 +117,52 @@ func TestMediaGapTimerFollowsLongestWaitingPacket(t *testing.T) {
 		bytes.Repeat(sampleOutput(2), packetFrames), silence,
 		bytes.Repeat(sampleOutput(3), packetFrames),
 	)
+	oneFrameSilence := []byte{0, 0, 0, 0}
 	tests := []struct {
 		name  string
 		steps []step
 		want  []byte // nil when only the bounds matter
+		// requireValid: every receive must report the datagram valid. Rows
+		// without it only require receive to return no error.
+		requireValid bool
 	}{
+		{
+			name: "reordered packet is put back in place",
+			steps: []step{
+				{0, samplePacket(0, 1)},
+				{0, samplePacket(2, 3)},
+				{0, samplePacket(1, 2)},
+			},
+			want: slices.Concat(sampleOutput(1), sampleOutput(2), sampleOutput(3)),
+		},
+		{
+			name: "gap is filled with silence after the wait",
+			steps: []step{
+				{0, samplePacket(0, 1)},
+				{0, samplePacket(2, 3)},
+				{gapWait, nil},
+			},
+			want: slices.Concat(sampleOutput(1), oneFrameSilence, sampleOutput(3)),
+		},
+		{
+			name: "gap timer survives forward progress",
+			steps: []step{
+				{0, samplePacket(0, 1)},
+				{0, samplePacket(3, 4)},
+				{gapWait, samplePacket(1, 2)},
+			},
+			want: slices.Concat(sampleOutput(1), sampleOutput(2), oneFrameSilence, sampleOutput(4)),
+		},
+		{
+			name: "overlapping frames are discarded",
+			steps: []step{
+				{0, twoFramePacket(0, 1, 2)},
+				{0, samplePacket(1, 9)},
+				{0, samplePacket(3, 9)},
+				{0, twoFramePacket(2, 3, 4)},
+			},
+			want: slices.Concat(sampleOutput(1), sampleOutput(2), sampleOutput(3), sampleOutput(4)),
+		},
 		{
 			name: "burst keeps the reordered packet",
 			steps: []step{
@@ -200,7 +173,8 @@ func TestMediaGapTimerFollowsLongestWaitingPacket(t *testing.T) {
 				{4200 * time.Microsecond, nil},
 				{4500 * time.Microsecond, packet(3, 4)},
 			},
-			want: burstOutput,
+			want:         burstOutput,
+			requireValid: true,
 		},
 		{
 			name: "oldest arrival decides, not the lowest position",
@@ -210,9 +184,10 @@ func TestMediaGapTimerFollowsLongestWaitingPacket(t *testing.T) {
 				{3 * time.Millisecond, packet(2, 2)},
 				{5 * time.Millisecond, nil},
 			},
-			want: oldestArrivalOutput,
+			want:         oldestArrivalOutput,
+			requireValid: true,
 		},
-		{name: "sustained loss stays bounded", steps: everySecondLost},
+		{name: "sustained loss stays bounded", steps: everySecondLost, requireValid: true},
 	}
 	const gapFrames = int(gapWait * sampleRate / time.Second)
 	for _, test := range tests {
@@ -227,7 +202,7 @@ func TestMediaGapTimerFollowsLongestWaitingPacket(t *testing.T) {
 					if err := processor.advance(now); err != nil {
 						t.Fatal(err)
 					}
-				} else if valid, err := processor.receive(step.datagram, now); err != nil || !valid {
+				} else if valid, err := processor.receive(step.datagram, now); err != nil || (test.requireValid && !valid) {
 					t.Fatalf("receive at %v = (%t, %v), want (true, nil)", step.at, valid, err)
 				}
 				lag := int(step.at*sampleRate/time.Second) - output.Len()/outputFrameSize
@@ -249,36 +224,12 @@ func TestMediaRejectsGapLargerThanOneSecond(t *testing.T) {
 	if _, err := processor.receive(samplePacket(0, 1), now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := processor.receive(samplePacket(maximumGapInFrames+2, 2), now); err != nil {
+	// One second is 48000 frames at 48 kHz; position 48002 leaves 48001 missing.
+	if _, err := processor.receive(samplePacket(48000+2, 2), now); err != nil {
 		t.Fatal(err)
 	}
 	if err := processor.advance(now.Add(gapWait)); err == nil {
 		t.Fatal("gap larger than one second did not fail")
-	}
-}
-
-func TestMediaOverlapDiscarding(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	var output bytes.Buffer
-	processor := newMediaProcessor(16, &output)
-	if _, err := processor.receive(twoFramePacket(0, 1, 2), now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := processor.receive(samplePacket(1, 9), now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := processor.receive(samplePacket(3, 9), now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := processor.receive(twoFramePacket(2, 3, 4), now); err != nil {
-		t.Fatal(err)
-	}
-	want := append(sampleOutput(1), sampleOutput(2)...)
-	want = append(want, sampleOutput(3)...)
-	want = append(want, sampleOutput(4)...)
-	if !bytes.Equal(output.Bytes(), want) {
-		t.Fatalf("output = %x, want %x", output.Bytes(), want)
 	}
 }
 

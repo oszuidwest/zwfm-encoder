@@ -163,49 +163,49 @@ func runStorageSamples(t *testing.T, total uint64, samples []uint64) (callbacks,
 	return callbacks, low, restored
 }
 
-func TestStorageOscillatingAroundThresholdAlertsOnce(t *testing.T) {
-	t.Parallel()
-	var samples []uint64
-	for i := range 10 { // 4 MiB either side of the 1 GiB threshold.
-		samples = append(samples, 1<<30-4<<20+uint64(i%2)*8<<20)
-	}
-	callbacks, low, restored := runStorageSamples(t, 16<<30, samples)
-	if callbacks != 1 || low != 1 || restored != 0 {
-		t.Fatalf("callbacks=%d low=%d restored=%d, want one low alert", callbacks, low, restored)
-	}
-}
-
-func TestStorageRelativeRecoveryMarginRecovers(t *testing.T) {
-	t.Parallel()
-	// 100 GiB: a 5 GiB threshold plus a 2.5 GiB margin.
-	for _, tt := range []struct {
-		available uint64
-		restored  int
-	}{{15<<29 - 1, 0}, {15 << 29, 1}} {
-		if callbacks, low, restored := runStorageSamples(t, 100<<30, []uint64{0, tt.available}); callbacks != 1+tt.restored || low != 1 || restored != tt.restored {
-			t.Fatalf("at %d bytes: callbacks=%d low=%d restored=%d, want recovery at exactly 7.5 GiB", tt.available, callbacks, low, restored)
-		}
-	}
-}
-
-// See recoveryMargin for the hourly sawtooth.
-func TestStorageRetentionSawtoothAlertsOnce(t *testing.T) {
-	t.Parallel()
-	const (
-		total  = uint64(32_000_000_000) // 32 GB card: threshold 1.6 GB.
-		perMin = uint64(15_000_000)     // PCM stored as S302M in MPEG-TS, ~0.9 GB per hour.
-	)
-	threshold := total / 20
-	top := threshold + 30*perMin // Each hour straddles the threshold.
+// sawtoothSamples returns six hours of per-minute samples on a 32 GB card
+// (threshold 1.6 GB) where each hour straddles the threshold: retention frees
+// the oldest file while PCM stored as S302M in MPEG-TS fills ~0.9 GB per hour.
+func sawtoothSamples() []uint64 {
+	const perMin = uint64(15_000_000)
+	top := uint64(1_600_000_000) + 30*perMin
 	var samples []uint64
 	for range 6 {
 		for minute := range uint64(60) {
 			samples = append(samples, top-minute*perMin)
 		}
 	}
-	callbacks, low, restored := runStorageSamples(t, total, samples)
-	if callbacks != 1 || low != 1 || restored != 0 {
-		t.Fatalf("callbacks=%d low=%d restored=%d, want one low alert", callbacks, low, restored)
+	return samples
+}
+
+// The recovery margin keeps a path from alerting again on every sample that
+// crosses the threshold (#500).
+func TestStorageSampleSequences(t *testing.T) {
+	t.Parallel()
+	var oscillating []uint64
+	for i := range 10 { // 4 MiB either side of the 1 GiB threshold.
+		oscillating = append(oscillating, 1<<30-4<<20+uint64(i%2)*8<<20)
+	}
+	for _, tc := range []struct {
+		name                     string
+		total                    uint64
+		samples                  []uint64
+		callbacks, low, restored int
+	}{
+		{"oscillating around threshold alerts once", 16 << 30, oscillating, 1, 1, 0},
+		// 100 GiB: a 5 GiB threshold plus a 2.5 GiB margin; recovery at exactly 7.5 GiB.
+		{"just below relative recovery margin", 100 << 30, []uint64{0, 15<<29 - 1}, 1, 1, 0},
+		{"relative recovery margin inclusive", 100 << 30, []uint64{0, 15 << 29}, 2, 1, 1},
+		// See recoveryMargin for the hourly sawtooth.
+		{"retention sawtooth alerts once", 32_000_000_000, sawtoothSamples(), 1, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			callbacks, low, restored := runStorageSamples(t, tc.total, tc.samples)
+			if callbacks != tc.callbacks || low != tc.low || restored != tc.restored {
+				t.Fatalf("callbacks=%d low=%d restored=%d, want %d/%d/%d", callbacks, low, restored, tc.callbacks, tc.low, tc.restored)
+			}
+		})
 	}
 }
 

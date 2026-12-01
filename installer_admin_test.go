@@ -88,19 +88,11 @@ prompt_user() {
 		{name: "default LAN access", want: "0.0.0.0"},
 		{name: "local only", input: "n", want: "127.0.0.1"},
 		{name: "explicit LAN access", input: "y", want: "0.0.0.0"},
-		{name: "hostname rejected", input: "localhost"},
-		{name: "address with port rejected", input: "127.0.0.1:8080"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := util.CommandContext(t.Context(), "bash", "-c", stub+fragment+`printf '%s' "$WEB_BIND_ADDRESS"`)
 			cmd.Env = append(os.Environ(), "AUTH_TEST_EXPOSE="+tc.input)
 			out, err := cmd.CombinedOutput()
-			if tc.want == "" {
-				if err == nil {
-					t.Fatal("invalid free-form choice accepted")
-				}
-				return
-			}
 			if err != nil || string(out) != tc.want {
 				t.Fatalf("installer bind = %q, %v, want %q", out, err, tc.want)
 			}

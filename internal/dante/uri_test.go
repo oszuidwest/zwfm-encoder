@@ -28,48 +28,9 @@ func TestIsInput(t *testing.T) {
 	}
 }
 
-func TestInputNameValidation(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name, transmitter, left, right, wantError string
-	}{
-		{name: "31 character names", transmitter: strings.Repeat("a", 31), left: strings.Repeat("L", 31), right: strings.Repeat("R", 31)},
-		{name: "single character device", transmitter: "1", left: "L", right: "R"},
-		{name: "two character device", transmitter: "A1", left: "L", right: "R"},
-		{name: "encoded punctuation", transmitter: "Studio-1", left: "A/B ?#~", right: "C/D ?#~"},
-		{name: "long device", transmitter: strings.Repeat("a", 32), left: "L", right: "R", wantError: "transmitter name must"},
-		{name: "leading hyphen", transmitter: "-tx", left: "L", right: "R", wantError: "transmitter name must"},
-		{name: "trailing hyphen", transmitter: "tx-", left: "L", right: "R", wantError: "transmitter name must"},
-		{name: "unicode device", transmitter: "日本", left: "L", right: "R", wantError: "transmitter name must"},
-		{name: "port", transmitter: "tx:4455", left: "L", right: "R", wantError: "transmitter name must"},
-		{name: "domain", transmitter: "tx.local", left: "L", right: "R", wantError: "transmitter name must"},
-		{name: "underscore", transmitter: "studio_tx", left: "L", right: "R", wantError: "transmitter name must"},
-		{name: "long left", transmitter: "tx", left: strings.Repeat("L", 32), right: "R", wantError: "left channel:"},
-		{name: "long right", transmitter: "tx", left: "L", right: strings.Repeat("R", 32), wantError: "right channel:"},
-		{name: "unicode channel", transmitter: "tx", left: "L", right: "日本", wantError: "right channel:"},
-		{name: "equals", transmitter: "tx", left: "L=1", right: "R", wantError: "left channel:"},
-		{name: "dot", transmitter: "tx", left: "L", right: "R.1", wantError: "right channel:"},
-		{name: "at", transmitter: "tx", left: "L@1", right: "R", wantError: "left channel:"},
-		{name: "control character", transmitter: "tx", left: "L\n", right: "R", wantError: "left channel:"},
-		{name: "nul", transmitter: "tx", left: "L", right: "R\x00", wantError: "right channel:"},
-		{name: "delete", transmitter: "tx", left: "L\x7f", right: "R", wantError: "left channel:"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			input := "dante://" + tt.transmitter + "/" + url.PathEscape(tt.left) + "/" + url.PathEscape(tt.right)
-			got, err := parseInput(input)
-			if tt.wantError == "" {
-				if err != nil || got.transmitter != tt.transmitter || got.left != tt.left || got.right != tt.right {
-					t.Fatalf("parseInput(%q) = %+v, %v", input, got, err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("parseInput(%q) error = %v, want %s", input, err, tt.wantError)
-			}
-		})
-	}
+// danteURI builds an input URI with escaped channel names.
+func danteURI(transmitter, left, right string) string {
+	return "dante://" + transmitter + "/" + url.PathEscape(left) + "/" + url.PathEscape(right)
 }
 
 func TestParseInput(t *testing.T) {
@@ -78,7 +39,7 @@ func TestParseInput(t *testing.T) {
 		name      string
 		input     string
 		want      inputConfig
-		wantError bool
+		wantError string // substring of the expected error; empty for success
 	}{
 		{
 			name:  "ordinary",
@@ -99,27 +60,58 @@ func TestParseInput(t *testing.T) {
 				interfaceID: "en0",
 			},
 		},
-		{name: "missing transmitter", input: "dante:///left/right", wantError: true},
-		{name: "one channel", input: "dante://tx/left", wantError: true},
-		{name: "three channels", input: "dante://tx/a/b/c", wantError: true},
-		{name: "empty channel", input: "dante://tx//right", wantError: true},
-		{name: "unknown query", input: "dante://tx/a/b?other=x", wantError: true},
-		{name: "duplicate interface", input: "dante://tx/a/b?interface=x&interface=y", wantError: true},
-		{name: "empty interface", input: "dante://tx/a/b?interface=", wantError: true},
-		{name: "fragment", input: "dante://tx/a/b#fragment", wantError: true},
-		{name: "wrong scheme", input: "udp://tx/a/b", wantError: true},
-		{name: "bad escape", input: "dante://tx/%zz/b", wantError: true},
+		{name: "missing transmitter", input: "dante:///left/right", wantError: inputFormat},
+		{name: "one channel", input: "dante://tx/left", wantError: inputFormat},
+		{name: "three channels", input: "dante://tx/a/b/c", wantError: inputFormat},
+		{name: "empty channel", input: "dante://tx//right", wantError: inputFormat},
+		{name: "unknown query", input: "dante://tx/a/b?other=x", wantError: inputFormat},
+		{name: "duplicate interface", input: "dante://tx/a/b?interface=x&interface=y", wantError: inputFormat},
+		{name: "empty interface", input: "dante://tx/a/b?interface=", wantError: inputFormat},
+		{name: "fragment", input: "dante://tx/a/b#fragment", wantError: inputFormat},
+		{name: "wrong scheme", input: "udp://tx/a/b", wantError: inputFormat},
+		{name: "bad escape", input: "dante://tx/%zz/b", wantError: inputFormat},
+		// Device names are 1-31 ASCII letters, digits or hyphens without a
+		// leading or trailing hyphen; channel names are 1-31 printable ASCII
+		// characters except '=', '.' and '@'.
+		{
+			name:  "31 character names",
+			input: danteURI(strings.Repeat("a", 31), strings.Repeat("L", 31), strings.Repeat("R", 31)),
+			want:  inputConfig{transmitter: strings.Repeat("a", 31), left: strings.Repeat("L", 31), right: strings.Repeat("R", 31)},
+		},
+		{name: "single character device", input: danteURI("1", "L", "R"), want: inputConfig{transmitter: "1", left: "L", right: "R"}},
+		{name: "two character device", input: danteURI("A1", "L", "R"), want: inputConfig{transmitter: "A1", left: "L", right: "R"}},
+		{
+			name:  "encoded punctuation",
+			input: danteURI("Studio-1", "A/B ?#~", "C/D ?#~"),
+			want:  inputConfig{transmitter: "Studio-1", left: "A/B ?#~", right: "C/D ?#~"},
+		},
+		{name: "long device", input: danteURI(strings.Repeat("a", 32), "L", "R"), wantError: "transmitter name must"},
+		{name: "leading hyphen", input: danteURI("-tx", "L", "R"), wantError: "transmitter name must"},
+		{name: "trailing hyphen", input: danteURI("tx-", "L", "R"), wantError: "transmitter name must"},
+		{name: "unicode device", input: danteURI("日本", "L", "R"), wantError: "transmitter name must"},
+		{name: "port", input: danteURI("tx:4455", "L", "R"), wantError: "transmitter name must"},
+		{name: "domain", input: danteURI("tx.local", "L", "R"), wantError: "transmitter name must"},
+		{name: "underscore", input: danteURI("studio_tx", "L", "R"), wantError: "transmitter name must"},
+		{name: "long left", input: danteURI("tx", strings.Repeat("L", 32), "R"), wantError: "left channel:"},
+		{name: "long right", input: danteURI("tx", "L", strings.Repeat("R", 32)), wantError: "right channel:"},
+		{name: "unicode channel", input: danteURI("tx", "L", "日本"), wantError: "right channel:"},
+		{name: "equals", input: danteURI("tx", "L=1", "R"), wantError: "left channel:"},
+		{name: "dot", input: danteURI("tx", "L", "R.1"), wantError: "right channel:"},
+		{name: "at", input: danteURI("tx", "L@1", "R"), wantError: "left channel:"},
+		{name: "control character", input: danteURI("tx", "L\n", "R"), wantError: "left channel:"},
+		{name: "nul", input: danteURI("tx", "L", "R\x00"), wantError: "right channel:"},
+		{name: "delete", input: danteURI("tx", "L\x7f", "R"), wantError: "left channel:"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := parseInput(test.input)
-			if test.wantError {
+			if test.wantError != "" {
 				if err == nil {
 					t.Fatalf("parseInput(%q) unexpectedly succeeded: %#v", test.input, got)
 				}
-				if !strings.Contains(err.Error(), inputFormat) {
-					t.Fatalf("error %q does not show input format", err)
+				if !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("parseInput(%q) error = %v, want %s", test.input, err, test.wantError)
 				}
 				return
 			}

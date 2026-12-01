@@ -18,78 +18,77 @@ import (
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
-func TestHandleConnectTreatsEveryStreamIDAsSubscriber(t *testing.T) {
+func TestHandleConnect(t *testing.T) {
 	t.Parallel()
-	server, err := NewServer(Config{Port: 9000, Logger: testLogger()})
-	if err != nil {
-		t.Fatalf("NewServer() error = %v", err)
+	const password = "1234567890"
+	tests := []struct {
+		name           string
+		password       string
+		maxClients     int
+		clients        int64
+		req            *fakeRequest
+		want           srt.ConnType
+		wantPassphrase string
+		wantPassCalls  int
+	}{
+		// Every stream ID subscribes; none is treated as a publisher.
+		{name: "empty stream id", req: &fakeRequest{streamID: ""}, want: srt.SUBSCRIBE},
+		{name: "read stream id", req: &fakeRequest{streamID: "read:studio"}, want: srt.SUBSCRIBE},
+		{name: "plain stream id", req: &fakeRequest{streamID: "studio"}, want: srt.SUBSCRIBE},
+		{name: "publish stream id", req: &fakeRequest{streamID: "publish:ignored"}, want: srt.SUBSCRIBE},
+		{
+			name:     "password requires encryption",
+			password: password,
+			req:      &fakeRequest{encrypted: false},
+			want:     srt.REJECT,
+		},
+		{
+			name:           "password accepts encrypted request",
+			password:       password,
+			req:            &fakeRequest{encrypted: true},
+			want:           srt.SUBSCRIBE,
+			wantPassphrase: password,
+			wantPassCalls:  1,
+		},
+		{
+			name:           "passphrase error rejects",
+			password:       password,
+			req:            &fakeRequest{encrypted: true, passphraseErr: errors.New("bad secret")},
+			want:           srt.REJECT,
+			wantPassphrase: password,
+			wantPassCalls:  1,
+		},
+		{
+			name:       "max clients rejects",
+			maxClients: 1,
+			clients:    1,
+			req:        &fakeRequest{},
+			want:       srt.REJECT,
+		},
 	}
-	for _, streamID := range []string{"", "read:studio", "studio", "publish:ignored"} {
-		t.Run(streamID, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			req := &fakeRequest{streamID: streamID}
-			if got := server.handleConnect(req); got != srt.SUBSCRIBE {
-				t.Fatalf("handleConnect() = %s, want SUBSCRIBE", got)
+			server, err := NewServer(Config{
+				Port:       9000,
+				Password:   tt.password,
+				MaxClients: tt.maxClients,
+				Logger:     testLogger(),
+			})
+			if err != nil {
+				t.Fatalf("NewServer() error = %v", err)
 			}
-			if req.passphraseCalls != 0 {
-				t.Fatalf("SetPassphrase called %d times, want 0", req.passphraseCalls)
+			server.clientCount.Store(tt.clients)
+			if got := server.handleConnect(tt.req); got != tt.want {
+				t.Fatalf("handleConnect() = %s, want %s", got, tt.want)
+			}
+			if tt.req.passphraseCalls != tt.wantPassCalls {
+				t.Fatalf("SetPassphrase calls = %d, want %d", tt.req.passphraseCalls, tt.wantPassCalls)
+			}
+			if tt.req.passphrase != tt.wantPassphrase {
+				t.Fatalf("SetPassphrase argument = %q, want %q", tt.req.passphrase, tt.wantPassphrase)
 			}
 		})
-	}
-}
-func TestHandleConnectRequiresEncryptionWhenPasswordIsSet(t *testing.T) {
-	t.Parallel()
-	server, err := NewServer(Config{
-		Port:     9000,
-		Password: "1234567890",
-		Logger:   testLogger(),
-	})
-	if err != nil {
-		t.Fatalf("NewServer() error = %v", err)
-	}
-	req := &fakeRequest{encrypted: false}
-	if got := server.handleConnect(req); got != srt.REJECT {
-		t.Fatalf("unencrypted handleConnect() = %s, want REJECT", got)
-	}
-	if req.passphraseCalls != 0 {
-		t.Fatalf("unencrypted request SetPassphrase calls = %d, want 0", req.passphraseCalls)
-	}
-	req = &fakeRequest{encrypted: true}
-	if got := server.handleConnect(req); got != srt.SUBSCRIBE {
-		t.Fatalf("encrypted handleConnect() = %s, want SUBSCRIBE", got)
-	}
-	if req.passphrase != "1234567890" {
-		t.Fatalf("SetPassphrase argument = %q, want configured password", req.passphrase)
-	}
-}
-func TestHandleConnectRejectsPassphraseErrors(t *testing.T) {
-	t.Parallel()
-	server, err := NewServer(Config{
-		Port:     9000,
-		Password: "1234567890",
-		Logger:   testLogger(),
-	})
-	if err != nil {
-		t.Fatalf("NewServer() error = %v", err)
-	}
-	req := &fakeRequest{encrypted: true, passphraseErr: errors.New("bad secret")}
-	if got := server.handleConnect(req); got != srt.REJECT {
-		t.Fatalf("handleConnect() = %s, want REJECT", got)
-	}
-}
-func TestHandleConnectRejectsAtMaxClients(t *testing.T) {
-	t.Parallel()
-	server, err := NewServer(Config{
-		Port:       9000,
-		MaxClients: 1,
-		Logger:     testLogger(),
-	})
-	if err != nil {
-		t.Fatalf("NewServer() error = %v", err)
-	}
-	server.clientCount.Store(1)
-	if got := server.handleConnect(&fakeRequest{}); got != srt.REJECT {
-		t.Fatalf("handleConnect() = %s, want REJECT", got)
 	}
 }
 func TestWriteDropsOldestAndKeepsNewest(t *testing.T) {

@@ -15,6 +15,8 @@ func TestLoginClientAddressTrustBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name, peer, header, want string
 		trusted                  []string
+		// moreHeaders are extra X-Forwarded-For header lines added after header.
+		moreHeaders []string
 	}{
 		{name: "direct", peer: "192.0.2.1:1234", want: "192.0.2.1"},
 		{name: "no implicit loopback trust", peer: "127.0.0.1:1234", header: "198.51.100.1", want: "127.0.0.1"},
@@ -22,6 +24,7 @@ func TestLoginClientAddressTrustBoundary(t *testing.T) {
 		{name: "trusted proxy", peer: "127.0.0.1:1234", header: "198.51.100.1", trusted: []string{"127.0.0.1/32"}, want: "198.51.100.1"},
 		{name: "forged leftmost", peer: "127.0.0.1:1234", header: "203.0.113.99, 198.51.100.1", trusted: []string{"127.0.0.1/32"}, want: "198.51.100.1"},
 		{name: "trusted chain", peer: "127.0.0.1:1234", header: "203.0.113.99, 198.51.100.1, 10.0.0.2", trusted: []string{"127.0.0.1/32", "10.0.0.2/32"}, want: "198.51.100.1"},
+		{name: "repeated forwarding headers", peer: "127.0.0.1:1234", header: "203.0.113.99", moreHeaders: []string{"198.51.100.1"}, trusted: []string{"127.0.0.1/32"}, want: "198.51.100.1"},
 		{name: "untrusted intermediate", peer: "127.0.0.1:1234", header: "198.51.100.1, 10.0.0.2", trusted: []string{"127.0.0.1/32"}, want: "10.0.0.2"},
 		{name: "IPv6", peer: "[::1]:1234", header: "2001:db8::8", trusted: []string{"::1/128"}, want: "2001:db8::8"},
 		{name: "mapped peer", peer: "[::ffff:127.0.0.1]:1234", header: "198.51.100.1", trusted: []string{"127.0.0.1/32"}, want: "198.51.100.1"},
@@ -43,6 +46,9 @@ func TestLoginClientAddressTrustBoundary(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/login", http.NoBody)
 			r.RemoteAddr = tc.peer
 			r.Header.Set("X-Forwarded-For", tc.header)
+			for _, h := range tc.moreHeaders {
+				r.Header.Add("X-Forwarded-For", h)
+			}
 			if got := loginClientAddress(r, tc.trusted).String(); got != tc.want {
 				t.Fatalf("client address = %s, want %s", got, tc.want)
 			}
@@ -73,17 +79,6 @@ func TestUsernameLimitExpiresDuringRejectedTraffic(t *testing.T) {
 			t.Fatal("rejected traffic prolonged the username throttle")
 		}
 	})
-}
-
-func TestLoginRepeatedForwardingHeaders(t *testing.T) {
-	t.Parallel()
-	r := httptest.NewRequest(http.MethodPost, "/login", http.NoBody)
-	r.RemoteAddr = "127.0.0.1:1234"
-	r.Header.Add("X-Forwarded-For", "203.0.113.99")
-	r.Header.Add("X-Forwarded-For", "198.51.100.1")
-	if got := loginClientAddress(r, []string{"127.0.0.1/32"}).String(); got != "198.51.100.1" {
-		t.Fatalf("client address = %s", got)
-	}
 }
 
 func TestMalformedForwardingCannotExhaustProxyBudget(t *testing.T) {

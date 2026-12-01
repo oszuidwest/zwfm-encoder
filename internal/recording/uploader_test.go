@@ -501,18 +501,18 @@ func TestUploadRetryCarriesOnPastTheLastKeyTried(t *testing.T) {
 	store, cfg := newIdentityStore(t)
 	store.objects[uploadTestKey] = storedTestUpload{id: "foreign"}
 	for suffix := 2; suffix <= 15; suffix++ {
-		store.objects[withNumericSuffix(uploadTestKey, suffix)] = storedTestUpload{id: "foreign"}
+		store.objects[fmt.Sprintf("recordings/Test/Test-2026-09-28-14-37-%d.mp3", suffix)] = storedTestUpload{id: "foreign"}
 	}
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
 	tk := readyTestTicket(t, r, []byte("audio"))
 	testUploader(r).process(t.Context(), &tk)
-	if want := withNumericSuffix(uploadTestKey, maxS3KeySuffix); tk.State != ticketReady || tk.Key != want {
+	if want := "recordings/Test/Test-2026-09-28-14-37-10.mp3"; tk.State != ticketReady || tk.Key != want {
 		t.Fatalf("after one pass: %+v, want ready at %s", tk, want)
 	}
 	testUploader(r).process(t.Context(), &tk)
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if got := store.objects[withNumericSuffix(uploadTestKey, 16)]; got.id != tk.ID {
+	if got := store.objects["recordings/Test/Test-2026-09-28-14-37-16.mp3"]; got.id != tk.ID {
 		t.Fatalf("keys = %v, want the recording at -16", slices.Sorted(maps.Keys(store.objects)))
 	}
 }
@@ -810,19 +810,21 @@ func writeS3Error(w http.ResponseWriter, status int, code string) {
 func TestS3ConnectionRequiresReadableIdentityMetadata(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		status int
-		strip  bool
-		want   string
+		name                 string
+		status               int
+		strip, noConditional bool
+		want                 string
 	}{
 		{name: "supported"},
+		// Stores such as B2 refuse If-None-Match; the probe still passes.
+		{name: "no conditional writes", noConditional: true},
 		{name: "no read permission", status: http.StatusForbidden, want: "HeadObject permission"},
 		{name: "metadata stripped", strip: true, want: "does not preserve upload identity metadata"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			store, cfg := newIdentityStore(t)
-			store.headStatus, store.stripIdentity = tc.status, tc.strip
+			store.headStatus, store.stripIdentity, store.noConditional = tc.status, tc.strip, tc.noConditional
 			err := TestRecorderS3Connection(cfg)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("connection test = %v, want %q", err, tc.want)
@@ -893,16 +895,6 @@ func TestS3ConnectionDeletesProbeVersion(t *testing.T) {
 				t.Errorf("deleted versions = %q, want %q", store.deletedVersions, tc.wantVersions)
 			}
 		})
-	}
-}
-
-func TestS3ConnectionAcceptsStoreWithoutConditionalWrites(t *testing.T) {
-	t.Parallel()
-
-	store, cfg := newIdentityStore(t)
-	store.noConditional = true
-	if err := TestRecorderS3Connection(cfg); err != nil {
-		t.Fatalf("TestRecorderS3Connection() error = %v", err)
 	}
 }
 

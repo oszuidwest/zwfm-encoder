@@ -69,28 +69,30 @@ func TestZabbixChannelSendPayloads(t *testing.T) {
 			},
 		},
 		{
-			name:  "channel imbalance start",
-			key:   "encoder.imbalance",
-			value: "event=CHANNEL_IMBALANCE level_l=-6.2 level_r=-56.0 balance_db=49.8 imbalance_db=49.8 threshold=12.0",
+			name: "channel imbalance start",
+			key:  "encoder.imbalance",
+			// Right louder: signed balance and magnitude differ, so a swap fails.
+			value: "event=CHANNEL_IMBALANCE level_l=-56.0 level_r=-6.2 balance_db=-49.8 imbalance_db=49.8 threshold=12.0",
 			send: func(channel *ZabbixChannel, cfg *config.Snapshot) error {
 				return channel.SendChannelImbalanceStart(context.Background(), cfg, ChannelImbalanceData{
-					LevelL:      -6.2,
-					LevelR:      -56,
-					BalanceDB:   49.8,
+					LevelL:      -56,
+					LevelR:      -6.2,
+					BalanceDB:   -49.8,
 					ImbalanceDB: 49.8,
 					ThresholdDB: 12,
 				})
 			},
 		},
 		{
-			name:  "channel imbalance end",
-			key:   "encoder.imbalance",
-			value: "event=CHANNEL_BALANCED duration_ms=180000 level_l=-8.0 level_r=-9.5 balance_db=1.5 imbalance_db=1.5 threshold=12.0",
+			name: "channel imbalance end",
+			key:  "encoder.imbalance",
+			// Right louder: signed balance and magnitude differ, so a swap fails.
+			value: "event=CHANNEL_BALANCED duration_ms=180000 level_l=-9.5 level_r=-8.0 balance_db=-1.5 imbalance_db=1.5 threshold=12.0",
 			send: func(channel *ZabbixChannel, cfg *config.Snapshot) error {
 				return channel.SendChannelImbalanceEnd(context.Background(), cfg, ChannelImbalanceData{
-					LevelL:      -8,
-					LevelR:      -9.5,
-					BalanceDB:   1.5,
+					LevelL:      -9.5,
+					LevelR:      -8,
+					BalanceDB:   -1.5,
 					ImbalanceDB: 1.5,
 					ThresholdDB: 12,
 					DurationMs:  180000,

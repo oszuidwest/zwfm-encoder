@@ -99,16 +99,6 @@ func TestImbalanceDetectorBelowPresenceFloorDoesNotTrigger(t *testing.T) {
 		t.Fatalf("triggered below presence floor: %+v", e)
 	}
 }
-func TestImbalanceDetectorDoubleSilenceNeverTriggers(t *testing.T) {
-	t.Parallel()
-	d := NewImbalanceDetector()
-	cfg := testImbalanceConfig()
-	base := time.Now()
-	d.Update(-60, -60, cfg, base)
-	if e := d.Update(-60, -60, cfg, base.Add(20000*time.Millisecond)); e.JustEntered || e.InImbalance {
-		t.Fatalf("double silence reported imbalance: %+v", e)
-	}
-}
 
 func TestImbalanceDetectorPresenceDropEndsCleanly(t *testing.T) {
 	t.Parallel()

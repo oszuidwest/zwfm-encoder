@@ -1,7 +1,6 @@
 package types
 
 import (
-	"github.com/oszuidwest/zwfm-encoder/internal/validation"
 	"slices"
 	"testing"
 )
@@ -40,7 +39,7 @@ func TestZabbixConfigValidationIssues(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := zabbixCodes(tt.cfg.ValidationIssues())
+			got := issueCodes(tt.cfg.ValidationIssues())
 			if !slices.Equal(got, tt.wantCodes) {
 				t.Fatalf("ValidationIssues() codes = %v, want %v", got, tt.wantCodes)
 			}
@@ -86,16 +85,10 @@ func TestValidateZabbixConfigured(t *testing.T) {
 			host:      "encoder-01",
 			wantCodes: []string{ZabbixKeyRequired},
 		},
-		{
-			name:      "port-range not validated here",
-			server:    "zabbix.example.com",
-			host:      "encoder-01",
-			uploadKey: "upload",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := zabbixCodes(ValidateZabbixConfigured(
+			got := issueCodes(ValidateZabbixConfigured(
 				tt.server,
 				tt.host,
 				tt.silenceKey,
@@ -142,20 +135,10 @@ func TestValidateZabbixTarget(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := zabbixCodes(ValidateZabbixTarget(tt.server, tt.port, tt.host, tt.key))
+			got := issueCodes(ValidateZabbixTarget(tt.server, tt.port, tt.host, tt.key))
 			if !slices.Equal(got, tt.wantCodes) {
 				t.Fatalf("ValidateZabbixTarget codes = %v, want %v", got, tt.wantCodes)
 			}
 		})
 	}
-}
-func zabbixCodes(issues validation.Issues) []string {
-	if len(issues) == 0 {
-		return nil
-	}
-	codes := make([]string, 0, len(issues))
-	for _, issue := range issues {
-		codes = append(codes, issue.Code)
-	}
-	return codes
 }

@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zw-graphmail"
+	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/silencedump"
+	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 type fakeMailer struct{ sent []*graphmail.Message }
@@ -84,10 +86,11 @@ func TestBuildChannelImbalanceEmails(t *testing.T) {
 	startSubject, startBody := buildChannelImbalanceStartEmail(
 		"ZuidWest FM",
 		"27 Jun 2026 12:00:00 CEST",
+		// Right louder: signed balance and magnitude differ, so a swap fails.
 		ChannelImbalanceData{
-			LevelL:      -6,
-			LevelR:      -30,
-			BalanceDB:   24,
+			LevelL:      -30,
+			LevelR:      -6,
+			BalanceDB:   -24,
 			ImbalanceDB: 24,
 			ThresholdDB: 12,
 		},
@@ -95,10 +98,12 @@ func TestBuildChannelImbalanceEmails(t *testing.T) {
 	if startSubject != "[ALERT] Channel Imbalance Detected - ZuidWest FM" {
 		t.Fatalf("start subject = %q", startSubject)
 	}
+	// The three direction words are pinned here (right), in the end email
+	// (balanced) and in the dump email (left).
 	for _, want := range []string{
 		"27 Jun 2026 12:00:00 CEST",
-		"Level: Left -6.0 dB / Right -30.0 dB",
-		"Balance: 24.0 dB (left louder)",
+		"Level: Left -30.0 dB / Right -6.0 dB",
+		"Balance: -24.0 dB (right louder)",
 		"Imbalance: 24.0 dB",
 		"Threshold: 12.0 dB",
 	} {
@@ -168,27 +173,6 @@ func TestBuildChannelImbalanceDumpEmail(t *testing.T) {
 	}
 }
 
-func TestChannelImbalanceDirection(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		in   float64
-		want string
-	}{
-		{name: "left louder", in: 1, want: "left louder"},
-		{name: "right louder", in: -1, want: "right louder"},
-		{name: "balanced", in: 0, want: "balanced"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := channelImbalanceDirection(tt.in); got != tt.want {
-				t.Fatalf("channelImbalanceDirection(%v) = %q, want %q", tt.in, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestBuildInputEmails(t *testing.T) {
 	t.Parallel()
 	subject, body := buildInputLostEmail("ZuidWest", "16 Oct 2026 03:00", InputData{Input: "hw:1", Error: "device disconnected"})
@@ -207,4 +191,20 @@ func TestBuildInputEmails(t *testing.T) {
 	if !strings.Contains(body, "Input: hw:1") || !strings.Contains(body, "unavailable for") {
 		t.Fatalf("restored body = %q", body)
 	}
+}
+
+func TestEmailChannelSubscribesOnlyToEnabledEvents(t *testing.T) {
+	t.Parallel()
+
+	assertSubscribesOnlyToEnabledEvents(t, &EmailChannel{}, true, func(events types.EventSubscriptions, configured bool) *config.Snapshot {
+		cfg := &config.Snapshot{EmailEvents: events}
+		if configured {
+			cfg.GraphTenantID = "tenant"
+			cfg.GraphClientID = "client"
+			cfg.GraphClientSecret = "secret"
+			cfg.GraphFromAddress = "alerts@example.com"
+			cfg.GraphRecipients = "ops@example.com"
+		}
+		return cfg
+	})
 }

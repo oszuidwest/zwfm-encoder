@@ -139,11 +139,22 @@ func TestHourlyRotationLosesNoAudio(t *testing.T) {
 }
 
 func TestScheduleRotationTargetsNextHour(t *testing.T) {
-	// A rotation at a boundary schedules the next one a full hour later, also
-	// when it ran a moment early and its time was rounded up to the boundary.
-	boundary := time.Now().Truncate(time.Hour).Add(time.Hour)
-	if got, want := nextHour(boundary), boundary.Add(time.Hour); !got.Equal(want) {
-		t.Fatalf("next rotation at %v, want %v", got, want)
+	want := time.Date(2026, time.September, 28, 15, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		from time.Time
+	}{
+		// A rotation at a boundary schedules the next one a full hour later, also
+		// when it ran a moment early and its time was rounded up to the boundary.
+		{"at boundary", time.Date(2026, time.September, 28, 14, 0, 0, 0, time.UTC)},
+		// A start within the hour rotates at the next boundary, not an hour later.
+		{"within hour", time.Date(2026, time.September, 28, 14, 37, 12, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextHour(tc.from); !got.Equal(want) {
+				t.Fatalf("next rotation after %v at %v, want %v", tc.from, got, want)
+			}
+		})
 	}
 }
 

@@ -12,8 +12,10 @@ import (
 
 func TestAudioLevelsNilReadsSilence(t *testing.T) {
 	e := &Encoder{}
-	if got := e.AudioLevels(); got != silentAudioLevels {
-		t.Errorf("AudioLevels() before publish = %+v, want %+v", got, silentAudioLevels)
+	// A nil pointer must read as -60 dB silence, not 0 dBFS.
+	want := audio.AudioLevels{Left: -60, Right: -60, PeakLeft: -60, PeakRight: -60}
+	if got := e.AudioLevels(); got != want {
+		t.Errorf("AudioLevels() before publish = %+v, want %+v", got, want)
 	}
 }
 
