@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -339,20 +340,26 @@ func TestCloseIdempotent(t *testing.T) {
 }
 func TestEnqueueLogAfterCloseIsNoOp(t *testing.T) {
 	t.Parallel()
-	logPath := filepath.Join(t.TempDir(), "encoder.jsonl")
-	logger, err := eventlog.NewLogger(logPath)
-	if err != nil {
-		t.Fatalf("create logger: %v", err)
-	}
-	defer logger.Close() //nolint:errcheck // Test teardown.
-	o := newTestOrchestrator(t, newTestChannel(false))
-	o.SetEventLogger(logger)
-	o.Close()
-	var ran atomic.Bool
-	o.enqueueLog("post_close", func() { ran.Store(true) })
-	if ran.Load() {
-		t.Fatal("enqueueLog executed after Close")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "encoder.jsonl")
+		logger, err := eventlog.NewLogger(logPath)
+		if err != nil {
+			t.Fatalf("create logger: %v", err)
+		}
+		defer logger.Close() //nolint:errcheck // Test teardown.
+		o := newTestOrchestrator(t, newTestChannel(false))
+		o.SetEventLogger(logger)
+		o.Close()
+		var ran atomic.Bool
+		o.enqueueLog("post_close", func() { ran.Store(true) }) // Must not panic on the closed queue.
+		// The fake clock jumps an hour once every goroutine in the bubble is
+		// blocked, so a callback run later, even after a delay, is seen here.
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if ran.Load() {
+			t.Fatal("enqueueLog executed after Close")
+		}
+	})
 }
 func TestDrainLogsConcurrentWithCloseDoesNotPanic(t *testing.T) {
 	t.Parallel()
@@ -595,69 +602,24 @@ func TestChannelImbalanceStartDispatchesConfiguredSubscribedChannels(t *testing.
 	o := NewAlertOrchestrator(cfg, NewDispatcher(send, unconfigured, unsubscribed))
 	t.Cleanup(o.Close)
 
+	// Right louder: signed balance and magnitude differ, so a swap fails.
 	o.HandleChannelImbalanceEvent(&audio.ImbalanceEvent{
 		JustEntered:   true,
-		CurrentLevelL: -6,
-		CurrentLevelR: -30,
-		BalanceDB:     24,
+		CurrentLevelL: -30,
+		CurrentLevelR: -6,
+		BalanceDB:     -24,
 		ImbalanceDB:   24,
 	})
 
 	call := awaitCall(t, send.imbalanceStartCalled, "SendChannelImbalanceStart")
-	if call.data.LevelL != -6 || call.data.LevelR != -30 {
-		t.Fatalf("imbalance start levels = %.1f/%.1f, want -6.0/-30.0", call.data.LevelL, call.data.LevelR)
+	if call.data.LevelL != -30 || call.data.LevelR != -6 {
+		t.Fatalf("imbalance start levels = %.1f/%.1f, want -30.0/-6.0", call.data.LevelL, call.data.LevelR)
 	}
-	if call.data.BalanceDB != 24 || call.data.ImbalanceDB != 24 || call.data.ThresholdDB != 12 {
-		t.Fatalf("imbalance start data = %+v, want balance=24 imbalance=24 threshold=12", call.data)
+	if call.data.BalanceDB != -24 || call.data.ImbalanceDB != 24 || call.data.ThresholdDB != 12 {
+		t.Fatalf("imbalance start data = %+v, want balance=-24 imbalance=24 threshold=12", call.data)
 	}
 	assertNoCall(t, unconfigured.imbalanceStartCalled, "unconfigured imbalance start")
 	assertNoCall(t, unsubscribed.imbalanceStartCalled, "unsubscribed imbalance start")
-}
-
-func TestChannelImbalanceEndUsesActiveChannelSetFromStart(t *testing.T) {
-	t.Parallel()
-	active := newTestChannel(false)
-	active.name = "active"
-	active.configuredImbalance.Store(true)
-	active.subscribesImbalanceStart = true
-	active.subscribesImbalanceEnd = true
-	late := newTestChannel(false)
-	late.name = "late"
-	late.configuredImbalance.Store(false)
-	late.subscribesImbalanceStart = true
-	late.subscribesImbalanceEnd = true
-
-	cfg := config.New("")
-	cfg.ChannelImbalanceDetection.ThresholdDB = 12
-	o := NewAlertOrchestrator(cfg, NewDispatcher(active, late))
-	t.Cleanup(o.Close)
-
-	o.HandleChannelImbalanceEvent(&audio.ImbalanceEvent{
-		JustEntered:   true,
-		CurrentLevelL: -6,
-		CurrentLevelR: -30,
-		BalanceDB:     24,
-		ImbalanceDB:   24,
-	})
-	awaitCall(t, active.imbalanceStartCalled, "active imbalance start")
-	late.configuredImbalance.Store(true)
-
-	o.HandleChannelImbalanceEvent(&audio.ImbalanceEvent{
-		JustRecovered:   true,
-		TotalDurationMs: 16000,
-		CurrentLevelL:   -8,
-		CurrentLevelR:   -8,
-		BalanceDB:       0,
-		ImbalanceDB:     0,
-	})
-	call := awaitCall(t, active.imbalanceEndCalled, "active imbalance end")
-	if call.data.DurationMs != 16000 {
-		t.Fatalf("imbalance end DurationMs = %d, want 16000", call.data.DurationMs)
-	}
-	if call.data.BalanceDB != 0 || call.data.ImbalanceDB != 0 {
-		t.Fatalf("imbalance end data = %+v, want balanced zero values", call.data)
-	}
-	assertNoCall(t, late.imbalanceEndCalled, "late-configured imbalance end")
 }
 
 func TestChannelImbalanceDumpUsesRecoveryContext(t *testing.T) {
@@ -880,43 +842,6 @@ func TestSilenceStartSendsSnapshotFromEvent(t *testing.T) {
 	}
 }
 
-func TestLogWriteOrder(t *testing.T) {
-	t.Parallel()
-	logPath := filepath.Join(t.TempDir(), "encoder.jsonl")
-	logger, err := eventlog.NewLogger(logPath)
-	if err != nil {
-		t.Fatalf("create logger: %v", err)
-	}
-	defer logger.Close() //nolint:errcheck // Test teardown.
-	ch := newTestChannel(false)
-	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	o := NewAlertOrchestrator(cfg, NewDispatcher(ch))
-	t.Cleanup(o.Close)
-	o.SetEventLogger(logger)
-	o.HandleSilenceEvent(audio.SilenceEvent{JustEntered: true})
-	o.HandleSilenceEvent(audio.SilenceEvent{JustRecovered: true, TotalDurationMs: 5000})
-	awaitCall(t, ch.silenceStartCalled, "SendSilenceStart")
-	awaitCall(t, ch.silenceEndCalled, "SendSilenceEnd")
-	o.DrainLogs()
-	events, _, err := eventlog.ReadLast(logPath, 10, 0, eventlog.FilterAudio)
-	if err != nil {
-		t.Fatalf("read log: %v", err)
-	}
-	if len(events) != 2 {
-		t.Fatalf("expected 2 events, got %d", len(events))
-	}
-	if events[0].Type != eventlog.SilenceEnd {
-		t.Errorf("events[0]: got %s, want %s", events[0].Type, eventlog.SilenceEnd)
-	}
-	if events[1].Type != eventlog.SilenceStart {
-		t.Errorf("events[1]: got %s, want %s", events[1].Type, eventlog.SilenceStart)
-	}
-	if events[1].Timestamp.After(events[0].Timestamp) {
-		t.Errorf("silence_start timestamp (%v) is after silence_end timestamp (%v)",
-			events[1].Timestamp, events[0].Timestamp)
-	}
-}
-
 func TestEnqueueLogDropsWhenFull(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "encoder.jsonl")
 	logger, err := eventlog.NewLogger(logPath)
@@ -950,6 +875,7 @@ func TestEnqueueLogDropsWhenFull(t *testing.T) {
 	}
 }
 
+// Log writes keep the event order start, end, dump, with matching timestamps (#204).
 func TestLogWriteOrderWithDump(t *testing.T) {
 	t.Parallel()
 	logPath := filepath.Join(t.TempDir(), "encoder.jsonl")
@@ -1118,25 +1044,6 @@ func (c *gatedSilenceChannel) SendInputLost(_ context.Context, _ *config.Snapsho
 	return nil
 }
 
-func TestSilenceEndNeverOvertakesSlowSilenceStart(t *testing.T) {
-	t.Parallel()
-	ch := &gatedSilenceChannel{calls: make(chan string, 2), release: make(chan struct{})}
-	o := NewAlertOrchestrator(config.New(""), NewDispatcher(ch))
-	t.Cleanup(o.Close)
-
-	o.HandleSilenceEvent(audio.SilenceEvent{JustEntered: true, IncidentID: 1})
-	if got := awaitCall(t, ch.calls, "SendSilenceStart"); got != "start" {
-		t.Fatalf("first delivery = %q, want start", got)
-	}
-	o.HandleSilenceEvent(audio.SilenceEvent{JustRecovered: true, IncidentID: 1, TotalDurationMs: 1000})
-	assertNoCall(t, ch.calls, "SendSilenceEnd while SendSilenceStart is still in flight")
-
-	close(ch.release)
-	if got := awaitCall(t, ch.calls, "SendSilenceEnd"); got != "end" {
-		t.Fatalf("second delivery = %q, want end", got)
-	}
-}
-
 // gatedIncidentChannel adds imbalance alerts and dumps to gatedSilenceChannel.
 type gatedIncidentChannel struct {
 	gatedSilenceChannel
@@ -1189,6 +1096,7 @@ func TestEndAndDumpNeverOvertakeSlowStart(t *testing.T) {
 		start, end, other func(*AlertOrchestrator)
 		want              []string
 	}{
+		// A silence end never overtakes a slow silence start (#577).
 		{"silence", silencedump.TriggerSilence, silenceStart, silenceEnd, imbalanceStart, []string{"end", "dump"}},
 		{"imbalance", silencedump.TriggerChannelImbalance, imbalanceStart, imbalanceEnd, silenceStart, []string{"end", "dump"}},
 		{"silence dump only", silencedump.TriggerSilence, silenceStart, silenceEnd, imbalanceStart, []string{"dump"}},
@@ -1323,6 +1231,8 @@ func TestSilenceStartDoesNotWaitBehindSlowInputLost(t *testing.T) {
 	}
 }
 
+// An incident end goes only to the channels that were active and subscribed at
+// the start, even when another channel is configured in between.
 func TestSilenceEndUsesActiveSubscribedChannelsFromStart(t *testing.T) {
 	t.Parallel()
 	active, late, unsubscribed := newTestChannel(false), newTestChannel(false), newTestChannel(false)
@@ -1338,6 +1248,57 @@ func TestSilenceEndUsesActiveSubscribedChannelsFromStart(t *testing.T) {
 	awaitCall(t, active.silenceEndCalled, "active SendSilenceEnd")
 	assertNoCall(t, late.silenceEndCalled, "late-configured SendSilenceEnd")
 	assertNoCall(t, unsubscribed.silenceEndCalled, "unsubscribed SendSilenceEnd")
+}
+
+func TestChannelImbalanceEndUsesActiveChannelSetFromStart(t *testing.T) {
+	t.Parallel()
+	active := newTestChannel(false)
+	active.name = "active"
+	active.configuredImbalance.Store(true)
+	active.subscribesImbalanceStart = true
+	active.subscribesImbalanceEnd = true
+	late := newTestChannel(false)
+	late.name = "late"
+	late.configuredImbalance.Store(false)
+	late.subscribesImbalanceStart = true
+	late.subscribesImbalanceEnd = true
+	unsubscribed := newTestChannel(false)
+	unsubscribed.configuredImbalance.Store(true)
+	unsubscribed.subscribesImbalanceStart = true
+	unsubscribed.subscribesImbalanceEnd = false
+
+	cfg := config.New("")
+	cfg.ChannelImbalanceDetection.ThresholdDB = 12
+	o := NewAlertOrchestrator(cfg, NewDispatcher(active, late, unsubscribed))
+	t.Cleanup(o.Close)
+
+	o.HandleChannelImbalanceEvent(&audio.ImbalanceEvent{
+		JustEntered:   true,
+		CurrentLevelL: -6,
+		CurrentLevelR: -30,
+		BalanceDB:     24,
+		ImbalanceDB:   24,
+	})
+	awaitCall(t, active.imbalanceStartCalled, "active imbalance start")
+	late.configuredImbalance.Store(true)
+
+	o.HandleChannelImbalanceEvent(&audio.ImbalanceEvent{
+		JustRecovered:   true,
+		TotalDurationMs: 16000,
+		CurrentLevelL:   -8,
+		CurrentLevelR:   -8,
+		BalanceDB:       0,
+		ImbalanceDB:     0,
+	})
+	call := awaitCall(t, active.imbalanceEndCalled, "active imbalance end")
+	if call.data.DurationMs != 16000 {
+		t.Fatalf("imbalance end DurationMs = %d, want 16000", call.data.DurationMs)
+	}
+	if call.data.BalanceDB != 0 || call.data.ImbalanceDB != 0 {
+		t.Fatalf("imbalance end data = %+v, want balanced zero values", call.data)
+	}
+	assertNoCall(t, late.imbalanceEndCalled, "late-configured imbalance end")
+	assertNoCall(t, unsubscribed.imbalanceEndCalled, "unsubscribed imbalance end")
 }
 
 // recordingInputChannel records input deliveries; the first one blocks until released.

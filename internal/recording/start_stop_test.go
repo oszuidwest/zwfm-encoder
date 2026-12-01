@@ -273,8 +273,8 @@ func TestStartRecorderRefusesStart(t *testing.T) {
 }
 
 // TestUpdateDuringStopAppliesAfterIt saves a recorder while a stop is still
-// finalizing: a switch to enabled hourly starts it once the stop is done, and
-// a disabling save waits for that stop.
+// finalizing: a switch to enabled hourly starts it once the stop is done
+// (#487), and a disabling save waits for that stop.
 func TestUpdateDuringStopAppliesAfterIt(t *testing.T) {
 	for _, tc := range []struct {
 		name string

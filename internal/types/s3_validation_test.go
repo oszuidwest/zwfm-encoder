@@ -1,7 +1,6 @@
 package types
 
 import (
-	"github.com/oszuidwest/zwfm-encoder/internal/validation"
 	"slices"
 	"testing"
 )
@@ -39,22 +38,12 @@ func TestValidateS3Credentials(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := s3Codes(ValidateS3Credentials(tt.bucket, tt.accessKeyID, tt.secretAccess))
+			got := issueCodes(ValidateS3Credentials(tt.bucket, tt.accessKeyID, tt.secretAccess))
 			if !slices.Equal(got, tt.wantCodes) {
 				t.Fatalf("ValidateS3Credentials codes = %v, want %v", got, tt.wantCodes)
 			}
 		})
 	}
-}
-func s3Codes(issues validation.Issues) []string {
-	if len(issues) == 0 {
-		return nil
-	}
-	codes := make([]string, 0, len(issues))
-	for _, issue := range issues {
-		codes = append(codes, issue.Code)
-	}
-	return codes
 }
 
 func TestRecorderValidateS3Conditional(t *testing.T) {

@@ -60,6 +60,7 @@ func TestCodecUnmarshalJSON(t *testing.T) {
 		{name: "pcm", input: `"pcm"`, want: CodecPCM},
 		{name: "mp3", input: `"mp3"`, want: CodecMP3},
 		{name: "opus", input: `"opus"`, want: CodecOpus},
+		{name: "unknown rejected", input: `"aac"`, wantErr: "codec: must be pcm, mp3, or opus"},
 	})
 }
 func TestRecordingModeUnmarshalJSON(t *testing.T) {
@@ -152,12 +153,11 @@ func TestCodecFormat(t *testing.T) {
 }
 func TestStreamValidateModeAware(t *testing.T) {
 	tests := []streamValidateCase{
-		streamCase("legacy caller remains valid", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3}),
+		streamCase("legacy caller with empty password remains valid", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3}),
 		streamCase("caller requires host", &Stream{Mode: StreamModeCaller, Port: 9000, Codec: CodecMP3}, "host: is required"),
 		streamCase("listener allows empty host", &Stream{Mode: StreamModeListener, Port: 9000, Codec: CodecMP3}),
 		streamCase("listener rejects stream id", &Stream{Mode: StreamModeListener, Port: 9000, Codec: CodecMP3, StreamID: "studio"}, "stream_id: not supported for listener mode"),
 		streamCase("invalid mode", &Stream{Mode: StreamMode("pull"), Host: "stream.example.com", Port: 9000, Codec: CodecMP3}, "mode: must be caller or listener"),
-		streamCase("empty password allowed", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3}),
 		streamCase("password min length accepted", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3, Password: "1234567890"}),
 		streamCase("short password rejected", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3, Password: "short"}, "password: must be empty or between 10 and 64 characters"),
 		streamCase("long password rejected", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3, Password: strings.Repeat("x", 65)}, "password: must be empty or between 10 and 64 characters"),

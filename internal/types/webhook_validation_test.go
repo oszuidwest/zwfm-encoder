@@ -52,20 +52,10 @@ func TestValidateWebhookURL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := webhookCodes(ValidateWebhookURL(tt.url, tt.mode))
+			got := issueCodes(ValidateWebhookURL(tt.url, tt.mode))
 			if !slices.Equal(got, tt.wantCodes) {
 				t.Fatalf("ValidateWebhookURL(%q, %v) codes = %v, want %v", tt.url, tt.mode, got, tt.wantCodes)
 			}
 		})
 	}
-}
-func webhookCodes(issues validation.Issues) []string {
-	if len(issues) == 0 {
-		return nil
-	}
-	codes := make([]string, 0, len(issues))
-	for _, issue := range issues {
-		codes = append(codes, issue.Code)
-	}
-	return codes
 }

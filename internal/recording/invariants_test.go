@@ -649,38 +649,62 @@ func TestInvariantConfigApplies(t *testing.T) {
 			t.Errorf("enabled hourly recorder is still %s", state(m, cfg.ID))
 		}
 	})
-	t.Run("ConfigApplies/OutputSettings", func(t *testing.T) {
-		recording.ManualTimers(t)
-		cfg := corpusRecorder(t, "co", types.StorageLocal, types.RecordingHourly, nil)
-		m := newCorpusManager(t, t.TempDir(), nil, cfg)
-		if !waitFor(5*time.Second, func() bool { return state(m, cfg.ID) == types.ProcessRunning }) {
-			t.Fatalf("hourly recorder never ran")
-		}
-		feed(m, payload("before"))
-		updated := *cfg
-		updated.Codec, updated.LocalPath = types.CodecPCM, t.TempDir()
-		if err := m.UpdateRecorder(&updated); err != nil {
-			t.Fatal(err)
-		}
-		recording.Settle(m)
-		feed(m, payload("after"))
-		if err := m.Stop(); err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range []struct{ dir, ext, data string }{
-			{cfg.LocalPath, ".mp3", payload("before")},
-			{updated.LocalPath, ".ts", payload("after")},
-		} {
-			files, _ := filepath.Glob(filepath.Join(want.dir, "*"))
-			if len(files) != 1 || filepath.Ext(files[0]) != want.ext {
-				t.Errorf("%s holds %v, want one %s recording", want.dir, files, want.ext)
-				continue
+	// Each row changes one output setting of a running recorder; the audio
+	// from before and after the save lands in two separate files.
+	for _, tc := range []struct {
+		name     string
+		storage  types.StorageMode
+		change   func(t *testing.T, cfg *types.Recorder)
+		afterExt string
+	}{
+		{"CodecAndPath", types.StorageLocal, func(t *testing.T, cfg *types.Recorder) {
+			cfg.Codec, cfg.LocalPath = types.CodecPCM, t.TempDir()
+		}, ".ts"},
+		{"Bitrate", types.StorageLocal, func(_ *testing.T, cfg *types.Recorder) { cfg.Bitrate = 192 }, ".mp3"},
+		// S3 rows keep a local copy (both), so the split shows on disk.
+		{"Bucket", types.StorageBoth, func(_ *testing.T, cfg *types.Recorder) { cfg.S3Bucket = "other" }, ".mp3"},
+		{"Endpoint", types.StorageBoth, func(t *testing.T, cfg *types.Recorder) { cfg.S3Endpoint = newFakeS3(t, "ok").url }, ".mp3"},
+	} {
+		t.Run("ConfigApplies/OutputSettings/"+tc.name, func(t *testing.T) {
+			recording.ManualTimers(t)
+			s3 := newFakeS3(t, "ok")
+			cfg := corpusRecorder(t, "co", tc.storage, types.RecordingHourly, s3)
+			m := newCorpusManager(t, t.TempDir(), s3, cfg)
+			if !waitFor(5*time.Second, func() bool { return state(m, cfg.ID) == types.ProcessRunning }) {
+				t.Fatalf("hourly recorder never ran")
 			}
-			if data, _ := os.ReadFile(files[0]); string(data) != want.data { //nolint:gosec // Test temp dir.
-				t.Errorf("%s holds %d bytes, want the audio from its settings' time", files[0], len(data))
+			feed(m, payload("before"))
+			updated := *cfg
+			tc.change(t, &updated)
+			if err := m.UpdateRecorder(&updated); err != nil {
+				t.Fatal(err)
 			}
-		}
-	})
+			recording.Settle(m)
+			feed(m, payload("after"))
+			if err := m.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
+			if updated.LocalPath != cfg.LocalPath {
+				moved, _ := filepath.Glob(filepath.Join(updated.LocalPath, "*"))
+				files = append(files, moved...)
+			}
+			if len(files) != 2 {
+				t.Fatalf("recordings = %v, want one before and one after the save", files)
+			}
+			for _, want := range []struct{ dir, ext, data string }{
+				{cfg.LocalPath, ".mp3", payload("before")},
+				{updated.LocalPath, tc.afterExt, payload("after")},
+			} {
+				if !slices.ContainsFunc(files, func(file string) bool {
+					data, _ := os.ReadFile(file) //nolint:gosec // Test temp dir.
+					return filepath.Dir(file) == want.dir && filepath.Ext(file) == want.ext && string(data) == want.data
+				}) {
+					t.Errorf("recordings %v hold no %s file in %s with the audio from its settings' time", files, want.ext, want.dir)
+				}
+			}
+		})
+	}
 }
 
 // I12: through an input outage the file keeps pace with the clock (silence),

@@ -26,11 +26,11 @@ func TestBuildFlowRequest(t *testing.T) {
 	if got := int(binary.BigEndian.Uint16(message[2:4])); got != len(message) {
 		t.Errorf("length field = %d, actual = %d", got, len(message))
 	}
-	if got := binary.BigEndian.Uint16(message[4:6]); got != requestFlowSequence {
-		t.Errorf("sequence = %#x", got)
+	if got := binary.BigEndian.Uint16(message[4:6]); got != 1 {
+		t.Errorf("sequence = %#x, want 1", got)
 	}
-	if got := binary.BigEndian.Uint16(message[6:8]); got != requestFlowOpcode {
-		t.Errorf("opcode = %#x", got)
+	if got := binary.BigEndian.Uint16(message[6:8]); got != 0x0100 {
+		t.Errorf("opcode = %#x, want 0x0100", got)
 	}
 	if got := binary.BigEndian.Uint16(message[8:10]); got != 0 {
 		t.Errorf("status = %#x", got)

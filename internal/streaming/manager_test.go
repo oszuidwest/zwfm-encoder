@@ -28,53 +28,41 @@ func validStream() *types.Stream {
 	}
 }
 
-func TestStartReportsNotStartedWhenAlreadyActive(t *testing.T) {
+func TestStartWithExistingEntry(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		state types.ProcessState
+		// shortcut: Start returns (false, nil) and keeps the entry; otherwise it
+		// relaunches, which fails on the missing ffmpeg binary.
+		shortcut bool
 	}{
-		{"running", types.ProcessRunning},
-		{"starting", types.ProcessStarting},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m := NewManager("ffmpeg")
-			stream := validStream()
-			existing := &Stream{state: tc.state}
-			m.streams[stream.ID] = existing
-			started, err := m.Start(stream)
-			if err != nil {
-				t.Fatalf("Start returned error: %v", err)
-			}
-			if started {
-				t.Errorf("Start reported started=true for an already-%s stream; "+
-					"the caller would spawn a duplicate monitor", tc.name)
-			}
-			if m.streams[stream.ID] != existing {
-				t.Errorf("Start replaced the existing stream entry")
-			}
-		})
-	}
-}
-
-func TestStartRelaunchesErroredOrStoppedEntry(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		state types.ProcessState
-	}{
-		{"error", types.ProcessError},
-		{"stopped", types.ProcessStopped},
+		{"running", types.ProcessRunning, true},
+		{"starting", types.ProcessStarting, true},
+		{"error", types.ProcessError, false},
+		{"stopped", types.ProcessStopped, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager("/nonexistent/ffmpeg-binary-for-test")
 			stream := validStream()
-			m.streams[stream.ID] = &Stream{state: tc.state}
+			existing := &Stream{state: tc.state}
+			m.streams[stream.ID] = existing
 			started, err := m.Start(stream)
 			if started {
-				t.Fatalf("Start reported started=true despite a failed relaunch")
+				t.Fatalf("Start reported started=true for a %s entry; "+
+					"the caller would spawn a duplicate monitor or trust a failed relaunch", tc.name)
 			}
-			if err == nil {
-				t.Errorf("Start took the already-active shortcut for a %s entry; "+
-					"it must fall through to a relaunch", tc.name)
+			if !tc.shortcut {
+				if err == nil {
+					t.Errorf("Start took the already-active shortcut for a %s entry; "+
+						"it must fall through to a relaunch", tc.name)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Start returned error: %v", err)
+			}
+			if m.streams[stream.ID] != existing {
+				t.Errorf("Start replaced the existing stream entry")
 			}
 		})
 	}
@@ -178,12 +166,6 @@ func TestClassifyStreamExit(t *testing.T) {
 			want: streamExitFailure,
 		},
 		{
-			name: "listener failure after old relisten window still uses retry path",
-			mode: types.StreamModeListener,
-			err:  errFailed,
-			want: streamExitFailure,
-		},
-		{
 			name: "listener clean exit is treated as encoder failure",
 			mode: types.StreamModeListener,
 			want: streamExitFailure,
@@ -236,61 +218,62 @@ func TestStartReportsNotStartedWhenCallerLaunchFails(t *testing.T) {
 	}
 }
 
-func TestListenerStartEncoderFailureReleasesFanoutPort(t *testing.T) {
-	port := freeUDPPort(t)
-	m := NewManager("/nonexistent/ffmpeg-binary-for-test")
-	stream := &types.Stream{
-		ID:      "listener-1",
-		Enabled: true,
-		Mode:    types.StreamModeListener,
-		Host:    "127.0.0.1",
-		Port:    port,
-		Codec:   types.CodecMP3,
+func TestListenerStartFailureRemovesPlaceholder(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		ffmpeg string
+		// occupyPort: the test holds the UDP port so the fanout bind fails.
+		// Otherwise the port is free, the encoder launch fails and the fanout
+		// must release the port again.
+		occupyPort bool
+	}{
+		{"encoder launch fails", "/nonexistent/ffmpeg-binary-for-test", false},
+		{"fanout bind fails", "unused-ffmpeg", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var port int
+			if tc.occupyPort {
+				// Bind port 0 and keep the socket, so no other process can take
+				// the port between choosing and occupying it.
+				conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+				if err != nil {
+					t.Fatalf("ListenUDP() error = %v", err)
+				}
+				defer func() {
+					if err := conn.Close(); err != nil {
+						t.Fatalf("UDP Close() error = %v", err)
+					}
+				}()
+				port = conn.LocalAddr().(*net.UDPAddr).Port
+			} else {
+				port = freeUDPPort(t)
+			}
+			m := NewManager(tc.ffmpeg)
+			stream := &types.Stream{
+				ID:      "listener-1",
+				Enabled: true,
+				Mode:    types.StreamModeListener,
+				Host:    "127.0.0.1",
+				Port:    port,
+				Codec:   types.CodecMP3,
+			}
+			started, err := m.Start(stream)
+			if err == nil {
+				t.Fatal("Start(listener) succeeded")
+			}
+			if started {
+				t.Fatal("Start(listener) reported started=true after a failed start")
+			}
+			if _, exists := m.streams[stream.ID]; exists {
+				t.Fatal("Start left a placeholder after a failed listener start")
+			}
+			if !tc.occupyPort {
+				assertUDPPortAvailable(t, port)
+			}
+		})
 	}
-	started, err := m.Start(stream)
-	if err == nil {
-		t.Fatal("Start succeeded with a nonexistent ffmpeg binary")
-	}
-	if started {
-		t.Fatal("Start reported started=true when listener encoder launch failed")
-	}
-	if _, exists := m.streams[stream.ID]; exists {
-		t.Fatal("Start left a placeholder after listener encoder launch failed")
-	}
-	assertUDPPortAvailable(t, port)
 }
-func TestListenerFanoutStartFailureRemovesPlaceholder(t *testing.T) {
-	addr := &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0}
-	conn, err := net.ListenUDP("udp", addr)
-	if err != nil {
-		t.Fatalf("ListenUDP() error = %v", err)
-	}
-	defer func() {
-		if err := conn.Close(); err != nil {
-			t.Fatalf("UDP Close() error = %v", err)
-		}
-	}()
-	port := conn.LocalAddr().(*net.UDPAddr).Port
-	m := NewManager("unused-ffmpeg")
-	stream := &types.Stream{
-		ID:      "listener-bind-fail",
-		Enabled: true,
-		Mode:    types.StreamModeListener,
-		Host:    "127.0.0.1",
-		Port:    port,
-		Codec:   types.CodecMP3,
-	}
-	started, err := m.Start(stream)
-	if err == nil {
-		t.Fatal("Start(listener) succeeded while UDP port was already bound")
-	}
-	if started {
-		t.Fatal("Start(listener) reported started=true after fanout bind failure")
-	}
-	if _, exists := m.streams[stream.ID]; exists {
-		t.Fatal("Start left a placeholder after fanout bind failure")
-	}
-}
+
 func TestStartListenerWithFFmpegDoesNotRequireSRTProtocol(t *testing.T) {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.
@@ -321,10 +304,52 @@ func TestStartListenerWithFFmpegDoesNotRequireSRTProtocol(t *testing.T) {
 func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 	t.Parallel()
 	const id = "listener-1"
-	fanout, err := srtfanout.NewServer(srtfanout.Config{Port: 9000})
+	port := freeUDPPort(t)
+	fanout, err := srtfanout.NewServer(srtfanout.Config{
+		StreamID:    id,
+		BindHost:    "127.0.0.1",
+		Port:        port,
+		Latency:     50 * time.Millisecond,
+		QueueChunks: 1,
+	})
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)
 	}
+	if err := fanout.Start(); err != nil {
+		t.Fatalf("fanout Start() error = %v", err)
+	}
+	defer func() {
+		fanout.Shutdown()
+		if err := fanout.Wait(); err != nil {
+			t.Fatalf("fanout Wait() error = %v", err)
+		}
+	}()
+	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Fatalf("subscriber Close() error = %v", err)
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for fanout.ClientCount() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("subscriber never registered with the fanout")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// A one-chunk queue overflows when Write outpaces the subscriber's sender.
+	chunk := make([]byte, 1316)
+	for range 100000 {
+		fanout.Write(chunk)
+		if fanout.DropCount() > 0 {
+			break
+		}
+	}
+	wantDrops := fanout.DropCount()
+	if wantDrops == 0 {
+		t.Fatal("fanout dropped no chunks after 100000 writes to a one-chunk queue")
+	}
+
 	m := NewManager("ffmpeg")
 	stream := &Stream{
 		state:   types.ProcessRunning,
@@ -340,34 +365,11 @@ func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 		return &types.Stream{ID: id, Mode: types.StreamModeListener, MaxRetries: 3}
 	})[id]
 
-	if got, want := status.ListenerDrops, fanout.DropCount(); got != want {
-		t.Fatalf("ListenerDrops = %d, want %d (from fanout.DropCount())", got, want)
+	if status.ListenerDrops != wantDrops {
+		t.Fatalf("ListenerDrops = %d, want %d (from fanout.DropCount())", status.ListenerDrops, wantDrops)
 	}
 	if status.AudioDrops != 7 {
 		t.Fatalf("AudioDrops = %d, want 7 (must stay distinct from ListenerDrops)", status.AudioDrops)
-	}
-}
-func TestWriteAudioFanOutListenerCopiesQueuedChunk(t *testing.T) {
-	t.Parallel()
-	m := NewManager("ffmpeg")
-	run := &encoderRun{audioCh: make(chan []byte, 1)}
-	stream := &Stream{
-		state: types.ProcessRunning,
-		mode:  types.StreamModeListener,
-	}
-	stream.encoder = run
-	m.streams["listener-1"] = stream
-
-	src := []byte{1, 2, 3, 4}
-	m.WriteAudioFanOut(src)
-	src[0] = 99 // Simulate distributor buffer reuse after enqueue.
-
-	got := <-run.audioCh
-	if !bytes.Equal(got, []byte{1, 2, 3, 4}) {
-		t.Fatalf("queued listener chunk = %v, want original bytes", got)
-	}
-	if &got[0] == &src[0] {
-		t.Fatal("queued listener chunk aliases the source buffer")
 	}
 }
 

@@ -22,7 +22,7 @@ func makeKnownStereoPCM(frames int, sampleAt func(int) (int16, int16)) []byte {
 
 func checkLevelNear(t *testing.T, field string, got, want float64) {
 	t.Helper()
-	if math.Abs(got-want) > levelToleranceDB {
+	if math.IsNaN(got) || math.Abs(got-want) > levelToleranceDB {
 		t.Errorf("%s = %.6f dBFS, want %.6f dBFS (+/- %.3f dB)", field, got, want, levelToleranceDB)
 	}
 }

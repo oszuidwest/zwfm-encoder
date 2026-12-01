@@ -74,11 +74,6 @@ func TestNewConfigUsesRandomPasswordAndLANAccess(t *testing.T) {
 	}
 }
 
-func TestExplicitNullBindAddressIsRejected(t *testing.T) {
-	t.Parallel()
-	assertLoadErrorContains(t, `{"system":{"port":8080,"username":"admin","password":"encoder","bind_address":null}}`, "system.bind_address: must not be null")
-}
-
 func TestTrustedProxyConfig(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

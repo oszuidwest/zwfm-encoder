@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestSessionManagerCreateReturnsValidToken(t *testing.T) {
+func TestSessionManagerLifecycle(t *testing.T) {
 	t.Parallel()
 
 	sm := NewSessionManager()
@@ -19,41 +19,40 @@ func TestSessionManagerCreateReturnsValidToken(t *testing.T) {
 	if !sm.Validate(token) {
 		t.Fatal("created token did not validate")
 	}
-}
-
-// invalidTokenCases covers tokens that no validator should ever accept.
-var invalidTokenCases = []struct {
-	name  string
-	token string
-}{
-	{name: "unknown token is rejected", token: "unknown-token"},
-	{name: "empty token is rejected", token: ""},
-}
-
-func TestSessionManagerValidateRejectsInvalidTokens(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range invalidTokenCases {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			sm := NewSessionManager()
-			if sm.Validate(tt.token) {
-				t.Fatalf("Validate(%q) = true, want false", tt.token)
-			}
-		})
+	sm.Delete(token)
+	if sm.Validate(token) {
+		t.Fatal("deleted token validated, want false")
 	}
 }
 
-func TestSessionManagerDeleteRemovesToken(t *testing.T) {
+func TestValidatorsRejectInvalidTokens(t *testing.T) {
 	t.Parallel()
 
-	sm := NewSessionManager()
-	token := sm.Create()
-	sm.Delete(token)
+	validators := []struct {
+		name     string
+		validate func(*SessionManager, string) bool
+	}{
+		{name: "Validate", validate: (*SessionManager).Validate},
+		{name: "ValidateCSRFToken", validate: (*SessionManager).ValidateCSRFToken},
+	}
+	tokens := []struct {
+		name  string
+		token string
+	}{
+		{name: "unknown token is rejected", token: "unknown-token"},
+		{name: "empty token is rejected", token: ""},
+	}
+	for _, v := range validators {
+		for _, tt := range tokens {
+			t.Run(v.name+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
 
-	if sm.Validate(token) {
-		t.Fatal("deleted token validated, want false")
+				sm := NewSessionManager()
+				if v.validate(sm, tt.token) {
+					t.Fatalf("%s(%q) = true, want false", v.name, tt.token)
+				}
+			})
+		}
 	}
 }
 
@@ -116,21 +115,6 @@ func TestSessionManagerCreateCSRFTokenValidatesOnce(t *testing.T) {
 	}
 	if sm.ValidateCSRFToken(token) {
 		t.Fatal("CSRF token validated twice, want single use")
-	}
-}
-
-func TestSessionManagerValidateCSRFTokenRejectsInvalidTokens(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range invalidTokenCases {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			sm := NewSessionManager()
-			if sm.ValidateCSRFToken(tt.token) {
-				t.Fatalf("ValidateCSRFToken(%q) = true, want false", tt.token)
-			}
-		})
 	}
 }
 

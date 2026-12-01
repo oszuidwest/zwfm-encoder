@@ -79,7 +79,4 @@ func TestUnknownEventTypeClassification(t *testing.T) {
 	if got := eventType.Reason(); got != ReasonUnknown {
 		t.Fatalf("Reason() = %q, want %q", got, ReasonUnknown)
 	}
-	if eventType.Reason() == ReasonRoutine {
-		t.Fatal("Reason() == ReasonRoutine, want false")
-	}
 }

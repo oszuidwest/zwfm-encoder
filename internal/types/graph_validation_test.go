@@ -40,7 +40,7 @@ func TestGraphCredentialsIssues(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := graphCodes(tt.cfg.CredentialsIssues())
+			got := issueCodes(tt.cfg.CredentialsIssues())
 			if !slices.Equal(got, tt.wantCodes) {
 				t.Fatalf("CredentialsIssues() codes = %v, want %v", got, tt.wantCodes)
 			}
@@ -71,7 +71,7 @@ func TestGraphClientIssues(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := graphCodes(tt.cfg.ClientIssues())
+			got := issueCodes(tt.cfg.ClientIssues())
 			if !slices.Equal(got, tt.wantCodes) {
 				t.Fatalf("ClientIssues() codes = %v, want %v", got, tt.wantCodes)
 			}
@@ -112,14 +112,16 @@ func TestGraphSendIssues(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := graphCodes(tt.cfg.SendIssues())
+			got := issueCodes(tt.cfg.SendIssues())
 			if !slices.Equal(got, tt.wantCodes) {
 				t.Fatalf("SendIssues() codes = %v, want %v", got, tt.wantCodes)
 			}
 		})
 	}
 }
-func graphCodes(issues validation.Issues) []string {
+
+// issueCodes returns the codes of issues in order, or nil when there are none.
+func issueCodes(issues validation.Issues) []string {
 	if len(issues) == 0 {
 		return nil
 	}

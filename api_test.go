@@ -108,28 +108,31 @@ func TestRegenerateKeyFailedSaveKeepsOldKey(t *testing.T) {
 	}
 }
 
-func TestValidateRecorderLocalPathCreatesWritableDirectory(t *testing.T) {
+func TestValidateRecorderLocalPath(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "archive")
-	recorder := &types.Recorder{
-		StorageMode: types.StorageLocal,
-		LocalPath:   path,
+	tests := []struct {
+		name    string
+		mode    types.StorageMode
+		sub     string // Path below a fresh temp dir.
+		wantErr bool
+	}{
+		{name: "creates writable directory", mode: types.StorageLocal, sub: "archive"},
+		{name: "rejects traversal", mode: types.StorageBoth, sub: "../archive", wantErr: true},
 	}
-	if err := validateRecorderLocalPath(recorder); err != nil {
-		t.Fatalf("validateRecorderLocalPath() error = %v", err)
-	}
-	if info, err := os.Stat(path); err != nil || !info.IsDir() {
-		t.Fatalf("local path stat = (%v, %v), want directory", info, err)
-	}
-}
-func TestValidateRecorderLocalPathRejectsTraversal(t *testing.T) {
-	t.Parallel()
-	recorder := &types.Recorder{
-		StorageMode: types.StorageBoth,
-		LocalPath:   t.TempDir() + "/../archive",
-	}
-	if err := validateRecorderLocalPath(recorder); err == nil {
-		t.Fatal("validateRecorderLocalPath() error = nil, want error")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := t.TempDir() + "/" + tt.sub
+			err := validateRecorderLocalPath(&types.Recorder{StorageMode: tt.mode, LocalPath: path})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateRecorderLocalPath() error = %v, want error %t", err, tt.wantErr)
+			}
+			// Only an accepted path may exist as a directory afterwards.
+			info, statErr := os.Stat(path)
+			if created := statErr == nil && info.IsDir(); created == tt.wantErr {
+				t.Fatalf("local path directory created = %t, want %t", created, !tt.wantErr)
+			}
+		})
 	}
 }
 func TestBuildReadyResponseFailures(t *testing.T) {
@@ -240,16 +243,6 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 	}
 }
 
-func TestBuildReadyResponseAllowsStoppedOnDemandRecorder(t *testing.T) {
-	input := readyFixture()
-	input.recorders[0].RecordingMode = types.RecordingOnDemand
-	input.recorderStatuses["recorder-1"] = types.ProcessStatus{State: types.ProcessStopped}
-	resp, status := buildReadyResponse(&input)
-	if status != http.StatusOK || !resp.Components["recorders"].OK {
-		t.Fatalf("buildReadyResponse() = (%+v, %d), want ready recorders and 200", resp, status)
-	}
-}
-
 func TestBuildReadyResponseRequiresEveryLocalStoragePath(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -294,61 +287,59 @@ func TestBuildReadyResponseRequiresEveryLocalStoragePath(t *testing.T) {
 	}
 }
 
-func TestBuildReadyResponseStoragePathCoverageExceptions(t *testing.T) {
+func TestBuildReadyResponseStaysReady(t *testing.T) {
 	t.Parallel()
+	// addRecorder adds a second on-demand recorder.
+	addRecorder := func(enabled bool, mode types.StorageMode, path string) func(*readyInputs) {
+		return func(in *readyInputs) {
+			in.recorders = append(in.recorders, types.Recorder{ID: "recorder-2", Enabled: enabled, RecordingMode: types.RecordingOnDemand, StorageMode: mode, LocalPath: path})
+		}
+	}
 	tests := []struct {
-		name    string
-		enabled bool
-		mode    types.StorageMode
-		path    string
+		name          string
+		mutate        func(*readyInputs)
+		wantMonitored int // streams.Details["production_monitored"]
 	}{
-		{name: "disabled local recorder", mode: types.StorageLocal, path: "/unchecked"},
-		{name: "S3 ignores local path", enabled: true, mode: types.StorageS3, path: "/unused"},
-		{name: "shared local path", enabled: true, mode: types.StorageLocal, path: "/recordings"},
-		{name: "equivalent local path", enabled: true, mode: types.StorageBoth, path: "/recordings/./"},
+		{
+			name:          "stopped on-demand recorder",
+			wantMonitored: 1,
+			mutate: func(in *readyInputs) {
+				in.recorders[0].RecordingMode = types.RecordingOnDemand
+				in.recorderStatuses["recorder-1"] = types.ProcessStatus{State: types.ProcessStopped}
+			},
+		},
+		// Storage path coverage exceptions: a second recorder that needs no new storage check.
+		{name: "disabled local recorder", wantMonitored: 1, mutate: addRecorder(false, types.StorageLocal, "/unchecked")},
+		{name: "S3 ignores local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageS3, "/unused")},
+		{name: "shared local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageLocal, "/recordings")},
+		{name: "equivalent local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageBoth, "/recordings/./")},
+		{
+			name:          "unstable listener-only streams",
+			wantMonitored: 0,
+			mutate: func(in *readyInputs) {
+				in.streams = []types.Stream{{ID: "listener-1", Enabled: true, Mode: types.StreamModeListener}}
+				in.streamStatuses = map[string]types.ProcessStatus{"listener-1": {State: types.ProcessRunning, Stable: false}}
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			in := readyFixture()
-			in.recorders = append(in.recorders, types.Recorder{
-				ID: "recorder-2", Enabled: tt.enabled, RecordingMode: types.RecordingOnDemand,
-				StorageMode: tt.mode, LocalPath: tt.path,
-			})
+			tt.mutate(&in)
 			resp, status := buildReadyResponse(&in)
-			if status != http.StatusOK || !resp.Components["recording_storage"].OK {
-				t.Fatalf("status=%d storage=%+v, want 200 and ready", status, resp.Components["recording_storage"])
+			if status != http.StatusOK {
+				t.Fatalf("status = %d, want 200; response = %+v", status, resp)
+			}
+			for _, name := range []string{"recorders", "recording_storage", "streams"} {
+				if !resp.Components[name].OK {
+					t.Fatalf("%s component = %+v, want OK", name, resp.Components[name])
+				}
+			}
+			if got := resp.Components["streams"].Details["production_monitored"]; got != tt.wantMonitored {
+				t.Fatalf("production_monitored = %v, want %d", got, tt.wantMonitored)
 			}
 		})
-	}
-}
-
-func TestBuildReadyResponseIgnoresListenerStreams(t *testing.T) {
-	t.Parallel()
-	input := readyFixture()
-	input.streams = []types.Stream{
-		{
-			ID:      "listener-1",
-			Enabled: true,
-			Mode:    types.StreamModeListener,
-		},
-	}
-	input.streamStatuses = map[string]types.ProcessStatus{
-		"listener-1": {
-			State:  types.ProcessRunning,
-			Stable: false,
-		},
-	}
-	resp, status := buildReadyResponse(&input)
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, want %d; response = %+v", status, http.StatusOK, resp)
-	}
-	streams := resp.Components["streams"]
-	if !streams.OK {
-		t.Fatalf("streams component = %+v, want OK for listener-only config", streams)
-	}
-	if got := streams.Details["production_monitored"]; got != 0 {
-		t.Fatalf("production_monitored = %v, want 0", got)
 	}
 }
 
@@ -625,24 +616,25 @@ func healthFixture() healthInputs {
 	}
 }
 
-func TestBuildHealthResponseKeepsAudioConditionsInformational(t *testing.T) {
-	in := healthFixture()
-	in.audioLevels.SilenceLevel = audio.SilenceLevelActive
-	in.audioLevels.ChannelImbalanceLevel = audio.ImbalanceLevelActive
-	resp, status := buildHealthResponse(&in)
-	if status != http.StatusOK || resp.Status != "healthy" || !resp.SilenceDetected || !resp.ChannelImbalanceDetected {
-		t.Fatalf("buildHealthResponse() = (%+v, %d), want healthy, both audio flags, and 200", resp, status)
-	}
-}
-
-func TestBuildHealthResponseUnhealthyConditions(t *testing.T) {
+func TestBuildHealthResponse(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name   string
-		mutate func(*healthInputs)
+		name       string
+		mutate     func(*healthInputs)
+		wantStatus int
+		wantText   string
+		wantAudio  bool // SilenceDetected and ChannelImbalanceDetected
 	}{
-		{"ffmpeg unavailable", func(in *healthInputs) { in.ffmpegAvailable = false }},
-		{"encoder not running", func(in *healthInputs) { in.encoderStatus.State = types.StateStopped }},
+		{
+			name: "audio conditions stay informational",
+			mutate: func(in *healthInputs) {
+				in.audioLevels.SilenceLevel = audio.SilenceLevelActive
+				in.audioLevels.ChannelImbalanceLevel = audio.ImbalanceLevelActive
+			},
+			wantStatus: http.StatusOK, wantText: "healthy", wantAudio: true,
+		},
+		{name: "ffmpeg unavailable", mutate: func(in *healthInputs) { in.ffmpegAvailable = false }, wantStatus: http.StatusServiceUnavailable, wantText: "unhealthy"},
+		{name: "encoder not running", mutate: func(in *healthInputs) { in.encoderStatus.State = types.StateStopped }, wantStatus: http.StatusServiceUnavailable, wantText: "unhealthy"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -650,8 +642,8 @@ func TestBuildHealthResponseUnhealthyConditions(t *testing.T) {
 			in := healthFixture()
 			tt.mutate(&in)
 			resp, status := buildHealthResponse(&in)
-			if status != http.StatusServiceUnavailable || resp.Status != "unhealthy" {
-				t.Fatalf("status = %d/%q, want 503/unhealthy", status, resp.Status)
+			if status != tt.wantStatus || resp.Status != tt.wantText || resp.SilenceDetected != tt.wantAudio || resp.ChannelImbalanceDetected != tt.wantAudio {
+				t.Fatalf("buildHealthResponse() = (%+v, %d), want %d/%q, audio flags %t", resp, status, tt.wantStatus, tt.wantText, tt.wantAudio)
 			}
 		})
 	}
@@ -782,27 +774,37 @@ func TestNotificationTestEndpointPreflights(t *testing.T) {
 	}
 }
 
-func TestHandleTestS3MissingFieldReturnsBadRequest(t *testing.T) {
+func TestHandleTestS3Preflight(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		body    string
-		wantErr string
+		name       string
+		body       string
+		wantStatus int
+		wantErr    string
 	}{
 		{
-			name:    "missing bucket reported first",
-			body:    `{}`,
-			wantErr: "s3_bucket is required",
+			name:       "missing bucket reported first",
+			body:       `{}`,
+			wantStatus: http.StatusBadRequest,
+			wantErr:    "s3_bucket is required",
 		},
 		{
-			name:    "bucket set, access key missing",
-			body:    `{"s3_bucket": "b"}`,
-			wantErr: "s3_access_key_id is required",
+			name:       "bucket set, access key missing",
+			body:       `{"s3_bucket": "b"}`,
+			wantStatus: http.StatusBadRequest,
+			wantErr:    "s3_access_key_id is required",
 		},
 		{
-			name:    "bucket+access set, secret missing",
-			body:    `{"s3_bucket": "b", "s3_access_key_id": "k"}`,
-			wantErr: "s3_secret_access_key is required",
+			name:       "bucket+access set, secret missing",
+			body:       `{"s3_bucket": "b", "s3_access_key_id": "k"}`,
+			wantStatus: http.StatusBadRequest,
+			wantErr:    "s3_secret_access_key is required",
+		},
+		{
+			name:       "missing fallback recorder",
+			body:       `{"recorder_id":"recorder-missing","s3_bucket":"b","s3_access_key_id":"k"}`,
+			wantStatus: http.StatusNotFound,
+			wantErr:    "Recorder not found",
 		},
 	}
 	for _, tt := range tests {
@@ -810,7 +812,7 @@ func TestHandleTestS3MissingFieldReturnsBadRequest(t *testing.T) {
 			t.Parallel()
 			s := freshServer(t)
 			rec := runJSONHandler(t, s.handleTestS3, http.MethodPost, "/api/recorders/test-s3", tt.body)
-			assertStatus(t, rec, http.StatusBadRequest)
+			assertStatus(t, rec, tt.wantStatus)
 			assertErrorEqual(t, rec, tt.wantErr)
 		})
 	}
@@ -867,14 +869,6 @@ func TestResolveS3TestSecret(t *testing.T) {
 			}
 		})
 	}
-}
-func TestHandleTestS3MissingFallbackRecorderReturnsNotFound(t *testing.T) {
-	t.Parallel()
-	s := freshServer(t)
-	body := `{"recorder_id":"recorder-missing","s3_bucket":"b","s3_access_key_id":"k"}`
-	rec := runJSONHandler(t, s.handleTestS3, http.MethodPost, "/api/recorders/test-s3", body)
-	assertStatus(t, rec, http.StatusNotFound)
-	assertErrorEqual(t, rec, "Recorder not found")
 }
 
 // seededServer applies an update with valid defaults for unrelated required settings.
@@ -1000,6 +994,31 @@ func seededSensitiveServer(t *testing.T) sensitiveFixture {
 	return fixture
 }
 
+// GET /api/config reports whether stored secrets exist, never their values (#282).
+func TestHandleAPIConfigReportsRecordingAPIKeyPresence(t *testing.T) {
+	t.Parallel()
+	fixture := seededSensitiveServer(t)
+	unconfigured := freshServer(t)
+	for _, tt := range []struct {
+		name string
+		s    *Server
+		want bool
+	}{
+		{name: "configured", s: fixture.server, want: true},
+		{name: "unconfigured", s: unconfigured, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.s.encoder = &encoder.Encoder{}
+			rec := runJSONHandler(t, tt.s.handleAPIConfig, http.MethodGet, "/api/config", "")
+			assertStatus(t, rec, http.StatusOK)
+			assertNotContains(t, rec.Body.Bytes(), fixture.recordingAPIKey, fixture.webhookURL)
+			if got := decodeJSON[types.APIConfigResponse](t, rec.Body.Bytes()).RecordingHasAPIKey; got != tt.want {
+				t.Fatalf("recording_has_api_key = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	// Keep this test serial: the injected device list is package-wide.
 	listAudioDevice(t, validAPISettingsString("AudioInput"))
@@ -1024,8 +1043,12 @@ func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 		}
 		snapshot := reloaded.Snapshot()
 		assertSettingsPersisted(t, reflect.ValueOf(update).Elem(), reflect.ValueOf(snapshot), "SettingsUpdate")
-		if got, want := reloaded.DetectorSettings(), snapshot.DetectorSettingsSnapshot; !reflect.DeepEqual(got, want) {
-			t.Fatalf("DetectorSettings() = %+v, want %+v", got, want)
+		detector := reflect.ValueOf(reloaded.DetectorSettings())
+		for i := range detector.NumField() {
+			name := detector.Type().Field(i).Name
+			if got, want := detector.Field(i).Interface(), reflect.ValueOf(update).Elem().FieldByName(name).Interface(); got != want {
+				t.Fatalf("DetectorSettings().%s = %v, want %v", name, got, want)
+			}
 		}
 
 		getRec := runJSONHandler(t, s.handleAPIConfig, http.MethodGet, "/api/config", "")
@@ -1183,7 +1206,12 @@ func assertSettingsPersisted(t *testing.T, update, snapshot reflect.Value, path 
 			t.Fatalf("%s has no matching Snapshot field", fieldPath)
 		}
 		if fieldInfo.Name == "ZabbixEvents" {
-			want = reflect.ValueOf(want.Interface().(types.ZabbixEventSubscriptions).ToEventSubscriptions())
+			// Zabbix has no AudioDump event; every other flag keeps its field name.
+			expected := reflect.New(got.Type()).Elem()
+			for j := range want.NumField() {
+				expected.FieldByName(want.Type().Field(j).Name).Set(want.Field(j))
+			}
+			want = expected
 		}
 		if want.Kind() == reflect.Struct && want.Type() == got.Type() {
 			assertSettingsPersisted(t, want, got, fieldPath)

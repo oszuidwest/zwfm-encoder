@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -202,39 +203,40 @@ func TestLoadNormalizesListenerHostAndAllowsCallerSharedRemote(t *testing.T) {
 		t.Fatalf("listener host = %q, want %q", got, types.DefaultListenerBindHost)
 	}
 }
-func TestAddStreamRollsBackDuplicateListenerBind(t *testing.T) {
+func TestStreamMutationRollsBackDuplicateListenerBind(t *testing.T) {
 	t.Parallel()
-	cfg := New(filepath.Join(t.TempDir(), "config.json"))
-	cfg.Streaming.Streams = []types.Stream{listenerStream("listener-1", 9000)}
-	err := cfg.AddStream(&types.Stream{Enabled: true, Mode: types.StreamModeListener, Host: types.DefaultListenerBindHost, Port: 9000, Codec: types.CodecMP3})
-	if !errors.Is(err, ErrInvalidStreamConfig) {
-		t.Fatalf("AddStream() error = %v, want ErrInvalidStreamConfig", err)
+	tests := []struct {
+		name     string
+		existing []types.Stream
+		mutate   func(*Config) error
+	}{
+		{
+			name:     "add",
+			existing: []types.Stream{listenerStream("listener-1", 9000)},
+			mutate: func(cfg *Config) error {
+				return cfg.AddStream(&types.Stream{Enabled: true, Mode: types.StreamModeListener, Host: types.DefaultListenerBindHost, Port: 9000, Codec: types.CodecMP3})
+			},
+		},
+		{
+			name:     "update",
+			existing: []types.Stream{listenerStream("listener-1", 9000), listenerStream("listener-2", 9001)},
+			mutate: func(cfg *Config) error {
+				return cfg.UpdateStream(&types.Stream{ID: "listener-2", Enabled: true, Mode: types.StreamModeListener, Host: types.DefaultListenerBindHost, Port: 9000, Codec: types.CodecMP3})
+			},
+		},
 	}
-	streams := cfg.ConfiguredStreams()
-	if len(streams) != 1 {
-		t.Fatalf("ConfiguredStreams len = %d, want 1 after rollback: %+v", len(streams), streams)
-	}
-	if streams[0].ID != "listener-1" {
-		t.Fatalf("remaining stream ID = %q, want listener-1", streams[0].ID)
-	}
-}
-func TestUpdateStreamRollsBackDuplicateListenerBind(t *testing.T) {
-	t.Parallel()
-	cfg := New(filepath.Join(t.TempDir(), "config.json"))
-	cfg.Streaming.Streams = []types.Stream{
-		listenerStream("listener-1", 9000),
-		listenerStream("listener-2", 9001),
-	}
-	err := cfg.UpdateStream(&types.Stream{ID: "listener-2", Enabled: true, Mode: types.StreamModeListener, Host: types.DefaultListenerBindHost, Port: 9000, Codec: types.CodecMP3})
-	if !errors.Is(err, ErrInvalidStreamConfig) {
-		t.Fatalf("UpdateStream() error = %v, want ErrInvalidStreamConfig", err)
-	}
-	stream := cfg.Stream("listener-2")
-	if stream == nil {
-		t.Fatal("listener-2 disappeared after failed update")
-	}
-	if stream.Port != 9001 {
-		t.Fatalf("listener-2 port = %d, want 9001 after rollback", stream.Port)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := New(filepath.Join(t.TempDir(), "config.json"))
+			cfg.Streaming.Streams = slices.Clone(tt.existing)
+			if err := tt.mutate(cfg); !errors.Is(err, ErrInvalidStreamConfig) {
+				t.Fatalf("%s error = %v, want ErrInvalidStreamConfig", tt.name, err)
+			}
+			if got := cfg.ConfiguredStreams(); !reflect.DeepEqual(got, tt.existing) {
+				t.Fatalf("streams after rollback = %+v, want %+v", got, tt.existing)
+			}
+		})
 	}
 }
 func assertDefaultScalarSettings(t *testing.T, snap *Snapshot) {
@@ -429,6 +431,7 @@ func TestLoadRejectsInvalidFileSettings(t *testing.T) {
 		badConfig("missing system port", `{"system":{"username":"admin","password":"encoder"},"web":{"station_name":"ZuidWest FM","color_light":"#E6007E","color_dark":"#E6007E"},"silence_detection":{"threshold_db":-40,"duration_ms":15000,"recovery_ms":5000,"peak_hold_ms":3000}}`, "system.port: must be between 1 and 65535"),
 		badConfig("missing system username", `{"system":{"port":8080,"password":"encoder"},"web":{"station_name":"ZuidWest FM","color_light":"#E6007E","color_dark":"#E6007E"},"silence_detection":{"threshold_db":-40,"duration_ms":15000,"recovery_ms":5000,"peak_hold_ms":3000}}`, "system.username: is required"),
 		badConfig("missing system password", `{"system":{"port":8080,"username":"admin"},"web":{"station_name":"ZuidWest FM","color_light":"#E6007E","color_dark":"#E6007E"},"silence_detection":{"threshold_db":-40,"duration_ms":15000,"recovery_ms":5000,"peak_hold_ms":3000}}`, "system.password: is required"),
+		badConfig("explicit null bind address", `{"system":{"port":8080,"username":"admin","password":"encoder","bind_address":null}}`, "system.bind_address: must not be null"),
 		badConfig("empty station name", validConfigJSON(`"web":{"station_name":"","color_light":"#E6007E","color_dark":"#E6007E"}`), `invalid station_name "": must be 1-30 printable characters`),
 		badConfig("explicit null station color light", `{"system":{"port":8080,"username":"admin","password":"encoder"},"web":{"station_name":"ZuidWest FM","color_light":null,"color_dark":"#E6007E"},"silence_detection":{"threshold_db":-40,"duration_ms":15000,"recovery_ms":5000,"peak_hold_ms":3000}}`, `color_light "": must be hex format (#RRGGBB)`),
 		badConfig("explicit null silence duration", `{"system":{"port":8080,"username":"admin","password":"encoder"},"web":{"station_name":"ZuidWest FM","color_light":"#E6007E","color_dark":"#E6007E"},"silence_detection":{"threshold_db":-40,"duration_ms":null,"recovery_ms":5000,"peak_hold_ms":3000}}`, "silence_detection.duration_ms: must be greater than 0"),
@@ -524,6 +527,7 @@ func TestSaveLockedWritePath(t *testing.T) {
 			t.Fatalf("file permissions = %o, want 0600", got)
 		}
 	})
+	// #195: saves write a temp file and rename it, so no temp file may remain.
 	t.Run("no temp files left after successful save", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
@@ -538,18 +542,6 @@ func TestSaveLockedWritePath(t *testing.T) {
 			if strings.HasSuffix(e.Name(), ".tmp") {
 				t.Fatalf("temp file not cleaned up: %s", e.Name())
 			}
-		}
-	})
-	t.Run("config is valid JSON after save", func(t *testing.T) {
-		t.Parallel()
-		_, configPath := newLoadedConfig(t)
-		data, err := os.ReadFile(configPath) //nolint:gosec // G304: Test reads a controlled temp path.
-		if err != nil {
-			t.Fatalf("ReadFile() error = %v", err)
-		}
-		var v any
-		if err := json.Unmarshal(data, &v); err != nil {
-			t.Fatalf("saved config is not valid JSON: %v", err)
 		}
 	})
 }

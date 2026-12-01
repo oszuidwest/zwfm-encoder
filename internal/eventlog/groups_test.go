@@ -746,75 +746,65 @@ func TestGroupEventsUploadAbandonedIsFailed(t *testing.T) {
 	t.Parallel()
 
 	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
-	events := decorateNewestFirst(
-		testEvent(base, 1, UploadAbandoned, map[string]any{
+	upload := func(offset int, eventType EventType, errText string, retry int) Event {
+		return testEvent(base, offset, eventType, map[string]any{
 			"recorder_name": "hourly",
 			"filename":      "hourly.mp3",
-			"error":         "s3 offline",
-			"retry":         4,
-		}),
-	)
-
-	groups := GroupEvents(events, nil)
-	if len(groups.Attention) != 1 {
-		t.Fatalf("attention len = %d, want 1", len(groups.Attention))
+			"error":         errText,
+			"retry":         retry,
+		})
 	}
-	item := groups.Attention[0]
-	if item.StatusText != "Failed" {
-		t.Fatalf("status = %q, want Failed", item.StatusText)
+	tests := []struct {
+		name       string
+		events     []EventView
+		wantChip   string
+		wantDetail string
+	}{
+		{
+			// No open upload incident: the abandon starts its own.
+			name:       "lone abandon",
+			events:     decorateNewestFirst(upload(1, UploadAbandoned, "s3 offline", 4)),
+			wantChip:   "gave up after 4",
+			wantDetail: "s3 offline",
+		},
+		{
+			// An open failed/retry incident is closed by the abandon.
+			name: "abandon closes open upload incident",
+			events: decorateNewestFirst(
+				upload(3, UploadAbandoned, "final timeout", 24),
+				upload(2, UploadRetry, "still offline", 2),
+				upload(1, UploadFailed, "s3 offline", 1),
+			),
+			wantChip:   "gave up after 24",
+			wantDetail: "final timeout",
+		},
 	}
-	if !containsString(item.Chips, "gave up after 4") {
-		t.Fatalf("chips = %v, want gave up after 4", item.Chips)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			groups := GroupEvents(tt.events, nil)
+			if len(groups.Attention) != 1 {
+				t.Fatalf("attention len = %d, want 1", len(groups.Attention))
+			}
+			item := groups.Attention[0]
+			if item.StatusText != "Failed" {
+				t.Fatalf("status = %q, want Failed", item.StatusText)
+			}
+			if item.Title != "Upload abandoned" {
+				t.Fatalf("title = %q, want Upload abandoned", item.Title)
+			}
+			if !containsString(item.Chips, tt.wantChip) {
+				t.Fatalf("chips = %v, want %s", item.Chips, tt.wantChip)
+			}
+			if item.Detail != tt.wantDetail {
+				t.Fatalf("detail = %q, want %s", item.Detail, tt.wantDetail)
+			}
+			if len(item.Events) != len(tt.events) {
+				t.Fatalf("incident events = %d, want %d", len(item.Events), len(tt.events))
+			}
+			assertPartition(t, tt.events, &groups)
+		})
 	}
-	assertPartition(t, events, &groups)
-}
-
-func TestGroupEventsUploadAbandonedClosesOpenUploadIncidentAsFailed(t *testing.T) {
-	t.Parallel()
-
-	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
-	events := decorateNewestFirst(
-		testEvent(base, 3, UploadAbandoned, map[string]any{
-			"recorder_name": "hourly",
-			"filename":      "hourly.mp3",
-			"error":         "final timeout",
-			"retry":         24,
-		}),
-		testEvent(base, 2, UploadRetry, map[string]any{
-			"recorder_name": "hourly",
-			"filename":      "hourly.mp3",
-			"error":         "still offline",
-			"retry":         2,
-		}),
-		testEvent(base, 1, UploadFailed, map[string]any{
-			"recorder_name": "hourly",
-			"filename":      "hourly.mp3",
-			"error":         "s3 offline",
-			"retry":         1,
-		}),
-	)
-
-	groups := GroupEvents(events, nil)
-	if len(groups.Attention) != 1 {
-		t.Fatalf("attention len = %d, want 1", len(groups.Attention))
-	}
-	item := groups.Attention[0]
-	if item.StatusText != "Failed" {
-		t.Fatalf("status = %q, want Failed", item.StatusText)
-	}
-	if item.Title != "Upload abandoned" {
-		t.Fatalf("title = %q, want Upload abandoned", item.Title)
-	}
-	if !containsString(item.Chips, "gave up after 24") {
-		t.Fatalf("chips = %v, want gave up after 24", item.Chips)
-	}
-	if item.Detail != "final timeout" {
-		t.Fatalf("detail = %q, want final timeout", item.Detail)
-	}
-	if len(item.Events) != len(events) {
-		t.Fatalf("incident events = %d, want %d", len(item.Events), len(events))
-	}
-	assertPartition(t, events, &groups)
 }
 
 func TestGroupEventsLabelsMultipleRoutineRecorders(t *testing.T) {

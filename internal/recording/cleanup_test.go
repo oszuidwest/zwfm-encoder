@@ -18,77 +18,24 @@ import (
 func TestRecordingFileTime(t *testing.T) {
 	t.Parallel()
 
+	// Every matching row names the same minute.
 	wantTime := time.Date(2026, time.September, 28, 14, 37, 0, 0, time.Local)
 	tests := []struct {
-		name     string
-		safeName string
-		filename string
-		wantTime time.Time
-		wantOK   bool
+		name, safeName, filename string
+		// wantOK: the file belongs to the recorder; such rows also check wantTime.
+		wantOK bool
 	}{
-		{
-			name:     "own file",
-			safeName: "Studio",
-			filename: "Studio-2026-09-28-14-37.mp3",
-			wantTime: wantTime,
-			wantOK:   true,
-		},
-		{
-			name:     "other recorder with shared prefix",
-			safeName: "Studio",
-			filename: "Studio-B-2026-09-28-14-37.mp3",
-		},
-		{
-			name:     "numeric collision suffix",
-			safeName: "Studio",
-			filename: "Studio-2026-09-28-14-37-2.mp3",
-			wantTime: wantTime,
-			wantOK:   true,
-		},
-		{
-			name:     "extension of a removed codec",
-			safeName: "Studio",
-			filename: "Studio-2026-09-28-14-37.ogg",
-			wantTime: wantTime,
-			wantOK:   true,
-		},
-		{
-			name:     "file of another tool",
-			safeName: "Studio",
-			filename: "Studio-2026-09-28-14-37.json",
-		},
-		{
-			name:     "double extension",
-			safeName: "Studio",
-			filename: "Studio-2026-09-28-14-37.mp3.bak",
-		},
-		{
-			name:     "recorder name containing a timestamp",
-			safeName: "Studio-2024-01-01-00-00",
-			filename: "Studio-2024-01-01-00-00-2026-09-28-14-37.ts",
-			wantTime: wantTime,
-			wantOK:   true,
-		},
-		{
-			name:     "file of a recorder whose name extends ours with a timestamp",
-			safeName: "Studio",
-			filename: "Studio-2024-01-01-00-00-2026-09-28-14-37.ts",
-		},
-		{
-			name:     "unrelated file",
-			safeName: "Studio",
-			filename: "notes.txt",
-		},
-		{
-			name:     "underscore timestamp layout",
-			safeName: "Studio",
-			filename: "Studio-2026-09-28_14-37-00-2.mp3",
-		},
-		{
-			name:     "non-numeric collision suffix",
-			safeName: "Studio",
-			filename: "Studio-2026-09-28-14-37-copy.mp3",
-		},
+		{"own file", "Studio", "Studio-2026-09-28-14-37.mp3", true},
+		{"other recorder with shared prefix", "Studio", "Studio-B-2026-09-28-14-37.mp3", false},
+		{"numeric collision suffix", "Studio", "Studio-2026-09-28-14-37-2.mp3", true},
+		{"extension of a removed codec", "Studio", "Studio-2026-09-28-14-37.ogg", true},
+		{"file of another tool", "Studio", "Studio-2026-09-28-14-37.json", false},
+		{"double extension", "Studio", "Studio-2026-09-28-14-37.mp3.bak", false},
+		{"recorder name containing a timestamp", "Studio-2024-01-01-00-00", "Studio-2024-01-01-00-00-2026-09-28-14-37.ts", true},
+		{"file of a recorder whose name extends ours with a timestamp", "Studio", "Studio-2024-01-01-00-00-2026-09-28-14-37.ts", false},
+		{"unrelated file", "Studio", "notes.txt", false},
+		{"underscore timestamp layout", "Studio", "Studio-2026-09-28_14-37-00-2.mp3", false},
+		{"non-numeric collision suffix", "Studio", "Studio-2026-09-28-14-37-copy.mp3", false},
 	}
 
 	for _, tt := range tests {
@@ -99,8 +46,8 @@ func TestRecordingFileTime(t *testing.T) {
 			if gotOK != tt.wantOK {
 				t.Fatalf("recordingFileTime(%q, %q) ok = %t, want %t", tt.safeName, tt.filename, gotOK, tt.wantOK)
 			}
-			if tt.wantOK && !gotTime.Equal(tt.wantTime) {
-				t.Errorf("recordingFileTime(%q, %q) = %v, want %v", tt.safeName, tt.filename, gotTime, tt.wantTime)
+			if tt.wantOK && !gotTime.Equal(wantTime) {
+				t.Errorf("recordingFileTime(%q, %q) = %v, want %v", tt.safeName, tt.filename, gotTime, wantTime)
 			}
 		})
 	}
