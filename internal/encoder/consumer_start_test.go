@@ -261,8 +261,9 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 			}
 			e.streamManager = streaming.NewManager(ffmpeg)
 			e.srtAvailable = true
-			stream := types.Stream{ID: "s1", Enabled: true, Host: "localhost", Port: 9000, Codec: types.CodecPCM}
-			unsaved := types.Stream{ID: "s2", Enabled: true, Host: "localhost", Port: 9100, Codec: types.CodecPCM}
+			// MP3 streams run the FFmpeg stand-in; PCM would run in-process.
+			stream := types.Stream{ID: "s1", Enabled: true, Host: "localhost", Port: 9000, Codec: types.CodecMP3}
+			unsaved := types.Stream{ID: "s2", Enabled: true, Host: "localhost", Port: 9100, Codec: types.CodecMP3}
 			e.config.Streaming.Streams = []types.Stream{stream, unsaved}
 
 			// Run 1 is live and both streams run.

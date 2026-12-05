@@ -186,10 +186,11 @@ func (s *Stream) ModeOrDefault() StreamMode {
 }
 
 // RequiresFFmpegSRT reports whether the stream depends on FFmpeg's SRT output.
-// Caller-mode streams send SRT through FFmpeg; listener-mode streams serve SRT via the
-// gosrt fanout, so FFmpeg's SRT capability is irrelevant to them.
+// Caller-mode MP3 and Opus streams send SRT through FFmpeg. PCM streams are
+// encoded and sent in-process with gosrt, and listener-mode streams serve SRT
+// via the gosrt fanout, so FFmpeg's SRT capability is irrelevant to them.
 func (s *Stream) RequiresFFmpegSRT() bool {
-	return s.ModeOrDefault() != StreamModeListener
+	return s.ModeOrDefault() != StreamModeListener && s.Codec != CodecPCM
 }
 
 // ListenerBindHost returns the bind host for listener streams.

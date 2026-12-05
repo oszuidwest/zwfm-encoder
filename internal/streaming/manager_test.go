@@ -18,13 +18,15 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
+// validStream returns a caller stream that runs through FFmpeg; PCM streams
+// run the in-process encoder instead.
 func validStream() *types.Stream {
 	return &types.Stream{
 		ID:      "s1",
 		Enabled: true,
 		Host:    "localhost",
 		Port:    9000,
-		Codec:   types.CodecPCM,
+		Codec:   types.CodecMP3,
 	}
 }
 

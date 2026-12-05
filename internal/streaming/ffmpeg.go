@@ -1,4 +1,6 @@
-// Package streaming manages FFmpeg streaming processes.
+// Package streaming manages SRT streams. MP3 and Opus streams run an FFmpeg
+// process; PCM streams are muxed to SMPTE 302M in MPEG-TS in-process and sent
+// with gosrt.
 package streaming
 
 import (

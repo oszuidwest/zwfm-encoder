@@ -3,14 +3,13 @@ package streaming
 import (
 	"time"
 
-	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 const (
 	// listenerBufferDuration is the target buffered audio per subscriber.
-	// Queue depth is derived from codec byte rate so PCM absorbs encoder bursts.
 	listenerBufferDuration = 2 * time.Second
 	// minListenerQueueChunks keeps low-bitrate queues deep enough for bursts.
 	minListenerQueueChunks = 8
@@ -18,10 +17,6 @@ const (
 	maxListenerQueueChunks = 256
 	// listenerLatencyPCM gives PCM retransmission time for its larger queue.
 	listenerLatencyPCM = time.Second
-	// pcmListenerBytesPerSecond estimates PCM after s302m framing.
-	// SMPTE 302M carries each 16-bit sample in roughly 20 bits before MPEG-TS
-	// overhead, so sizing on raw capture bytes would under-buffer PCM.
-	pcmListenerBytesPerSecond = audio.BytesPerSecond * 20 / 16
 )
 
 // listenerFanoutConfig returns an SRT fan-out config tuned for a listener stream.
@@ -36,9 +31,14 @@ func listenerFanoutConfig(stream *types.Stream) srtfanout.Config {
 	}
 }
 
-// listenerQueueChunks returns the queue depth for listenerBufferDuration at the
-// stream's encoded byte rate, clamped to min/max bounds.
+// listenerQueueChunks returns the queue depth for listenerBufferDuration,
+// clamped to min/max bounds. The PCM encoder hands the fan-out one chunk per
+// 10 ms block; FFmpeg's chunks are reads of up to listenerStdoutBufferSize
+// bytes at the codec's byte rate.
 func listenerQueueChunks(stream *types.Stream) int {
+	if stream.Codec == types.CodecPCM {
+		return min(int(listenerBufferDuration/pcmts.BlockDuration), maxListenerQueueChunks)
+	}
 	bytesPerSec := listenerBytesPerSecond(stream)
 	targetBytes := bytesPerSec * int(listenerBufferDuration.Milliseconds()) / 1000
 	chunks := (targetBytes + listenerStdoutBufferSize - 1) / listenerStdoutBufferSize
@@ -53,12 +53,9 @@ func listenerLatency(stream *types.Stream) time.Duration {
 	return srtfanout.DefaultLatency
 }
 
-// listenerBytesPerSecond returns the byte rate used to size listener queues.
-// PCM uses s302m framing; compressed codecs use configured or default bitrate.
+// listenerBytesPerSecond returns the configured or default bitrate of a
+// compressed codec in bytes per second, used to size its listener queue.
 func listenerBytesPerSecond(stream *types.Stream) int {
-	if stream.Codec == types.CodecPCM {
-		return pcmListenerBytesPerSecond
-	}
 	kbit := stream.Bitrate
 	if kbit <= 0 {
 		kbit = stream.Codec.DefaultBitrate()

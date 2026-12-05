@@ -15,9 +15,8 @@ func TestListenerQueueBuffersTargetDurationWithinBounds(t *testing.T) {
 		bitrate int
 		want    int
 	}{
-		// PCM uses the s302m rate, not raw capture bytes.
-		// PCM: ceil(240000 B/s * 2s / 4096) = 118 chunks.
-		{name: "pcm", codec: types.CodecPCM, want: 118},
+		// The PCM encoder writes one chunk per 10 ms block: 2 s / 10 ms.
+		{name: "pcm", codec: types.CodecPCM, want: 200},
 		// Opus default lands exactly on the floor.
 		{name: "opus default", codec: types.CodecOpus, want: 8},
 		// Opus 256k: ceil(32000 B/s * 2s / 4096) = 16 chunks.

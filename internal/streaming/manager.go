@@ -61,7 +61,7 @@ type Manager struct {
 // Stream represents a managed SRT stream to a server.
 type Stream struct {
 	cancel     context.CancelCauseFunc // Stop owns cancellation, including a not-yet-published process.
-	result     *ffmpeg.StartResult
+	result     encoderProcess
 	state      types.ProcessState
 	mode       types.StreamMode // snapshot of the launch-time mode, already defaulted via ModeOrDefault
 	lastError  string
@@ -80,7 +80,7 @@ type Stream struct {
 }
 
 type encoderRun struct {
-	result     *ffmpeg.StartResult
+	result     encoderProcess
 	audioCh    chan []byte
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
@@ -308,11 +308,9 @@ func (m *Manager) claimStream(
 func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
 	retryCount, backoff := placeholder.retryCount, placeholder.backoff
 
-	args := BuildCallerArgs(stream)
+	slog.Info("starting stream", "stream_id", stream.ID, "host", stream.Host, "port", stream.Port, "codec", stream.Codec)
 
-	slog.Info("starting stream", "stream_id", stream.ID, "host", stream.Host, "port", stream.Port)
-
-	result, err := ffmpeg.StartProcessContext(ctx, m.ffmpegPath, args)
+	result, err := m.startCallerProcess(ctx, stream)
 	if err != nil {
 		m.mu.Lock()
 		if m.streams[stream.ID] == placeholder {
@@ -366,6 +364,32 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	}()
 
 	return s, nil
+}
+
+// startCallerProcess starts the encoder for a caller stream: the in-process
+// PCM encoder, which sends over gosrt itself, or FFmpeg for other codecs.
+func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
+	if stream.Codec == types.CodecPCM {
+		return startPCMCaller(ctx, stream)
+	}
+	result, err := ffmpeg.StartProcessContext(ctx, m.ffmpegPath, BuildCallerArgs(stream))
+	if err != nil {
+		return nil, err // not a typed nil in the interface
+	}
+	return result, nil
+}
+
+// startListenerProcess starts the encoder whose stdout feeds a listener's
+// fan-out: the in-process PCM encoder, or FFmpeg for other codecs.
+func (m *Manager) startListenerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
+	if stream.Codec == types.CodecPCM {
+		return startPCMListenerEncoder(ctx)
+	}
+	result, err := ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildListenerPipeArgs(stream))
+	if err != nil {
+		return nil, err // not a typed nil in the interface
+	}
+	return result, nil
 }
 
 func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
@@ -446,11 +470,9 @@ func (m *Manager) removePlaceholder(streamID string, placeholder *Stream) {
 func (m *Manager) startListenerEncoderRun(
 	ctx context.Context, streamID string, s *Stream, cfg *types.Stream,
 ) error {
-	args := BuildListenerPipeArgs(cfg)
+	slog.Info("starting listener encoder", "stream_id", streamID, "host", cfg.ListenerBindHost(), "port", cfg.Port, "codec", cfg.Codec)
 
-	slog.Info("starting listener encoder", "stream_id", streamID, "host", cfg.ListenerBindHost(), "port", cfg.Port)
-
-	result, err := ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, args)
+	result, err := m.startListenerProcess(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -959,7 +981,7 @@ func classifyStreamExit(
 	return streamExitNormalStop
 }
 
-func resolveExitError(result *ffmpeg.StartResult, err error) string {
+func resolveExitError(result encoderProcess, err error) string {
 	if err == nil {
 		return ""
 	}
@@ -974,7 +996,7 @@ func resolveExitError(result *ffmpeg.StartResult, err error) string {
 // handleStreamExit logs the exit of a caller process and updates retry state.
 // Intentional stops are reported by Stop.
 func (m *Manager) handleStreamExit(
-	streamID string, result *ffmpeg.StartResult, backoff *util.Backoff, mode types.StreamMode,
+	streamID string, result encoderProcess, backoff *util.Backoff, mode types.StreamMode,
 	err error, runDuration time.Duration,
 ) {
 	cause := context.Cause(result.Context())
