@@ -15,8 +15,8 @@ import (
 const (
 	// SampleRate is the only sample rate SMPTE 302M allows.
 	SampleRate = 48000
-	// Channels is the channel count this package encodes.
-	Channels = 2
+	// channels is the channel count this package encodes.
+	channels = 2
 	// BlockDuration is the audio duration of one s302m frame and PES packet.
 	BlockDuration = 10 * time.Millisecond
 	// BlockFrames is the number of sample frames per block.
@@ -24,7 +24,7 @@ const (
 	// BlockBytes is the s16le input size of one full block.
 	BlockBytes = BlockFrames * inputFrameBytes
 
-	inputFrameBytes = Channels * 2
+	inputFrameBytes = channels * 2
 	// aes3HeaderLen is AES3_HEADER_LEN in s302menc.c.
 	aes3HeaderLen = 4
 	// s302mFrameBytes is the size of one 16-bit stereo sample frame: 2 x (16 + 4) bits.

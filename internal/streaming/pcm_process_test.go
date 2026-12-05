@@ -38,19 +38,6 @@ func testPCM(frames int) []byte {
 	return pcm
 }
 
-// muxReference returns the transport stream a fresh muxer writes for pcm
-// handed over in blocks, as the PCM encoder reads it.
-func muxReference(pcm []byte) []byte {
-	m := pcmts.NewMuxer()
-	var ts []byte
-	for len(pcm) > 0 {
-		n := min(len(pcm), pcmts.BlockBytes)
-		ts = m.AppendBlock(ts, pcm[:n])
-		pcm = pcm[n:]
-	}
-	return ts
-}
-
 // startTestSRTServer runs a gosrt server on a free local port and returns
 // the port.
 func startTestSRTServer(t *testing.T, connect func(srt.ConnRequest) srt.ConnType, publish func(srt.Conn)) int {
@@ -71,13 +58,73 @@ func startTestSRTServer(t *testing.T, connect func(srt.ConnRequest) srt.ConnType
 	return port
 }
 
+// noFFmpeg is the FFmpeg path of managers that only run PCM streams.
+const noFFmpeg = "/nonexistent/ffmpeg-not-needed-for-pcm"
+
+// waitDone waits for done. The 10 s leave room for gosrt's 5 s peer idle
+// timeout, which ends a connection whose shutdown packet got lost.
 func waitDone(t *testing.T, done <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatalf("timed out waiting for %s", what)
 	}
+}
+
+// waitUntil polls cond until it holds, for at most 15 s: SRT delivery adds
+// the caller's 2 s latency, and a lost shutdown gosrt's 5 s idle timeout.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// startMonitor runs MonitorAndRetry for stream and, at cleanup, stops the
+// stream and waits for the monitor to return.
+func startMonitor(t *testing.T, m *Manager, stream *types.Stream) <-chan struct{} {
+	t.Helper()
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stop)
+	}()
+	t.Cleanup(func() {
+		_ = m.Stop(stream.ID)
+		close(stop)
+		waitMonitorDone(t, done)
+	})
+	return done
+}
+
+// encodeWithPCMEncoder runs pcm through the listener-mode PCM encoder, the
+// production path, and returns its transport stream once stdin is closed.
+func encodeWithPCMEncoder(t *testing.T, pcm []byte) ([]byte, *pcmProcess) {
+	t.Helper()
+	p, err := startPCMListenerEncoder(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make(chan []byte)
+	go func() { b, _ := io.ReadAll(p.Stdout()); out <- b }()
+	for rest := pcm; len(rest) > 0; {
+		n := min(len(rest), 4096) // capture reads do not line up with blocks
+		if _, err := p.WriteStdin(rest[:n]); err != nil {
+			t.Fatalf("WriteStdin() error = %v", err)
+		}
+		rest = rest[n:]
+	}
+	p.CloseStdin()
+	ts := <-out
+	if err := p.Wait(); err != nil {
+		t.Fatalf("Wait() after CloseStdin = %v, want a clean end", err)
+	}
+	return ts, p
 }
 
 func TestCallerSRTConfigUsesBuildSRTURLParameters(t *testing.T) {
@@ -168,26 +215,19 @@ func TestPCMCallerSRTLoopback(t *testing.T) {
 			t.Fatalf("WriteStdin() error = %v", err)
 		}
 		rest = rest[n:]
-		time.Sleep(time.Millisecond)
 	}
-	want := muxReference(pcm)
+	want := pcmts.NewMuxer().AppendBlock(nil, pcm)
 	// SRT delivers after the 2 s latency the caller asks for. Closing the
 	// connection earlier would drop what the receiver still buffers.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	var got []byte
+	waitUntil(t, "the muxer output to arrive", func() bool {
 		mu.Lock()
-		got := bytes.Clone(received)
-		mu.Unlock()
-		if len(got) >= len(want) {
-			if !bytes.Equal(got, want) {
-				t.Fatalf("received %d bytes that differ from the %d-byte muxer output", len(got), len(want))
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("received %d of %d bytes", len(got), len(want))
-		}
-		time.Sleep(20 * time.Millisecond)
+		defer mu.Unlock()
+		got = bytes.Clone(received)
+		return len(got) >= len(want)
+	})
+	if !bytes.Equal(got, want) {
+		t.Fatalf("received %d bytes that differ from the %d-byte muxer output", len(got), len(want))
 	}
 	p.CloseStdin()
 	if err := p.Wait(); err != nil {
@@ -227,14 +267,7 @@ func TestPCMCallerFailsWhenPeerRejectsOrCloses(t *testing.T) {
 			if err != nil {
 				t.Fatalf("startPCMCaller() error = %v", err)
 			}
-			done := make(chan struct{})
-			go func() { defer close(done); _ = p.Wait() }()
-			// A lost shutdown falls back on gosrt's 5 s peer idle timeout.
-			select {
-			case <-done:
-			case <-time.After(10 * time.Second):
-				t.Fatal("the run did not fail")
-			}
+			waitDone(t, p.done, "the run to fail")
 			if err := p.Wait(); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("Wait() = %v, want an error containing %q", err, tt.wantErr)
 			}
@@ -270,9 +303,7 @@ func TestPCMCallerDiscardsAudioAndStopsWhileConnecting(t *testing.T) {
 	waitDone(t, wrote, "writes while connecting; they must not wait for the connection")
 
 	p.Cancel(errStoppedByUser)
-	done := make(chan struct{})
-	go func() { defer close(done); _ = p.Wait() }()
-	waitDone(t, done, "a stop during the handshake")
+	waitDone(t, p.done, "a stop during the handshake")
 	if !errors.Is(context.Cause(p.Context()), errStoppedByUser) {
 		t.Fatalf("context cause = %v, want errStoppedByUser", context.Cause(p.Context()))
 	}
@@ -281,26 +312,32 @@ func TestPCMCallerDiscardsAudioAndStopsWhileConnecting(t *testing.T) {
 	}
 }
 
+func TestPCMCallerCloseStdinWhileConnectingEndsPromptly(t *testing.T) {
+	t.Parallel()
+	// Nothing answers, so the handshake would wait 3 s for its timeout.
+	p, err := startPCMCaller(context.Background(), &types.Stream{Host: "127.0.0.1", Port: freeUDPPort(t), Codec: types.CodecPCM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.CloseStdin()
+	select {
+	case <-p.done:
+	case <-time.After(time.Second):
+		t.Fatal("a clean end waited for the pending connection")
+	}
+	if err := p.Wait(); err != nil {
+		t.Fatalf("Wait() = %v, want a clean end", err)
+	}
+}
+
 func TestPCMListenerEncoderStdinAndStdoutLifecycle(t *testing.T) {
 	t.Parallel()
 	t.Run("close stdin ends cleanly after the tail", func(t *testing.T) {
 		t.Parallel()
-		p, err := startPCMListenerEncoder(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
 		pcm := testPCM(3*pcmts.BlockFrames + 7)
-		out := make(chan []byte)
-		go func() { b, _ := io.ReadAll(p.Stdout()); out <- b }()
-		if _, err := p.WriteStdin(pcm); err != nil {
-			t.Fatal(err)
-		}
-		p.CloseStdin()
-		if got := <-out; !bytes.Equal(got, muxReference(pcm)) {
-			t.Fatalf("stdout = %d bytes, want the %d-byte muxer output", len(got), len(muxReference(pcm)))
-		}
-		if err := p.Wait(); err != nil {
-			t.Fatalf("Wait() = %v, want nil", err)
+		got, p := encodeWithPCMEncoder(t, pcm)
+		if want := pcmts.NewMuxer().AppendBlock(nil, pcm); !bytes.Equal(got, want) {
+			t.Fatalf("stdout = %d bytes, want the %d-byte muxer output", len(got), len(want))
 		}
 		if _, err := p.WriteStdin([]byte{0, 0, 0, 0}); !errors.Is(err, ffmpeg.ErrStdinClosed) {
 			t.Fatalf("WriteStdin() after CloseStdin = %v, want ErrStdinClosed", err)
@@ -359,7 +396,7 @@ func (s *failingSink) Close() error { s.closed.Store(true); return nil }
 func TestPCMEncoderSinkWriteFailureEndsTheRun(t *testing.T) {
 	t.Parallel()
 	sink := &failingSink{writeOK: 2}
-	p, err := startPCMProcess(context.Background(), false, func(context.Context, func(error)) (pcmSink, error) {
+	p, err := startPCMProcess(context.Background(), func(context.Context, func(error)) (io.WriteCloser, error) {
 		return sink, nil
 	})
 	if err != nil {
@@ -408,7 +445,7 @@ func TestPCMCallerKeepsSRTPayloadsAtPktSize(t *testing.T) {
 	// advertises a smaller MSS, so an MSS of 1400 yields 1356-byte packets.
 	conn := &recordingConn{payload: 1356}
 	sink := payloadSink{Conn: conn, size: 1316}
-	ts := muxReference(testPCM(20 * pcmts.BlockFrames))
+	ts := pcmts.NewMuxer().AppendBlock(nil, testPCM(20*pcmts.BlockFrames))
 	if n, err := sink.Write(ts); err != nil || n != len(ts) {
 		t.Fatalf("Write() = %d, %v; want %d, nil", n, err, len(ts))
 	}

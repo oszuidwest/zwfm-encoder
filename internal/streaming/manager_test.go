@@ -652,6 +652,7 @@ type streamEventForTest struct {
 	mode    string
 	event   string
 	message string
+	err     string
 }
 
 func waitForStreamEventCount(

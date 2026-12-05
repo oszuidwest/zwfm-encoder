@@ -35,6 +35,7 @@ const (
 	tablePeriodBlocks = 10
 
 	tsHeaderLen  = 4
+	pcrFieldLen  = 6
 	pesHeaderLen = 14 // start code, stream ID, length, flags, header length, PTS
 )
 
@@ -47,8 +48,7 @@ type Muxer struct {
 
 	patCC, pmtCC, audioCC uint8
 
-	frame []byte
-	pes   []byte
+	pes []byte
 }
 
 // NewMuxer returns a Muxer whose first block starts a new transport stream.
@@ -79,24 +79,29 @@ func (m *Muxer) appendOneBlock(dst, pcm []byte) []byte {
 		dst = m.appendTables(dst)
 	}
 
-	m.frame = m.enc.appendFrame(m.frame[:0], pcm[:frames*inputFrameBytes])
 	// Derived from the total sample count, so short blocks cannot accumulate
 	// rounding error.
 	ticks := firstPTS + m.frames*ptsPerBlock/BlockFrames
 	pts := ticks & timestampMask
 	pcr := (ticks - pcrDelay) & timestampMask
-	m.pes = appendPESHeader(m.pes[:0], len(m.frame), pts)
-	m.pes = append(m.pes, m.frame...)
-	dst = appendPayload(dst, audioPID, &m.audioCC, m.pes, &pcr)
+	m.pes = appendPESHeader(m.pes[:0], aes3HeaderLen+frames*s302mFrameBytes, pts)
+	m.pes = m.enc.appendFrame(m.pes, pcm)
+	dst = appendPES(dst, &m.audioCC, m.pes, pcr)
 
 	m.blocks++
 	m.frames += uint64(frames) //nolint:gosec // G115: at most BlockFrames
 	return dst
 }
 
+// The tables never change, so their sections and CRCs are built once.
+var (
+	patSectionBytes = patSection()
+	pmtSectionBytes = pmtSection()
+)
+
 func (m *Muxer) appendTables(dst []byte) []byte {
-	dst = appendSection(dst, patPID, &m.patCC, patSection())
-	return appendSection(dst, pmtPID, &m.pmtCC, pmtSection())
+	dst = appendSection(dst, patPID, &m.patCC, patSectionBytes)
+	return appendSection(dst, pmtPID, &m.pmtCC, pmtSectionBytes)
 }
 
 // patSection returns the PAT: one program pointing at the PMT PID.
@@ -141,10 +146,7 @@ func appendSection(dst []byte, pid uint16, cc *uint8, section []byte) []byte {
 	dst = appendTSHeader(dst, pid, true, 0x1, cc)
 	dst = append(dst, 0x00) // pointer_field
 	dst = append(dst, section...)
-	for len(dst)-start < PacketSize {
-		dst = append(dst, 0xFF)
-	}
-	return dst
+	return appendFF(dst, PacketSize-(len(dst)-start))
 }
 
 // appendPESHeader appends a private_stream_1 PES header with only a PTS.
@@ -162,55 +164,59 @@ func appendPESHeader(dst []byte, payloadLen int, pts uint64) []byte {
 	)
 }
 
-// appendPayload splits a PES packet over TS packets on pid. The first packet
-// carries the PCR, when pcr is non-nil, and the random access indicator; the
-// last one is padded with adaptation field stuffing.
-func appendPayload(dst []byte, pid uint16, cc *uint8, payload []byte, pcr *uint64) []byte {
-	first := true
-	for len(payload) > 0 {
-		var afBody []byte // adaptation field after its length byte
-		if first && pcr != nil {
-			afBody = appendPCR([]byte{0x50}, *pcr) // random_access_indicator, PCR_flag
+// appendPES splits a PES packet over TS packets on the audio PID. The first
+// packet carries the PCR and the random access indicator; the last one is
+// padded with adaptation field stuffing. It does not allocate beyond dst.
+func appendPES(dst []byte, cc *uint8, pes []byte, pcr uint64) []byte {
+	for first := true; len(pes) > 0; first = false {
+		var af [8]byte // adaptation field after its length byte, before stuffing
+		afLen := -1    // no adaptation field
+		if first {
+			appendPCR(append(af[:0], 0x50), pcr) // random_access_indicator, PCR_flag
+			afLen = 1 + pcrFieldLen
 		}
 		room := PacketSize - tsHeaderLen
-		if afBody != nil {
-			room -= 1 + len(afBody)
+		if afLen >= 0 {
+			room -= 1 + afLen
 		}
-		if len(payload) < room {
+		stuffing := 0
+		if len(pes) < room {
 			// Stuff the adaptation field so the payload fills the packet.
-			stuffing := room - len(payload)
-			switch {
-			case afBody != nil:
-				afBody = appendFF(afBody, stuffing)
-			case stuffing == 1:
-				afBody = []byte{} // a lone zero length byte
-			default:
-				afBody = appendFF([]byte{0x00}, stuffing-2)
+			stuffing = room - len(pes)
+			if afLen < 0 {
+				afLen, stuffing = 0, stuffing-1 // the length byte alone
+				if stuffing > 0 {
+					afLen, stuffing = 1, stuffing-1 // plus a zero flags byte
+				}
 			}
-			room = len(payload)
+			room = len(pes)
 		}
 
 		afc := byte(0x1)
-		if afBody != nil {
+		if afLen >= 0 {
 			afc = 0x3
 		}
-		dst = appendTSHeader(dst, pid, first, afc, cc)
-		if afBody != nil {
-			dst = append(dst, byte(len(afBody)&0xFF)) // at most 183
-			dst = append(dst, afBody...)
+		dst = appendTSHeader(dst, audioPID, first, afc, cc)
+		if afLen >= 0 {
+			dst = append(dst, byte((afLen+stuffing)&0xFF)) // at most 183
+			dst = append(dst, af[:afLen]...)
+			dst = appendFF(dst, stuffing)
 		}
-		dst = append(dst, payload[:room]...)
-		payload = payload[room:]
-		first = false
+		dst = append(dst, pes[:room]...)
+		pes = pes[room:]
 	}
 	return dst
 }
 
-func appendFF(dst []byte, n int) []byte {
-	for range n {
-		dst = append(dst, 0xFF)
+var ffPad = func() (b [PacketSize]byte) {
+	for i := range b {
+		b[i] = 0xFF
 	}
-	return dst
+	return b
+}()
+
+func appendFF(dst []byte, n int) []byte {
+	return append(dst, ffPad[:n]...)
 }
 
 // appendPCR appends a 6-byte PCR with the given 33-bit base and extension 0.

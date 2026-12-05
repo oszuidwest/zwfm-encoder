@@ -33,8 +33,9 @@ func listenerFanoutConfig(stream *types.Stream) srtfanout.Config {
 
 // listenerQueueChunks returns the queue depth for listenerBufferDuration,
 // clamped to min/max bounds. The PCM encoder hands the fan-out one chunk per
-// 10 ms block; FFmpeg's chunks are reads of up to listenerStdoutBufferSize
-// bytes at the codec's byte rate.
+// 10 ms block, because io.Pipe hands each block's write (at most 3008 bytes)
+// to one read of listenerStdoutBufferSize; FFmpeg's chunks are reads of up to
+// that size at the codec's byte rate.
 func listenerQueueChunks(stream *types.Stream) int {
 	if stream.Codec == types.CodecPCM {
 		return min(int(listenerBufferDuration/pcmts.BlockDuration), maxListenerQueueChunks)

@@ -5,7 +5,6 @@ import (
 	"net"
 	"slices"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,10 +20,10 @@ func pcmCallerStream(port int) *types.Stream {
 	return &types.Stream{ID: "pcm", Enabled: true, Host: "127.0.0.1", Port: port, StreamID: "studio", Codec: types.CodecPCM}
 }
 
-// feedAudio writes one 10 ms block through the manager every 10 ms until
-// stop closes, as the capture loop does.
-func feedAudio(m *Manager, stop <-chan struct{}) <-chan struct{} {
-	done := make(chan struct{})
+// feedAudio writes one 10 ms block through the manager every 10 ms until the
+// test ends, as the capture loop does.
+func feedAudio(t *testing.T, m *Manager) {
+	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(pcmts.BlockDuration)
@@ -39,10 +38,11 @@ func feedAudio(m *Manager, stop <-chan struct{}) <-chan struct{} {
 			}
 		}
 	}()
-	return done
+	t.Cleanup(func() { close(stop); <-done })
 }
 
 func TestPCMCallerStreamLifecycle(t *testing.T) {
+	t.Parallel()
 	var received atomic.Int64
 	connClosed := make(chan struct{})
 	port := startTestSRTServer(t,
@@ -59,39 +59,22 @@ func TestPCMCallerStreamLifecycle(t *testing.T) {
 			}
 		})
 
-	m := NewManager("/nonexistent/ffmpeg-not-needed-for-pcm")
+	m := NewManager(noFFmpeg)
 	events := recordStreamEvents(m)
 	stream := pcmCallerStream(port)
 	if started, err := m.Start(stream); err != nil || !started {
 		t.Fatalf("Start() = %v, %v; want started", started, err)
 	}
-	stopChan := make(chan struct{})
-	t.Cleanup(func() { close(stopChan) })
-	monitorDone := make(chan struct{})
-	go func() {
-		defer close(monitorDone)
-		m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stopChan)
-	}()
-	stopFeed := make(chan struct{})
-	fed := feedAudio(m, stopFeed)
-	defer func() { close(stopFeed); <-fed }()
+	monitorDone := startMonitor(t, m, stream)
+	feedAudio(t, m)
 
 	// SRT plays out after the caller's 2 s latency.
-	deadline := time.Now().Add(10 * time.Second)
-	for received.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the SRT listener received no transport stream")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitUntil(t, "transport stream at the listener", func() bool { return received.Load() > 0 })
 	status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]
 	if status.State != types.ProcessRunning || status.Error != "" || status.RetryCount != 0 {
 		t.Fatalf("status = %+v, want running without error or retries", status)
 	}
-	events.mu.Lock()
-	started := lastStreamEvent(events.events, "stream_started")
-	events.mu.Unlock()
-	if started.mode != "caller" || started.message != "Connecting to "+stream.Endpoint() {
+	if started := events.last("stream_started"); started.mode != "caller" || started.message != "Connecting to "+stream.Endpoint() {
 		t.Fatalf("stream_started = %+v", started)
 	}
 
@@ -109,6 +92,7 @@ func TestPCMCallerStreamLifecycle(t *testing.T) {
 }
 
 func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
+	t.Parallel()
 	var connections atomic.Int32
 	port := startTestSRTServer(t,
 		func(srt.ConnRequest) srt.ConnType { return srt.PUBLISH },
@@ -121,7 +105,7 @@ func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 			_, _ = io.Copy(io.Discard, conn)
 		})
 
-	m := NewManager("/nonexistent/ffmpeg-not-needed-for-pcm")
+	m := NewManager(noFFmpeg)
 	events := recordStreamEvents(m)
 	stream := pcmCallerStream(port)
 	if started, err := m.Start(stream); err != nil || !started {
@@ -130,32 +114,10 @@ func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 	m.mu.Lock()
 	m.streams[stream.ID].backoff = util.NewBackoff(100*time.Millisecond, 100*time.Millisecond)
 	m.mu.Unlock()
-	stopChan := make(chan struct{})
-	monitorDone := make(chan struct{})
-	go func() {
-		defer close(monitorDone)
-		m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stopChan)
-	}()
-	defer func() {
-		_ = m.Stop(stream.ID)
-		close(stopChan)
-		waitMonitorDone(t, monitorDone)
-	}()
+	startMonitor(t, m, stream)
 
-	// Allow for gosrt's 5 s peer idle timeout should the shutdown get lost.
-	deadline := time.Now().Add(15 * time.Second)
-	for slices.Index(events.names()[1:], "stream_started") < 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("events = %v, want a second stream_started", events.names())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	events.mu.Lock()
-	failure := lastStreamEvent(events.events, "stream_error")
-	events.mu.Unlock()
-	if failure.event == "" {
-		t.Fatal("no stream_error before the reconnect")
-	}
+	// stream_started precedes the connection, as it precedes FFmpeg's.
+	waitUntil(t, "a second connection", func() bool { return connections.Load() == 2 })
 	if got := events.names(); !slices.Equal(got[:4], []string{"stream_started", "stream_error", "stream_retry", "stream_started"}) {
 		t.Fatalf("events = %v, want started, error, retry, started", got)
 	}
@@ -163,53 +125,12 @@ func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 	if status.State != types.ProcessRunning || status.RetryCount != 1 {
 		t.Fatalf("status after reconnect = %+v, want running with 1 retry", status)
 	}
-	// stream_started precedes the connection, as it precedes FFmpeg's.
-	deadline = time.Now().Add(5 * time.Second)
-	for connections.Load() < 2 {
-		if time.Now().After(deadline) {
-			t.Fatalf("server saw %d connections, want 2", connections.Load())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func TestPCMCallerErrorEventCarriesTheCause(t *testing.T) {
-	port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
-	m := NewManager("/nonexistent/ffmpeg-not-needed-for-pcm")
-	var errMsg atomic.Value
-	m.SetEventCallback(func(_, _, _, event, _, err string, _, _ int) {
-		if event == "stream_error" {
-			errMsg.Store(err)
-		}
-	}, nil)
-	stream := pcmCallerStream(port)
-	if started, err := m.Start(stream); err != nil || !started {
-		t.Fatalf("Start() = %v, %v", started, err)
-	}
-	stopChan := make(chan struct{})
-	done := make(chan struct{})
-	go func() { defer close(done); m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stopChan) }()
-	defer func() { _ = m.Stop(stream.ID); close(stopChan); waitMonitorDone(t, done) }()
-
-	deadline := time.Now().Add(5 * time.Second)
-	for errMsg.Load() == nil {
-		if time.Now().After(deadline) {
-			t.Fatal("no stream_error for a rejected connection")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	want := "connect to " + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	if got := errMsg.Load().(string); !strings.Contains(got, want) {
-		t.Fatalf("stream_error = %q, want it to name %q", got, want)
-	}
-	if status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]; !strings.Contains(status.Error, want) {
-		t.Fatalf("status error = %q, want it to name %q", status.Error, want)
-	}
 }
 
 func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
+	t.Parallel()
 	port := freeUDPPort(t)
-	m := NewManager("/nonexistent/ffmpeg-not-needed-for-pcm")
+	m := NewManager(noFFmpeg)
 	events := recordStreamEvents(m)
 	stream := &types.Stream{
 		ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener,
@@ -218,8 +139,7 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	if started, err := m.Start(stream); err != nil || !started {
 		t.Fatalf("Start(listener) = %v, %v", started, err)
 	}
-	stopFeed := make(chan struct{})
-	fed := feedAudio(m, stopFeed)
+	feedAudio(t, m)
 
 	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	timer := time.AfterFunc(10*time.Second, func() { _ = conn.Close() })
@@ -237,6 +157,7 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 		ts = append(ts, buf[:n]...)
 	}
 	timer.Stop()
+	_ = conn.Close()
 	sawPAT := false
 	for off := 0; off+pcmts.PacketSize <= len(ts); off += pcmts.PacketSize {
 		if ts[off] != 0x47 {
@@ -244,9 +165,6 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 		}
 		sawPAT = sawPAT || (ts[off+1]&0x1F == 0 && ts[off+2] == 0)
 	}
-	_ = conn.Close()
-	close(stopFeed)
-	<-fed
 	if !sawPAT {
 		t.Fatal("no PAT in 200 ms of stream; it repeats every 100 ms")
 	}

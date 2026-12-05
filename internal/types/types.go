@@ -186,11 +186,11 @@ func (s *Stream) ModeOrDefault() StreamMode {
 }
 
 // RequiresFFmpegSRT reports whether the stream depends on FFmpeg's SRT output.
-// Caller-mode MP3 and Opus streams send SRT through FFmpeg. PCM streams are
-// encoded and sent in-process with gosrt, and listener-mode streams serve SRT
-// via the gosrt fanout, so FFmpeg's SRT capability is irrelevant to them.
+// Caller-mode streams of FFmpeg codecs send SRT through FFmpeg. Codecs that
+// stream in-process send with gosrt, and listener-mode streams serve SRT via
+// the gosrt fanout, so FFmpeg's SRT capability is irrelevant to them.
 func (s *Stream) RequiresFFmpegSRT() bool {
-	return s.ModeOrDefault() != StreamModeListener && s.Codec != CodecPCM
+	return s.ModeOrDefault() != StreamModeListener && !s.Codec.StreamsInProcess()
 }
 
 // ListenerBindHost returns the bind host for listener streams.
@@ -229,6 +229,9 @@ type codecPreset struct {
 	contentType    string
 	defaultBitrate int // kbit/s; 0 omits -b:a
 	extraArgs      []string
+	// inProcessStream marks codecs whose streams the encoder muxes and sends
+	// itself; their recordings still use the FFmpeg encoder above.
+	inProcessStream bool
 }
 
 // codecPresets maps each codec to its FFmpeg encoding parameters.
@@ -237,7 +240,14 @@ var codecPresets = map[Codec]codecPreset{
 	CodecOpus: {encoder: "libopus", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", defaultBitrate: 128, extraArgs: []string{"-frame_duration", "10"}},
 	// SMPTE 302M is the only PCM-in-MPEG-TS encoder Liquidsoap can decode.
 	// FFmpeg marks s302m as experimental, so -strict -2 is required.
-	CodecPCM: {encoder: "s302m", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", extraArgs: []string{"-strict", "-2"}},
+	// Streams pack PCM into SMPTE 302M in-process (internal/pcmts).
+	CodecPCM: {encoder: "s302m", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", extraArgs: []string{"-strict", "-2"}, inProcessStream: true},
+}
+
+// StreamsInProcess reports whether streams of this codec are encoded and sent
+// by the encoder itself rather than by an FFmpeg process.
+func (c Codec) StreamsInProcess() bool {
+	return codecPresets[c].inProcessStream
 }
 
 // Format returns the output format for this codec.

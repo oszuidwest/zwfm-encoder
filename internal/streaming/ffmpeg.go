@@ -47,6 +47,12 @@ func BuildListenerPipeArgs(stream *types.Stream) []string {
 
 // BuildSRTURL constructs a caller-mode SRT streaming URL.
 func BuildSRTURL(stream *types.Stream) string {
+	return fmt.Sprintf("srt://%s:%d?%s", stream.Host, stream.Port, callerSRTParams(stream).Encode())
+}
+
+// callerSRTParams returns the FFmpeg (libsrt) options of a caller stream. PCM
+// callers translate the same options to gosrt in callerSRTConfig.
+func callerSRTParams(stream *types.Stream) url.Values {
 	params := url.Values{}
 	params.Set("pkt_size", "1316")
 	params.Set("oheadbw", "100")
@@ -59,6 +65,5 @@ func BuildSRTURL(stream *types.Stream) string {
 		params.Set("passphrase", stream.Password)
 		params.Set("pbkeylen", "16")
 	}
-
-	return fmt.Sprintf("srt://%s:%d?%s", stream.Host, stream.Port, params.Encode())
+	return params
 }

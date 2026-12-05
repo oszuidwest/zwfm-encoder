@@ -166,19 +166,27 @@ func (r *StartResult) Wait() error {
 // onKill callbacks run in the caller's goroutine just before each escalation
 // so call sites can log their own context.
 func (r *StartResult) EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func()) {
+	Escalate(done, signalTimeout, killTimeout,
+		func() { onSignal(); _ = r.Signal() },
+		func() { onKill(); _ = r.Kill() })
+}
+
+// Escalate waits for done to close, running signal once it has been open for
+// signalTimeout and kill after another killTimeout, then waits for done
+// unconditionally. It is the escalation behind [StartResult.EscalateUntil],
+// shared with encoders that stop the same way without an OS process.
+func Escalate(done <-chan struct{}, signalTimeout, killTimeout time.Duration, signal, kill func()) {
 	select {
 	case <-done:
 		return
 	case <-time.After(signalTimeout):
-		onSignal()
-		_ = r.Signal()
+		signal()
 	}
 	select {
 	case <-done:
 		return
 	case <-time.After(killTimeout):
-		onKill()
-		_ = r.Kill()
+		kill()
 	}
 	<-done
 }
