@@ -15,29 +15,22 @@ import (
 const (
 	// SampleRate is the only sample rate SMPTE 302M allows.
 	SampleRate = 48000
-	// channels is the channel count this package encodes.
-	channels = 2
 	// BlockDuration is the audio duration of one s302m frame and PES packet.
 	BlockDuration = 10 * time.Millisecond
-	// BlockFrames is the number of sample frames per block.
+	// BlockFrames is the number of stereo sample frames per block.
 	BlockFrames = SampleRate / 100
 	// BlockBytes is the s16le input size of one full block.
 	BlockBytes = BlockFrames * inputFrameBytes
 
-	inputFrameBytes = channels * 2
-	// aes3HeaderLen is AES3_HEADER_LEN in s302menc.c.
-	aes3HeaderLen = 4
-	// s302mFrameBytes is the size of one 16-bit stereo sample frame: 2 x (16 + 4) bits.
-	s302mFrameBytes = 5
-	// framesPerAES3Block is where s302menc.c wraps framing_index.
-	framesPerAES3Block = 192
+	inputFrameBytes = 4 // 2 channels x 16 bits
+	aes3HeaderLen   = 4 // AES3_HEADER_LEN in s302menc.c
+	s302mFrameBytes = 5 // 2 x (16 sample + 4 VUCF) bits
 )
 
-// s302mEncoder holds the state s302menc.c keeps between packets.
+// s302mEncoder holds the state s302menc.c keeps between packets:
+// framingIndex counts sample frames modulo 192, and the first frame of each
+// AES3 block carries the start flag, so the count continues across packets.
 type s302mEncoder struct {
-	// framingIndex counts sample frames modulo 192. The first frame of each
-	// AES3 block carries the start flag, so the count must continue across
-	// packets.
 	framingIndex int
 }
 
@@ -68,10 +61,7 @@ func (e *s302mEncoder) appendFrame(dst, pcm []byte) []byte {
 			bits.Reverse8(byte((r&0x0FF0)>>4)),
 			bits.Reverse8(byte(r>>12)),
 		)
-		e.framingIndex++
-		if e.framingIndex >= framesPerAES3Block {
-			e.framingIndex = 0
-		}
+		e.framingIndex = (e.framingIndex + 1) % 192
 	}
 	return dst
 }
