@@ -66,7 +66,9 @@ func TestPCMEncoderMPEGTSDecodesBitExactWithFFmpeg(t *testing.T) {
 	pcm := testPCM(350*pcmts.BlockFrames + 100) // 3.5 s and a short tail block
 	ts, _ := encodeWithPCMEncoder(t, pcm)
 	probe := func(args ...string) string {
-		return string(runTool(t, false, ts, ffprobePath, append([]string{"-v", "error", "-f", "mpegts", "-i", "pipe:0"}, args...)...))
+		out := runTool(t, false, ts, ffprobePath, append([]string{"-v", "error", "-f", "mpegts", "-i", "pipe:0"}, args...)...)
+		// ffprobe prints through a text-mode stdout, which ends lines in \r\n on Windows.
+		return strings.ReplaceAll(string(out), "\r\n", "\n")
 	}
 
 	decoded := runTool(t, false, ts, ffmpegPath, "-nostdin", "-v", "error", "-f", "mpegts", "-i", "pipe:0",
