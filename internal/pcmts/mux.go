@@ -13,15 +13,11 @@ const (
 	firstPTS    = 126000      // FFmpeg's first PTS for this pipeline (1.4 s)
 	pcrDelay    = 63000       // PCR 0.7 s before the PTS, FFmpeg's muxdelay
 
-	// tablePeriodBlocks repeats PAT and PMT every 100 ms, like -pat_period 0.1,
-	// so a receiver that joins mid-stream finds them quickly.
+	// Repeat tables so receivers joining mid-stream find them quickly.
 	tablePeriodBlocks = 10
 )
 
-// tables holds the PAT and PMT packets FFmpeg writes for this stream, copied
-// from its output: program 1 with its PMT on PID 0x1000, PCR and audio on PID
-// 0x100, stream_type 0x06 with the 'BSSD' registration descriptor that FFmpeg's
-// demuxer maps to s302m. Only the continuity counters change.
+// FFmpeg's demuxer maps BSSD to s302m; changes within a section require a new CRC.
 var tables = func() (b [2 * PacketSize]byte) {
 	for i := range b {
 		b[i] = 0xFF
@@ -41,13 +37,12 @@ var ffPad = func() (b [PacketSize]byte) {
 	return b
 }()
 
-// Muxer turns s16le PCM blocks into MPEG-TS packets carrying SMPTE 302M audio.
-// It is not safe for concurrent use.
+// Muxer packs s16le PCM into MPEG-TS with SMPTE 302M audio; it is not concurrency-safe.
 type Muxer struct {
 	enc              s302mEncoder
 	blocks, frames   uint64 // timestamps derive from frames, so short blocks do not drift
 	tableCC, audioCC uint8
-	pes              []byte
+	pes              []byte // reused for every block
 }
 
 // NewMuxer returns a Muxer whose first block starts a new transport stream.
@@ -55,12 +50,8 @@ func NewMuxer() *Muxer {
 	return &Muxer{}
 }
 
-// AppendBlock appends the transport stream packets for s16le stereo PCM to
-// dst. Each BlockBytes of pcm becomes one s302m frame in one PES packet, the
-// only packetization FFmpeg's s302m decoder accepts; a shorter remainder
-// becomes a shorter frame, and a trailing partial sample frame is dropped.
-// Every PES packet starts with a PCR, and the PAT and PMT precede the first
-// block and every tenth after it.
+// AppendBlock appends s16le stereo PCM as MPEG-TS; partial sample frames are dropped.
+// Each PES contains one s302m frame, as required by FFmpeg's decoder.
 func (m *Muxer) AppendBlock(dst, pcm []byte) []byte {
 	for len(pcm) >= inputFrameBytes {
 		n := min(len(pcm), BlockBytes)
@@ -82,7 +73,7 @@ func (m *Muxer) appendOneBlock(dst, pcm []byte) []byte {
 	frames := len(pcm) / inputFrameBytes
 	ticks := firstPTS + m.frames*ptsPerBlock/BlockFrames
 	pts := ticks & (1<<33 - 1)
-	// PES header: private_stream_1, length, marker bits, PTS only.
+	// PES_packet_length includes the 8 following header bytes and the s302m frame.
 	m.pes = append(m.pes[:0], 0x00, 0x00, 0x01, streamIDPrivate1)
 	m.pes = binary.BigEndian.AppendUint16(m.pes, uint16((8+aes3HeaderLen+frames*s302mFrameBytes)&0xFFFF))
 	m.pes = append(m.pes, 0x80, 0x80, 0x05,
@@ -95,9 +86,7 @@ func (m *Muxer) appendOneBlock(dst, pcm []byte) []byte {
 	return dst
 }
 
-// appendPES splits a PES packet over TS packets on the audio PID. The first
-// packet carries the PCR and the random access indicator; the last one is
-// padded with adaptation field stuffing. It does not allocate beyond dst.
+// TS payloads cannot be padded; stuffing goes in the adaptation field.
 func appendPES(dst []byte, cc *uint8, pes []byte, pcr uint64) []byte {
 	for first := true; len(pes) > 0; first = false {
 		var af [7]byte // adaptation field after its length byte, before stuffing
@@ -124,12 +113,12 @@ func appendPES(dst []byte, cc *uint8, pes []byte, pcr uint64) []byte {
 			room = len(pes)
 		}
 
-		b1, afc := byte(audioPID>>8), byte(0x10)
+		b1, afc := byte(audioPID>>8), byte(0x10) // adaptation_field_control: payload only
 		if first {
 			b1 |= 0x40 // payload_unit_start_indicator
 		}
 		if afLen >= 0 {
-			afc = 0x30
+			afc = 0x30 // adaptation field, then payload
 		}
 		dst = append(dst, 0x47, b1, audioPID&0xFF, afc|*cc)
 		*cc = (*cc + 1) & 0x0F

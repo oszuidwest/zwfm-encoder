@@ -21,11 +21,9 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-// noFFmpeg is the FFmpeg path of managers that only run PCM streams.
 const noFFmpeg = "/nonexistent/ffmpeg-not-needed-for-pcm"
 
-// testPCM returns s16le stereo audio: a sine on the left and deterministic
-// noise on the right, so every bit position changes.
+// Deterministic noise exercises every bit position.
 func testPCM(frames int) []byte {
 	pcm := make([]byte, 0, frames*4)
 	seed := uint32(0x2545F491)
@@ -40,7 +38,6 @@ func testPCM(frames int) []byte {
 	return pcm
 }
 
-// startTestSRTServer runs a gosrt server on a free local port.
 func startTestSRTServer(t *testing.T, connect func(srt.ConnRequest) srt.ConnType, publish func(srt.Conn)) int {
 	t.Helper()
 	port := freeUDPPort(t)
@@ -55,7 +52,7 @@ func startTestSRTServer(t *testing.T, connect func(srt.ConnRequest) srt.ConnType
 	return port
 }
 
-// waitDone waits up to 10 s, room for gosrt's 5 s peer idle timeout.
+// Allow for gosrt's 5 s peer idle timeout.
 func waitDone(t *testing.T, done <-chan struct{}, what string) {
 	t.Helper()
 	select {
@@ -65,8 +62,7 @@ func waitDone(t *testing.T, done <-chan struct{}, what string) {
 	}
 }
 
-// waitUntil polls cond for up to 15 s: SRT delivery adds the caller's 2 s
-// latency, and a lost shutdown gosrt's 5 s idle timeout.
+// Allow for 2 s SRT latency and gosrt's 5 s idle timeout on lost shutdown.
 func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(15 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
@@ -76,7 +72,6 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// startMonitor runs MonitorAndRetry for stream until the test ends.
 func startMonitor(t *testing.T, m *Manager, stream *types.Stream) <-chan struct{} {
 	t.Helper()
 	stop, done := make(chan struct{}), make(chan struct{})
@@ -85,8 +80,6 @@ func startMonitor(t *testing.T, m *Manager, stream *types.Stream) <-chan struct{
 	return done
 }
 
-// encodeWithPCMEncoder runs pcm through the listener-mode PCM encoder, the
-// production path, in capture-sized writes, and returns its transport stream.
 func encodeWithPCMEncoder(t *testing.T, pcm []byte) ([]byte, *pcmProcess) {
 	t.Helper()
 	p, err := startPCMListenerEncoder(context.Background())
@@ -117,8 +110,7 @@ func TestCallerSRTConfigMatchesBuildSRTURL(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg, q := callerSRTConfig(stream), u.Query()
-		// Options gosrt acts on, and their gosrt values; FFmpeg takes latency
-		// in microseconds. A caller dials, and gosrt carries live mode.
+		// FFmpeg latency is in microseconds; dialing makes gosrt a caller.
 		want := map[string]string{
 			"pkt_size": strconv.Itoa(int(cfg.PayloadSize)), "latency": strconv.FormatInt(cfg.Latency.Microseconds(), 10),
 			"streamid": cfg.StreamId, "transtype": cfg.TransmissionType, "mode": "caller",
@@ -173,9 +165,8 @@ func TestPCMCallerSRTLoopback(t *testing.T) {
 		})
 	stream := &types.Stream{Host: "127.0.0.1", Port: port, StreamID: "studio", Password: password}
 	cfg := callerSRTConfig(stream)
-	// A short latency keeps the test fast. PayloadSize 1456 is what gosrt
-	// switches to when the peer advertises an MSS below 1500 (dial.go:524-527),
-	// which a gosrt listener never does: messages must stay at pkt_size.
+	// 100 ms keeps the test fast; 1456 simulates gosrt's payload increase for a smaller peer MSS.
+	// A gosrt listener never advertises that MSS, so verify payloadSink's pkt_size limit here.
 	cfg.Latency, cfg.PayloadSize = 100*time.Millisecond, 1456
 	p, err := startPCMCaller(context.Background(), stream, cfg)
 	if err != nil {
@@ -187,7 +178,6 @@ func TestPCMCallerSRTLoopback(t *testing.T) {
 		t.Fatalf("stream id = %q, want studio", id)
 	}
 
-	// Whole blocks in uneven pieces; a tail block only goes out on CloseStdin.
 	pcm := testPCM(50 * pcmts.BlockFrames)
 	for rest := pcm; len(rest) > 0; rest = rest[min(len(rest), 1000):] {
 		if _, err := p.WriteStdin(rest[:min(len(rest), 1000)]); err != nil {
@@ -227,7 +217,6 @@ func TestPCMCallerWhileConnecting(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			// The connection never completes; only the end of the run cancels it.
 			dialing := make(chan struct{})
 			p, err := startPCMProcess(context.Background(), func(ctx context.Context, _ func(error)) (io.WriteCloser, error) {
 				close(dialing)
@@ -305,7 +294,6 @@ func TestPCMListenerEncoderLifecycle(t *testing.T) {
 					t.Fatal("Kill left a stdin writer blocked")
 				}
 			}
-			// The failure, not the EOF of a clean end.
 			if _, err := io.ReadAll(p.Stdout()); !errors.Is(err, errPCMKilled) {
 				t.Fatalf("stdout after Kill = %v, want errPCMKilled", err)
 			}
@@ -316,7 +304,6 @@ func TestPCMListenerEncoderLifecycle(t *testing.T) {
 	}
 }
 
-// failingSink fails its third write.
 type failingSink struct {
 	writes int
 	closed bool

@@ -1,6 +1,4 @@
-// Package streaming manages SRT streams. MP3 and Opus streams run an FFmpeg
-// process; PCM streams are muxed to SMPTE 302M in MPEG-TS in-process and sent
-// with gosrt.
+// Package streaming manages SRT streams using FFmpeg or an in-process PCM encoder.
 package streaming
 
 import (
@@ -46,8 +44,7 @@ func BuildListenerPipeArgs(stream *types.Stream) []string {
 	return append(args, "-f", format, "pipe:1")
 }
 
-// Caller-mode SRT options shared by the FFmpeg URL and the gosrt config of
-// PCM callers.
+// Caller-mode SRT options shared by FFmpeg and gosrt.
 const (
 	callerSRTPayloadSize = 1316 // pkt_size: 7 TS packets
 	srtPBKeyLen          = 16   // pbkeylen when a password is set
@@ -70,10 +67,7 @@ func BuildSRTURL(stream *types.Stream) string {
 	return fmt.Sprintf("srt://%s:%d?%s", stream.Host, stream.Port, params.Encode())
 }
 
-// callerSRTConfig is the gosrt config for the options of [BuildSRTURL] that
-// gosrt acts on. gosrt's Latency, like libsrt's SRTO_LATENCY, sets both
-// directions. oheadbw and maxbw stay FFmpeg-only: gosrt v0.13 ignores
-// OverheadBW and paces at a fixed 128 MiB/s whatever MaxBW says.
+// gosrt latency sets both directions; v0.13 ignores OverheadBW and MaxBW.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
 	cfg.PayloadSize = callerSRTPayloadSize

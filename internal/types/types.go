@@ -186,9 +186,7 @@ func (s *Stream) ModeOrDefault() StreamMode {
 }
 
 // RequiresFFmpegSRT reports whether the stream depends on FFmpeg's SRT output.
-// Caller-mode streams of FFmpeg codecs send SRT through FFmpeg. Codecs that
-// stream in-process send with gosrt, and listener-mode streams serve SRT via
-// the gosrt fanout, so FFmpeg's SRT capability is irrelevant to them.
+// In-process and listener streams use gosrt for SRT.
 func (s *Stream) RequiresFFmpegSRT() bool {
 	return s.ModeOrDefault() != StreamModeListener && !s.Codec.StreamsInProcess()
 }
@@ -240,10 +238,7 @@ var codecPresets = map[Codec]codecPreset{
 	CodecPCM: {encoder: "s302m", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", extraArgs: []string{"-strict", "-2"}},
 }
 
-// StreamsInProcess reports whether streams of this codec are encoded and sent
-// by the encoder itself rather than by an FFmpeg process. PCM streams are
-// packed into SMPTE 302M in-process (internal/pcmts); PCM recordings still
-// use FFmpeg's s302m encoder.
+// StreamsInProcess reports whether this codec streams without FFmpeg; recordings may still use it.
 func (c Codec) StreamsInProcess() bool {
 	return c == CodecPCM
 }

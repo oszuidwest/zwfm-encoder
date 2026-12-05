@@ -171,10 +171,7 @@ func (r *StartResult) EscalateUntil(done <-chan struct{}, signalTimeout, killTim
 		func() { onKill(); _ = r.Kill() })
 }
 
-// Escalate waits for done to close, running signal once it has been open for
-// signalTimeout and kill after another killTimeout, then waits for done
-// unconditionally. It is the escalation behind [StartResult.EscalateUntil],
-// shared with encoders that stop the same way without an OS process.
+// Escalate calls signal and then kill after their timeouts while done stays open, then waits for done.
 func Escalate(done <-chan struct{}, signalTimeout, killTimeout time.Duration, signal, kill func()) {
 	select {
 	case <-done:

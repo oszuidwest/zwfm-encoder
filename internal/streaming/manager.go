@@ -35,9 +35,7 @@ var (
 	encoderRunKillTimeout   = 2 * time.Second
 )
 
-// encoderProcess is a running stream encoder: an FFmpeg subprocess, or the
-// in-process encoder of a codec that streams in-process (see pcmProcess). The
-// manager drives both through the same lifecycle.
+// Implementations share the lifecycle semantics of [ffmpeg.StartResult].
 type encoderProcess interface {
 	WriteStdin(data []byte) (int, error)
 	CloseStdin()
@@ -384,8 +382,6 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	return s, nil
 }
 
-// startCallerProcess starts the encoder for a caller stream: the in-process
-// PCM encoder, which sends over gosrt itself, or FFmpeg for other codecs.
 func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
 	if stream.Codec.StreamsInProcess() {
 		return asProcess(startPCMCaller(ctx, stream, callerSRTConfig(stream)))
@@ -393,8 +389,6 @@ func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) 
 	return asProcess(ffmpeg.StartProcessContext(ctx, m.ffmpegPath, BuildCallerArgs(stream)))
 }
 
-// startListenerProcess starts the encoder whose stdout feeds a listener's
-// fan-out: the in-process PCM encoder, or FFmpeg for other codecs.
 func (m *Manager) startListenerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
 	if stream.Codec.StreamsInProcess() {
 		return asProcess(startPCMListenerEncoder(ctx))
@@ -402,8 +396,7 @@ func (m *Manager) startListenerProcess(ctx context.Context, stream *types.Stream
 	return asProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildListenerPipeArgs(stream)))
 }
 
-// asProcess converts a start result to encoderProcess, returning a nil
-// interface on error rather than one holding a typed nil.
+// Return a nil interface on error, not an interface holding a typed nil.
 func asProcess[P encoderProcess](p P, err error) (encoderProcess, error) {
 	if err != nil {
 		return nil, err

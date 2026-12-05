@@ -6,11 +6,7 @@ import (
 	"testing"
 )
 
-// referenceFrame packs one stereo sample frame the way SMPTE 302M describes
-// it, independently of the byte arithmetic in appendFrame: per channel 16
-// sample bits, least significant first, then the V, U, C and F bits, packed
-// most significant bit first. F marks the first frame of an AES3 block and
-// is only set on the first channel, as FFmpeg does.
+// Pack bits independently of appendFrame to provide a reference.
 func referenceFrame(l, r uint16, blockStart bool) []byte {
 	var bits []bool
 	for ch, sample := range []uint16{l, r} {
@@ -30,8 +26,7 @@ func referenceFrame(l, r uint16, blockStart bool) []byte {
 
 func TestS302MFrames(t *testing.T) {
 	t.Parallel()
-	// Three blocks: 480 frames is not a multiple of 192, so the start flag
-	// lands at a different offset in each and must carry across frames.
+	// 480 is not a multiple of 192, so the start flag must carry across calls.
 	edges := [][2]uint16{{0, 0}, {0x0001, 0x8000}, {0xFFFF, 0x0001}, {0x8000, 0x7FFF}, {0x1234, 0xABCD}, {0x0F0F, 0xF0F0}}
 	var enc s302mEncoder
 	for block := range 3 {

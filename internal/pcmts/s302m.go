@@ -1,9 +1,6 @@
 // Package pcmts packs 16-bit stereo PCM into SMPTE 302M and muxes it into MPEG-TS.
 //
-// The bit layout matches FFmpeg's s302m encoder (libavcodec/s302menc.c) for
-// 16-bit samples, and the transport stream carries the same tables, stream
-// type, registration descriptor and PES stream ID that FFmpeg's mpegts muxer
-// writes for s302m, so FFmpeg-based receivers such as Liquidsoap decode it.
+// The bit layout and transport metadata match FFmpeg for receiver compatibility.
 package pcmts
 
 import (
@@ -27,26 +24,21 @@ const (
 	s302mFrameBytes = 5 // 2 x (16 sample + 4 VUCF) bits
 )
 
-// s302mEncoder holds the state s302menc.c keeps between packets:
-// framingIndex counts sample frames modulo 192, and the first frame of each
-// AES3 block carries the start flag, so the count continues across packets.
+// AES3 blocks span packets: BlockFrames is not a multiple of 192.
 type s302mEncoder struct {
 	framingIndex int
 }
 
-// appendFrame appends one s302m frame for the whole s16le sample frames in
-// pcm. A trailing partial sample frame is ignored. The caller keeps pcm at or
-// below BlockBytes, well inside the 16-bit audio_packet_size field.
+// The caller limits pcm to BlockBytes, keeping audio_packet_size within 16 bits.
 func (e *s302mEncoder) appendFrame(dst, pcm []byte) []byte {
 	frames := len(pcm) / inputFrameBytes
 	payload := frames * s302mFrameBytes
 
-	// put_bits order in s302menc.c: 16 bits audio_packet_size, 2 bits number
-	// of channels ((2-2)>>1 = 0), 8 bits channel ID (0), 2 bits sample size
-	// ((16-16)/4 = 0) and 4 bits alignment (0).
+	// The remaining header bits encode stereo, channel ID 0 and 16-bit samples.
 	dst = binary.BigEndian.AppendUint16(dst, uint16(payload&0xFFFF))
 	dst = append(dst, 0, 0)
 
+	// Sample bits are least significant first; the left F bit marks each AES3 block start.
 	for i := range frames {
 		l := binary.LittleEndian.Uint16(pcm[i*inputFrameBytes:])
 		r := binary.LittleEndian.Uint16(pcm[i*inputFrameBytes+2:])

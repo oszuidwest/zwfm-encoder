@@ -19,8 +19,7 @@ func pcmCallerStream(port int) *types.Stream {
 	return &types.Stream{ID: "pcm", Enabled: true, Host: "127.0.0.1", Port: port, StreamID: "studio", Codec: types.CodecPCM}
 }
 
-// feedAudio writes a 10 ms block through the manager every 10 ms, as the
-// capture loop does, until the test ends.
+// Match the capture loop's 10 ms cadence.
 func feedAudio(t *testing.T, m *Manager) {
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -63,7 +62,7 @@ func TestPCMCallerStreamLifecycle(t *testing.T) {
 	monitorDone := startMonitor(t, m, stream)
 	feedAudio(t, m)
 
-	// Count packets on arrival; delivery would wait out the 2 s latency.
+	// Stats counts packets on arrival; Read waits for the caller's 2 s latency.
 	waitUntil(t, "transport stream at the listener", func() bool {
 		var stats srt.Statistics
 		if conn := server.Load(); conn != nil {
@@ -93,8 +92,9 @@ func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 	var connections atomic.Int32
 	port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.PUBLISH }, func(conn srt.Conn) {
 		if connections.Add(1) == 1 {
-			time.Sleep(200 * time.Millisecond) // after the handshake, or the shutdown gets lost
-			_ = conn.Close()                   // the server drops the first connection, idle
+			// Closing immediately after the handshake can lose shutdown and incur a 5 s idle timeout.
+			time.Sleep(200 * time.Millisecond)
+			_ = conn.Close()
 			return
 		}
 		_, _ = io.Copy(io.Discard, conn)
@@ -106,7 +106,7 @@ func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 	m.mu.Unlock()
 	startMonitor(t, m, stream)
 
-	// The dial runs concurrently with stream_started, as FFmpeg's connect does.
+	// Dialing is concurrent, so the second connection can precede its event.
 	waitUntil(t, "a reconnect", func() bool { return connections.Load() == 2 && len(events.names()) >= 4 })
 	if got := events.names(); !slices.Equal(got[:4], []string{"stream_started", "stream_error", "stream_retry", "stream_started"}) {
 		t.Fatalf("events = %v, want started, error, retry, started", got)
@@ -124,11 +124,10 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	feedAudio(t, m)
 
 	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop()
-	// A subscriber starts on a fan-out chunk of whole blocks, so it reads TS
-	// packets from its first byte, though the fan-out's 1456-byte SRT
-	// payloads do not end on packet boundaries.
+	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
+	// Subscribers start on whole blocks even though 1456-byte SRT payloads split TS packets.
 	var ts []byte
+	// About 200 ms at 14 packets per block, so two PAT periods.
 	for buf := make([]byte, 2048); len(ts) < 20*14*pcmts.PacketSize; {
 		n, err := conn.Read(buf)
 		if err != nil {

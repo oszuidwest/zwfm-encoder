@@ -9,16 +9,11 @@ import (
 	"testing"
 )
 
-// pes is one demuxed audio PES packet.
 type pes struct {
 	pts, pcr uint64
 	payload  []byte
 }
 
-// demux checks that ts is whole 188-byte packets with continuous counters
-// per PID, the PES header FFmpeg writes for s302m (private_stream_1, PTS
-// only), 0xFF stuffing, and a PCR with random_access_indicator opening each
-// PES. It returns the PES packets and the packet indexes of the PATs.
 func demux(t *testing.T, ts []byte) (pesList []pes, patAt []int) {
 	t.Helper()
 	if len(ts)%PacketSize != 0 {
@@ -62,8 +57,6 @@ func demux(t *testing.T, ts []byte) (pesList []pes, patAt []int) {
 	return pesList, patAt
 }
 
-// parsePESHeaders checks each PES header and replaces the payload with what
-// follows it.
 func parsePESHeaders(t *testing.T, pesList []pes) {
 	t.Helper()
 	for i := range pesList {
@@ -89,7 +82,7 @@ func TestMuxerStream(t *testing.T) {
 	for b := range blocks {
 		before := len(ts)
 		ts = m.AppendBlock(ts, pcm[b*BlockBytes:(b+1)*BlockBytes])
-		// A 2418-byte PES in 14 packets, plus PAT and PMT every 10 blocks.
+		// 2418 bytes = 14 PES header + 4 s302m header + 480*5 audio bytes.
 		want := 14 * PacketSize
 		if b%10 == 0 {
 			want += 2 * PacketSize
@@ -139,8 +132,7 @@ func TestMuxerTimestamps(t *testing.T) {
 		wantSizes []int    // their s302m frame sizes, when checked
 	}{
 		{
-			// A full block, one sample frame and a stray byte, then a block
-			// 480 + 1 frames, 900 + 1 ticks (truncated), later.
+			// Timestamps truncate fractional ticks after 480 + 1 frames.
 			name:      "short tail block",
 			blocks:    [][]byte{append(make([]byte, BlockBytes), 1, 0, 2, 0, 9), make([]byte, BlockBytes)},
 			wantPES:   3,
@@ -155,7 +147,7 @@ func TestMuxerTimestamps(t *testing.T) {
 			wantPTS: []uint64{126030},
 		},
 		{
-			// 126000 + 4581231248 frames x 90000/48000 = 2^33 - 2 ticks.
+			// 126000 + 4581231248*90000/48000 = 2^33 - 2 ticks.
 			name:    "33-bit wrap",
 			frames:  4581231248,
 			blocks:  [][]byte{make([]byte, 2*BlockBytes)},
@@ -163,8 +155,7 @@ func TestMuxerTimestamps(t *testing.T) {
 			wantPTS: []uint64{1<<33 - 2, 898},
 		},
 		{
-			// 18 + 105 x 5 = 543 bytes: 176 + 184 + 183, so the last packet
-			// is stuffed with a lone adaptation field length byte.
+			// 18 + 105*5 = 176 + 184 + 183 bytes, leaving one byte for stuffing.
 			name:      "one byte of stuffing",
 			blocks:    [][]byte{make([]byte, 105*4)},
 			wantPES:   1,

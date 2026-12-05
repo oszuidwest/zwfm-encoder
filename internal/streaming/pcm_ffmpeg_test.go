@@ -3,11 +3,10 @@ package streaming
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
@@ -66,10 +65,15 @@ func TestPCMEncoderMPEGTSDecodesBitExactWithFFmpeg(t *testing.T) {
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)
 	pcm := testPCM(350*pcmts.BlockFrames + 100) // 3.5 s and a short tail block
 	ts, _ := encodeWithPCMEncoder(t, pcm)
-	probe := func(args ...string) string {
-		out := runTool(t, false, ts, ffprobePath, append([]string{"-v", "error", "-f", "mpegts", "-i", "pipe:0"}, args...)...)
-		// ffprobe prints through a text-mode stdout, which ends lines in \r\n on Windows.
-		return strings.ReplaceAll(string(out), "\r\n", "\n")
+	// JSON avoids depending on ffprobe's text output format.
+	var probed struct {
+		Streams []map[string]any `json:"streams"`
+		Packets []map[string]any `json:"packets"`
+	}
+	out := runTool(t, false, ts, ffprobePath, "-v", "error", "-f", "mpegts", "-i", "pipe:0", "-select_streams", "a", "-of", "json",
+		"-show_entries", "stream=codec_name,sample_rate,channels,sample_fmt,bits_per_raw_sample:packet=pts,size")
+	if err := json.Unmarshal(out, &probed); err != nil {
+		t.Fatal(err)
 	}
 
 	decoded := runTool(t, false, ts, ffmpegPath, "-nostdin", "-v", "error", "-f", "mpegts", "-i", "pipe:0",
@@ -77,23 +81,23 @@ func TestPCMEncoderMPEGTSDecodesBitExactWithFFmpeg(t *testing.T) {
 	if !bytes.Equal(decoded, pcm) {
 		t.Fatalf("FFmpeg decoded %d bytes that differ from the %d input bytes", len(decoded), len(pcm))
 	}
-	// Older ffprobe versions repeat the stream under its program; compare the
-	// distinct lines.
-	stream := strings.Fields(probe("-show_entries", "stream=codec_name,sample_rate,channels,sample_fmt,bits_per_raw_sample", "-of", "default=nw=1"))
-	slices.Sort(stream)
-	if want := []string{"bits_per_raw_sample=16", "channels=2", "codec_name=s302m", "sample_fmt=s16", "sample_rate=48000"}; !slices.Equal(slices.Compact(stream), want) {
-		t.Fatalf("ffprobe stream = %v, want %v", stream, want)
+	want := map[string]string{"codec_name": "s302m", "sample_fmt": "s16", "sample_rate": "48000", "channels": "2", "bits_per_raw_sample": "16"}
+	if len(probed.Streams) != 1 || len(probed.Streams[0]) != len(want) {
+		t.Fatalf("ffprobe streams = %v, want one with %v", probed.Streams, want)
 	}
-	// FFmpeg's demuxer sees one 10 ms s302m frame per PES, 900 ticks apart.
-	// Some ffprobe versions end each CSV line with an empty field.
-	packets := strings.Fields(probe("-select_streams", "a", "-show_entries", "packet=pts,size", "-of", "csv=p=0"))
-	if len(packets) != 351 {
-		t.Fatalf("ffprobe saw %d packets, want 351", len(packets))
+	for key, value := range want {
+		if got := fmt.Sprint(probed.Streams[0][key]); got != value {
+			t.Errorf("stream %s = %s, want %s", key, got, value)
+		}
 	}
-	for i, line := range packets {
-		want := fmt.Sprintf("%d,%d", 126000+900*i, 4+5*min(pcmts.BlockFrames, len(pcm)/4-i*pcmts.BlockFrames))
-		if got := strings.TrimSuffix(line, ","); got != want {
-			t.Fatalf("packet %d: pts,size = %s, want %s", i, got, want)
+	// One s302m frame per PES, 900 ticks apart; the final frame is short.
+	if len(probed.Packets) != 351 {
+		t.Fatalf("ffprobe saw %d packets, want 351", len(probed.Packets))
+	}
+	for i, p := range probed.Packets {
+		wantSize := 4 + 5*min(pcmts.BlockFrames, len(pcm)/4-i*pcmts.BlockFrames)
+		if fmt.Sprint(p["pts"]) != fmt.Sprint(126000+900*i) || fmt.Sprint(p["size"]) != fmt.Sprint(wantSize) {
+			t.Fatalf("packet %d: pts %v size %v, want %d %d", i, p["pts"], p["size"], 126000+900*i, wantSize)
 		}
 	}
 }

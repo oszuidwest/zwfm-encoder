@@ -17,13 +17,9 @@ import (
 
 var _ encoderProcess = (*pcmProcess)(nil)
 
-// errPCMKilled is the cause Kill gives, like a killed FFmpeg process.
 var errPCMKilled = errors.New("pcm encoder killed")
 
-// pcmProcess muxes s16le PCM into SMPTE 302M over MPEG-TS in-process and
-// behaves like an FFmpeg process for the manager: stdin is a pipe, closing it
-// ends the run cleanly, and Cancel or Kill end it with a cause that Context
-// reports. A failure ends the run through failed, which Context does not see.
+// Failures stay out of Context so the manager can distinguish Stop, even after a failure.
 type pcmProcess struct {
 	ctx, failed        context.Context
 	cancel, failCancel context.CancelCauseFunc
@@ -35,18 +31,15 @@ type pcmProcess struct {
 	stdoutR *io.PipeReader
 	stdoutW *io.PipeWriter
 
-	ready chan struct{} // closed once the sink is open; earlier audio is discarded
+	ready chan struct{} // closed once the sink is open
 	done  chan struct{}
 	err   error
 }
 
-// pcmConnectFunc opens the sink while stdin is already being read. fail ends
-// the run later, for example when the connection closes while idle.
+// The run cancels a pending connection; fail reports later connection errors.
 type pcmConnectFunc func(ctx context.Context, fail func(error)) (io.WriteCloser, error)
 
-// startPCMCaller starts a PCM encoder that sends to stream's SRT listener with
-// cfg, normally callerSRTConfig(stream). Like FFmpeg it returns before the
-// connection exists, so a failed connection ends the run instead of the start.
+// Connection errors end the run after start returns.
 func startPCMCaller(ctx context.Context, stream *types.Stream, cfg srt.Config) (*pcmProcess, error) { //nolint:gocritic // hugeParam: one copy per start
 	endpoint := stream.Endpoint()
 	return startPCMProcess(ctx, func(ctx context.Context, fail func(error)) (io.WriteCloser, error) {
@@ -68,11 +61,8 @@ func startPCMCaller(ctx context.Context, stream *types.Stream, cfg srt.Config) (
 	})
 }
 
-// payloadSink keeps every SRT message at most pkt_size (1316 bytes, 7 TS
-// packets), the send limit libsrt enforces for FFmpeg callers. gosrt raises
-// its payload size above the configured one when the peer advertises an MSS
-// below 1500 (dial.go, v0.13), and a libsrt receiver reading with a
-// pkt_size buffer silently truncates larger messages.
+// gosrt raises payload size for a peer MSS below 1500; libsrt receivers can truncate it.
+// Limit messages to pkt_size (1316 bytes) to prevent truncation.
 type payloadSink struct {
 	srt.Conn
 	size int
@@ -91,17 +81,13 @@ func (s payloadSink) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-// startPCMListenerEncoder starts a PCM encoder whose transport stream is read
-// from Stdout, like a listener-mode FFmpeg writing to pipe:1.
 func startPCMListenerEncoder(ctx context.Context) (*pcmProcess, error) {
 	return startPCMProcess(ctx, nil)
 }
 
-// startPCMProcess starts a run that writes to the sink connect opens, or to
-// Stdout when connect is nil.
 func startPCMProcess(ctx context.Context, connect pcmConnectFunc) (*pcmProcess, error) {
 	if err := ctx.Err(); err != nil {
-		// Like exec.CommandContext, refuse to start under a cancelled context.
+		// Like exec.CommandContext, so a Stop during startup prevents the run.
 		return nil, fmt.Errorf("start pcm encoder: %w", err)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -120,15 +106,12 @@ func startPCMProcess(ctx context.Context, connect pcmConnectFunc) (*pcmProcess, 
 	return p, nil
 }
 
-// fail ends the run with err unless it already ended.
 func (p *pcmProcess) fail(err error) {
 	p.failCancel(err)
 	p.closePipes()
 }
 
-// closePipes hands the run's failure to stdin writers and the stdout reader.
-// Stdout goes first: closing stdin wakes pump, whose deferred sink.Close would
-// otherwise give the stdout reader a clean EOF.
+// Close stdout first: closing stdin wakes pump, whose sink.Close could mask the failure with EOF.
 func (p *pcmProcess) closePipes() {
 	cause := context.Cause(p.failed)
 	if p.stdoutW != nil {
@@ -151,7 +134,7 @@ func (p *pcmProcess) run(connect pcmConnectFunc, sinks chan io.WriteCloser) {
 		})
 	}
 	err := p.pump(sinks)
-	// Later writes fail as on a dead process, and a pending connection stops.
+	// Even after a clean end: stops a pending dial and fails later writes.
 	p.fail(ffmpeg.ErrStdinClosed)
 	connectWg.Wait()
 	select {
@@ -163,8 +146,6 @@ func (p *pcmProcess) run(connect pcmConnectFunc, sinks chan io.WriteCloser) {
 	close(p.done)
 }
 
-// pump encodes stdin until it ends: nil when stdin was closed, else the
-// failure. It closes the sink it took, which is a listener's EOF.
 func (p *pcmProcess) pump(sinks <-chan io.WriteCloser) error {
 	var (
 		sink io.WriteCloser
@@ -179,10 +160,11 @@ func (p *pcmProcess) pump(sinks <-chan io.WriteCloser) error {
 	}()
 	for {
 		n, readErr := io.ReadFull(p.stdinR, buf)
+		// Discard audio before connect so writers do not wait and stale audio adds no delay.
 		if sink == nil {
 			select {
 			case sink = <-sinks:
-				mux = pcmts.NewMuxer() // a new connection starts with tables
+				mux = pcmts.NewMuxer()
 			default:
 			}
 		}
@@ -204,8 +186,7 @@ func (p *pcmProcess) pump(sinks <-chan io.WriteCloser) error {
 	}
 }
 
-// WriteStdin blocks until the encoder takes data. It returns
-// ffmpeg.ErrStdinClosed after CloseStdin and the failure after a failed run.
+// WriteStdin blocks until consumed; after CloseStdin it returns ffmpeg.ErrStdinClosed.
 func (p *pcmProcess) WriteStdin(data []byte) (int, error) {
 	n, err := p.stdinW.Write(data)
 	if err != nil && p.stdinClosed.Load() {
@@ -254,7 +235,7 @@ func (p *pcmProcess) Stderr() string { return "" }
 // Stdout returns a listener's transport stream, and nil for callers.
 func (p *pcmProcess) Stdout() io.Reader {
 	if p.stdoutR == nil {
-		return nil
+		return nil // untyped, so callers can compare the io.Reader with nil
 	}
 	return p.stdoutR
 }
