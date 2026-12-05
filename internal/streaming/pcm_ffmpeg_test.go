@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,9 +77,12 @@ func TestPCMEncoderMPEGTSDecodesBitExactWithFFmpeg(t *testing.T) {
 	if !bytes.Equal(decoded, pcm) {
 		t.Fatalf("FFmpeg decoded %d bytes that differ from the %d input bytes", len(decoded), len(pcm))
 	}
-	stream := probe("-show_entries", "stream=codec_name,sample_rate,channels,sample_fmt,bits_per_raw_sample", "-of", "default=nw=1")
-	if want := "codec_name=s302m\nsample_fmt=s16\nsample_rate=48000\nchannels=2\nbits_per_raw_sample=16\n"; stream != want {
-		t.Fatalf("ffprobe stream:\n%s\nwant:\n%s", stream, want)
+	// Older ffprobe versions repeat the stream under its program; compare the
+	// distinct lines.
+	stream := strings.Fields(probe("-show_entries", "stream=codec_name,sample_rate,channels,sample_fmt,bits_per_raw_sample", "-of", "default=nw=1"))
+	slices.Sort(stream)
+	if want := []string{"bits_per_raw_sample=16", "channels=2", "codec_name=s302m", "sample_fmt=s16", "sample_rate=48000"}; !slices.Equal(slices.Compact(stream), want) {
+		t.Fatalf("ffprobe stream = %v, want %v", stream, want)
 	}
 	// FFmpeg's demuxer sees one 10 ms s302m frame per PES, 900 ticks apart.
 	var want strings.Builder
