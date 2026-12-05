@@ -142,7 +142,14 @@ func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 		waitMonitorDone(t, monitorDone)
 	}()
 
-	events.waitFor(t, "stream_started", 2)
+	// Allow for gosrt's 5 s peer idle timeout should the shutdown get lost.
+	deadline := time.Now().Add(15 * time.Second)
+	for slices.Index(events.names()[1:], "stream_started") < 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("events = %v, want a second stream_started", events.names())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	events.mu.Lock()
 	failure := lastStreamEvent(events.events, "stream_error")
 	events.mu.Unlock()
@@ -157,7 +164,7 @@ func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 		t.Fatalf("status after reconnect = %+v, want running with 1 retry", status)
 	}
 	// stream_started precedes the connection, as it precedes FFmpeg's.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
 	for connections.Load() < 2 {
 		if time.Now().After(deadline) {
 			t.Fatalf("server saw %d connections, want 2", connections.Load())

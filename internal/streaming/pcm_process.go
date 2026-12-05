@@ -115,7 +115,9 @@ func startPCMCaller(ctx context.Context, stream *types.Stream) (*pcmProcess, err
 // payloadSink writes the transport stream to conn in pieces of at most size
 // bytes, so every SRT packet carries whole TS packets, as FFmpeg's pkt_size
 // does. gosrt splits a write at its payload size, and its handshake raises
-// that size above pkt_size when the peer advertises a smaller MSS.
+// that size above pkt_size when the peer advertises an MSS below 1500. A peer
+// MSS below 1360 would make gosrt split these pieces again; gosrt does not
+// expose the negotiated size, and receivers resync on the TS sync byte.
 type payloadSink struct {
 	srt.Conn
 	size int
