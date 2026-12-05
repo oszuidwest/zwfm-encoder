@@ -25,6 +25,7 @@ func demux(t *testing.T, ts []byte) (pesList []pes, patAt []int) {
 		t.Fatalf("%d bytes are not whole TS packets", len(ts))
 	}
 	nextCC := map[uint16]byte{}
+	stuffed := false // the last audio packet carried stuffing, so its PES ended
 	for i := 0; i*PacketSize < len(ts); i++ {
 		p := ts[i*PacketSize : (i+1)*PacketSize]
 		pid, cc := binary.BigEndian.Uint16(p[1:])&0x1FFF, p[3]&0x0F
@@ -44,13 +45,15 @@ func demux(t *testing.T, ts []byte) (pesList []pes, patAt []int) {
 		case pid != 0x0100:
 			t.Fatalf("unexpected PID %#x", pid)
 		case p[1]&0x40 == 0: // continues a PES; any adaptation field is stuffing
-			pesList[len(pesList)-1].payload = append(pesList[len(pesList)-1].payload, body...)
-			if len(af) > 0 && (af[0] != 0 || !bytes.Equal(af[1:], bytes.Repeat([]byte{0xFF}, len(af)-1))) {
-				t.Fatalf("packet %d stuffing = % x", i, af)
+			if stuffed || len(af) > 0 && (af[0] != 0 || !bytes.Equal(af[1:], bytes.Repeat([]byte{0xFF}, len(af)-1))) {
+				t.Fatalf("packet %d: stuffing % x, or a PES continuing after stuffing", i, af)
 			}
+			pesList[len(pesList)-1].payload = append(pesList[len(pesList)-1].payload, body...)
+			stuffed = af != nil
 		case len(af) < 7 || af[0] != 0x50:
 			t.Fatalf("packet %d opens a PES without PCR and random access: % x", i, af)
 		default:
+			stuffed = len(af) > 7
 			pcr := uint64(af[1])<<25 | uint64(af[2])<<17 | uint64(af[3])<<9 | uint64(af[4])<<1 | uint64(af[5]>>7)
 			pesList = append(pesList, pes{pcr: pcr, payload: bytes.Clone(body)})
 		}
@@ -131,6 +134,7 @@ func TestMuxerTimestamps(t *testing.T) {
 		name      string
 		frames    uint64 // already muxed
 		blocks    [][]byte
+		wantPES   int
 		wantPTS   []uint64 // of the last PES packets
 		wantSizes []int    // their s302m frame sizes, when checked
 	}{
@@ -139,6 +143,7 @@ func TestMuxerTimestamps(t *testing.T) {
 			// 480 + 1 frames, 900 + 1 ticks (truncated), later.
 			name:      "short tail block",
 			blocks:    [][]byte{append(make([]byte, BlockBytes), 1, 0, 2, 0, 9), make([]byte, BlockBytes)},
+			wantPES:   3,
 			wantPTS:   []uint64{126000, 126900, 126901},
 			wantSizes: []int{2404, 9, 2404},
 		},
@@ -146,6 +151,7 @@ func TestMuxerTimestamps(t *testing.T) {
 			// 16 one-frame blocks are 30 ticks exactly, not 16 x 1.
 			name:    "short blocks do not drift",
 			blocks:  append(oneFrameBlocks, make([]byte, BlockBytes)),
+			wantPES: 17,
 			wantPTS: []uint64{126030},
 		},
 		{
@@ -153,7 +159,17 @@ func TestMuxerTimestamps(t *testing.T) {
 			name:    "33-bit wrap",
 			frames:  4581231248,
 			blocks:  [][]byte{make([]byte, 2*BlockBytes)},
+			wantPES: 2,
 			wantPTS: []uint64{1<<33 - 2, 898},
+		},
+		{
+			// 18 + 105 x 5 = 543 bytes: 176 + 184 + 183, so the last packet
+			// is stuffed with a lone adaptation field length byte.
+			name:      "one byte of stuffing",
+			blocks:    [][]byte{make([]byte, 105*4)},
+			wantPES:   1,
+			wantPTS:   []uint64{126000},
+			wantSizes: []int{4 + 105*5},
 		},
 		{name: "no whole sample frame writes nothing", blocks: [][]byte{{1, 2, 3}}},
 	}
@@ -165,10 +181,10 @@ func TestMuxerTimestamps(t *testing.T) {
 			for _, b := range tt.blocks {
 				ts = m.AppendBlock(ts, b)
 			}
-			if tt.wantPTS == nil && len(ts) != 0 {
-				t.Fatalf("wrote %d bytes", len(ts))
-			}
 			pesList, _ := demux(t, ts)
+			if len(pesList) != tt.wantPES {
+				t.Fatalf("%d PES packets, want %d", len(pesList), tt.wantPES)
+			}
 			pesList = pesList[len(pesList)-len(tt.wantPTS):]
 			for i, want := range tt.wantPTS {
 				if wantPCR := (want - 63000) & (1<<33 - 1); pesList[i].pts != want || pesList[i].pcr != wantPCR {

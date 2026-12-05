@@ -51,24 +51,26 @@ func startPCMStream(t *testing.T, stream *types.Stream) (*Manager, *streamEventR
 
 func TestPCMCallerStreamLifecycle(t *testing.T) {
 	t.Parallel()
-	var received atomic.Int64
+	var server atomic.Pointer[srt.Conn]
 	connClosed := make(chan struct{})
 	port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.PUBLISH }, func(conn srt.Conn) {
 		defer close(connClosed)
-		for buf := make([]byte, 2048); ; {
-			n, err := conn.Read(buf)
-			received.Add(int64(n))
-			if err != nil {
-				return
-			}
-		}
+		server.Store(&conn)
+		_, _ = io.Copy(io.Discard, conn)
 	})
 	stream := pcmCallerStream(port)
 	m, events := startPCMStream(t, stream)
 	monitorDone := startMonitor(t, m, stream)
 	feedAudio(t, m)
 
-	waitUntil(t, "transport stream at the listener", func() bool { return received.Load() > 0 })
+	// Count packets on arrival; delivery would wait out the 2 s latency.
+	waitUntil(t, "transport stream at the listener", func() bool {
+		var stats srt.Statistics
+		if conn := server.Load(); conn != nil {
+			(*conn).Stats(&stats)
+		}
+		return stats.Accumulated.PktRecv > 0
+	})
 	status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]
 	if status.State != types.ProcessRunning || status.Error != "" || status.RetryCount != 0 {
 		t.Fatalf("status = %+v, want running without error or retries", status)

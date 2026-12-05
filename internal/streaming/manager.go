@@ -388,7 +388,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 // PCM encoder, which sends over gosrt itself, or FFmpeg for other codecs.
 func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
 	if stream.Codec.StreamsInProcess() {
-		return asProcess(startPCMCaller(ctx, stream))
+		return asProcess(startPCMCaller(ctx, stream, callerSRTConfig(stream)))
 	}
 	return asProcess(ffmpeg.StartProcessContext(ctx, m.ffmpegPath, BuildCallerArgs(stream)))
 }

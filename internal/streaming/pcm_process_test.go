@@ -117,20 +117,25 @@ func TestCallerSRTConfigMatchesBuildSRTURL(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg, q := callerSRTConfig(stream), u.Query()
-		// FFmpeg's option and the gosrt field it must match; FFmpeg takes
-		// latency in microseconds.
-		got := map[string]string{
-			"pkt_size": strconv.Itoa(int(cfg.PayloadSize)), "oheadbw": strconv.FormatInt(cfg.OverheadBW, 10),
-			"maxbw": strconv.FormatInt(cfg.MaxBW, 10), "transtype": cfg.TransmissionType,
-			"latency": strconv.FormatInt(cfg.Latency.Microseconds(), 10), "mode": "caller", "streamid": cfg.StreamId,
+		// Options gosrt acts on, and their gosrt values; FFmpeg takes latency
+		// in microseconds. A caller dials, and gosrt carries live mode.
+		want := map[string]string{
+			"pkt_size": strconv.Itoa(int(cfg.PayloadSize)), "latency": strconv.FormatInt(cfg.Latency.Microseconds(), 10),
+			"streamid": cfg.StreamId, "transtype": cfg.TransmissionType, "mode": "caller",
 		}
 		if password != "" {
-			got["passphrase"], got["pbkeylen"] = cfg.Passphrase, strconv.Itoa(cfg.PBKeylen)
+			want["passphrase"], want["pbkeylen"] = cfg.Passphrase, strconv.Itoa(cfg.PBKeylen)
+		} else if cfg.Passphrase != "" {
+			t.Fatalf("gosrt passphrase %q without a password", cfg.Passphrase)
 		}
-		if len(q) != len(got) {
-			t.Fatalf("BuildSRTURL options %v; each needs a gosrt counterpart in callerSRTConfig", q)
+		// FFmpeg-only: gosrt v0.13 ignores OverheadBW and MaxBW.
+		ffmpegOnly := map[string]bool{"oheadbw": true, "maxbw": true}
+		for key := range q {
+			if _, ok := want[key]; !ok && !ffmpegOnly[key] {
+				t.Errorf("BuildSRTURL option %s needs a gosrt counterpart or a place in ffmpegOnly", key)
+			}
 		}
-		for key, value := range got {
+		for key, value := range want {
 			if q.Get(key) != value {
 				t.Errorf("password %q: %s = %q in the URL, %q in the gosrt config", password, key, q.Get(key), value)
 			}
@@ -144,6 +149,7 @@ func TestPCMCallerSRTLoopback(t *testing.T) {
 	var (
 		mu       sync.Mutex
 		received []byte
+		largest  int
 	)
 	gotStreamID := make(chan string, 1)
 	port := startTestSRTServer(t,
@@ -155,18 +161,23 @@ func TestPCMCallerSRTLoopback(t *testing.T) {
 			return srt.PUBLISH
 		},
 		func(conn srt.Conn) {
-			buf := make([]byte, 2048)
-			for {
-				n, err := conn.Read(buf)
+			for buf := make([]byte, 2048); ; {
+				n, err := conn.Read(buf) // one SRT message per read
 				mu.Lock()
-				received = append(received, buf[:n]...)
+				received, largest = append(received, buf[:n]...), max(largest, n)
 				mu.Unlock()
 				if err != nil {
 					return
 				}
 			}
 		})
-	p, err := startPCMCaller(context.Background(), &types.Stream{Host: "127.0.0.1", Port: port, StreamID: "studio", Password: password})
+	stream := &types.Stream{Host: "127.0.0.1", Port: port, StreamID: "studio", Password: password}
+	cfg := callerSRTConfig(stream)
+	// A short latency keeps the test fast. PayloadSize 1456 is what gosrt
+	// switches to when the peer advertises an MSS below 1500 (dial.go:524-527),
+	// which a gosrt listener never does: messages must stay at pkt_size.
+	cfg.Latency, cfg.PayloadSize = 100*time.Millisecond, 1456
+	p, err := startPCMCaller(context.Background(), stream, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,18 +194,23 @@ func TestPCMCallerSRTLoopback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Delivery waits out the 2 s latency; closing earlier would drop what the
-	// receiver still buffers.
+	// Closing before delivery would drop what the receiver still buffers.
 	want := pcmts.NewMuxer().AppendBlock(nil, pcm)
 	var got []byte
+	var gotLargest int
 	waitUntil(t, "the muxer output to arrive", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		got = bytes.Clone(received)
+		got, gotLargest = bytes.Clone(received), largest
 		return len(got) >= len(want)
 	})
-	if !bytes.Equal(got, want) {
-		t.Fatalf("received %d bytes that differ from the %d-byte muxer output", len(got), len(want))
+	if !bytes.Equal(got, want) || gotLargest != callerSRTPayloadSize {
+		t.Fatalf("received %d bytes in messages of up to %d; want the %d-byte muxer output in messages of up to %d",
+			len(got), gotLargest, len(want), callerSRTPayloadSize)
+	}
+	p.CloseStdin()
+	if err := p.Wait(); err != nil {
+		t.Fatalf("Wait() after CloseStdin = %v, want a clean end", err)
 	}
 }
 
@@ -222,11 +238,17 @@ func TestPCMCallerWhileConnecting(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitDone(t, dialing, "the connection attempt")
-			for range 20 { // discarded, so writes must not wait for the connection
-				if _, err := p.WriteStdin(make([]byte, pcmts.BlockBytes)); err != nil {
-					t.Fatalf("WriteStdin() while connecting = %v", err)
+			wrote := make(chan struct{})
+			go func() {
+				defer close(wrote)
+				for range 20 { // discarded, so writes must not wait for the connection
+					if _, err := p.WriteStdin(make([]byte, pcmts.BlockBytes)); err != nil {
+						t.Errorf("WriteStdin() while connecting = %v", err)
+						return
+					}
 				}
-			}
+			}()
+			waitDone(t, wrote, "writes while connecting")
 			tc.end(p)
 			select {
 			case <-p.done:
@@ -274,8 +296,13 @@ func TestPCMListenerEncoderLifecycle(t *testing.T) {
 			}
 			_ = p.Kill()
 			if blocked {
-				if err := <-writeErr; !errors.Is(err, errPCMKilled) {
-					t.Fatalf("blocked WriteStdin() = %v, want errPCMKilled", err)
+				select {
+				case err := <-writeErr:
+					if !errors.Is(err, errPCMKilled) {
+						t.Fatalf("blocked WriteStdin() = %v, want errPCMKilled", err)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("Kill left a stdin writer blocked")
 				}
 			}
 			// The failure, not the EOF of a clean end.
@@ -317,9 +344,12 @@ func TestPCMEncoderSinkWriteFailureEndsTheRun(t *testing.T) {
 	for i := 0; i < 10 && writeErr == nil; i++ {
 		_, writeErr = p.WriteStdin(make([]byte, pcmts.BlockBytes))
 	}
-	err = p.Wait()
-	if writeErr == nil || err == nil || !strings.Contains(err.Error(), "write transport stream: queue full") {
-		t.Fatalf("WriteStdin() = %v, Wait() = %v; want both to fail with the sink's error", writeErr, err)
+	if writeErr == nil {
+		t.Fatal("WriteStdin() kept succeeding after the sink failed")
+	}
+	waitDone(t, p.done, "the failed run to end")
+	if err := p.Wait(); err == nil || !strings.Contains(err.Error(), "write transport stream: queue full") {
+		t.Fatalf("Wait() = %v, want the sink's error", err)
 	}
 	if context.Cause(p.Context()) != nil || !sink.closed {
 		t.Fatalf("cause %v, sink closed %t; a failure is no stop, and the sink must close", context.Cause(p.Context()), sink.closed)

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,13 +45,12 @@ type pcmProcess struct {
 type pcmConnectFunc func(ctx context.Context, fail func(error)) (io.WriteCloser, error)
 
 // startPCMCaller starts a PCM encoder that sends to stream's SRT listener with
-// the options of [BuildSRTURL]. Like FFmpeg it returns before the connection
-// exists, so a failed connection ends the run instead of the start.
-func startPCMCaller(ctx context.Context, stream *types.Stream) (*pcmProcess, error) {
-	cfg := callerSRTConfig(stream)
-	host, port, endpoint := stream.Host, stream.Port, stream.Endpoint()
+// cfg, normally callerSRTConfig(stream). Like FFmpeg it returns before the
+// connection exists, so a failed connection ends the run instead of the start.
+func startPCMCaller(ctx context.Context, stream *types.Stream, cfg srt.Config) (*pcmProcess, error) { //nolint:gocritic // hugeParam: one copy per start
+	endpoint := stream.Endpoint()
 	return startPCMProcess(ctx, func(ctx context.Context, fail func(error)) (io.WriteCloser, error) {
-		conn, err := dialSRTCaller(ctx, host, port, &cfg)
+		conn, err := srt.DialWithContext(ctx, "srt", endpoint, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("connect to %s: %w", endpoint, err)
 		}
@@ -67,8 +64,31 @@ func startPCMCaller(ctx context.Context, stream *types.Stream) (*pcmProcess, err
 				}
 			}
 		}()
-		return conn, nil // gosrt splits writes at the payload size, pkt_size
+		return payloadSink{Conn: conn, size: callerSRTPayloadSize}, nil
 	})
+}
+
+// payloadSink keeps every SRT message at most pkt_size (1316 bytes, 7 TS
+// packets), the send limit libsrt enforces for FFmpeg callers. gosrt raises
+// its payload size above the configured one when the peer advertises an MSS
+// below 1500 (dial.go, v0.13), and a libsrt receiver reading with a
+// pkt_size buffer silently truncates larger messages.
+type payloadSink struct {
+	srt.Conn
+	size int
+}
+
+func (s payloadSink) Write(p []byte) (int, error) {
+	written := 0
+	for len(p) > 0 {
+		n, err := s.Conn.Write(p[:min(len(p), s.size)])
+		written += n
+		if err != nil {
+			return written, err
+		}
+		p = p[n:]
+	}
+	return written, nil
 }
 
 // startPCMListenerEncoder starts a PCM encoder whose transport stream is read
@@ -237,21 +257,4 @@ func (p *pcmProcess) Stdout() io.Reader {
 		return nil
 	}
 	return p.stdoutR
-}
-
-// dialSRTCaller connects to host:port and, like FFmpeg's libsrt, tries the
-// next resolved address when an attempt fails.
-func dialSRTCaller(ctx context.Context, host string, port int, cfg *srt.Config) (srt.Conn, error) {
-	addrs, err := net.DefaultResolver.LookupHost(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	for _, addr := range addrs {
-		var conn srt.Conn
-		conn, err = srt.DialWithContext(ctx, "srt", net.JoinHostPort(addr, strconv.Itoa(port)), *cfg)
-		if err == nil || ctx.Err() != nil {
-			return conn, err
-		}
-	}
-	return nil, err
 }

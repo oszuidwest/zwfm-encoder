@@ -46,12 +46,10 @@ func BuildListenerPipeArgs(stream *types.Stream) []string {
 	return append(args, "-f", format, "pipe:1")
 }
 
-// Caller-mode SRT options, shared by the FFmpeg URL and the gosrt config of
-// PCM callers so both connect alike.
+// Caller-mode SRT options shared by the FFmpeg URL and the gosrt config of
+// PCM callers.
 const (
 	callerSRTPayloadSize = 1316 // pkt_size: 7 TS packets
-	callerSRTOverheadBW  = 100  // oheadbw
-	callerSRTMaxBW       = -1   // maxbw: unlimited
 	srtPBKeyLen          = 16   // pbkeylen when a password is set
 )
 
@@ -59,8 +57,8 @@ const (
 func BuildSRTURL(stream *types.Stream) string {
 	params := url.Values{}
 	params.Set("pkt_size", strconv.Itoa(callerSRTPayloadSize))
-	params.Set("oheadbw", strconv.Itoa(callerSRTOverheadBW))
-	params.Set("maxbw", strconv.Itoa(callerSRTMaxBW))
+	params.Set("oheadbw", "100")
+	params.Set("maxbw", "-1")
 	params.Set("transtype", "live")
 	params.Set("latency", strconv.FormatInt(callerSRTLatency.Microseconds(), 10))
 	params.Set("mode", string(types.StreamModeCaller))
@@ -72,13 +70,13 @@ func BuildSRTURL(stream *types.Stream) string {
 	return fmt.Sprintf("srt://%s:%d?%s", stream.Host, stream.Port, params.Encode())
 }
 
-// callerSRTConfig is the gosrt config with the options of [BuildSRTURL].
-// gosrt's Latency, like libsrt's SRTO_LATENCY, sets both directions.
+// callerSRTConfig is the gosrt config for the options of [BuildSRTURL] that
+// gosrt acts on. gosrt's Latency, like libsrt's SRTO_LATENCY, sets both
+// directions. oheadbw and maxbw stay FFmpeg-only: gosrt v0.13 ignores
+// OverheadBW and paces at a fixed 128 MiB/s whatever MaxBW says.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
 	cfg.PayloadSize = callerSRTPayloadSize
-	cfg.OverheadBW = callerSRTOverheadBW
-	cfg.MaxBW = callerSRTMaxBW
 	cfg.TransmissionType = "live"
 	cfg.Latency = callerSRTLatency
 	cfg.StreamId = stream.StreamID
