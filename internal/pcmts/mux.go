@@ -243,27 +243,20 @@ func appendTSHeader(dst []byte, pid uint16, pusi bool, afc byte, cc *uint8) []by
 	return dst
 }
 
-var crcTable = func() (t [256]uint32) {
-	for i := range t {
-		c := uint32(i) << 24
-		for range 8 {
-			if c&0x80000000 != 0 {
-				c = c<<1 ^ 0x04C11DB7
-			} else {
-				c <<= 1
-			}
-		}
-		t[i] = c
-	}
-	return t
-}()
-
 // crc32MPEG2 is the CRC used by PSI sections: polynomial 0x04C11DB7, initial
-// value 0xFFFFFFFF, no reflection and no final XOR.
+// value 0xFFFFFFFF, no reflection and no final XOR. It only runs for the two
+// constant sections, so it needs no lookup table.
 func crc32MPEG2(data []byte) uint32 {
 	crc := uint32(0xFFFFFFFF)
 	for _, b := range data {
-		crc = crc<<8 ^ crcTable[byte(crc>>24)^b]
+		crc ^= uint32(b) << 24
+		for range 8 {
+			if crc&0x80000000 != 0 {
+				crc = crc<<1 ^ 0x04C11DB7
+			} else {
+				crc <<= 1
+			}
+		}
 	}
 	return crc
 }

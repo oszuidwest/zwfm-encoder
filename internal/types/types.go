@@ -229,9 +229,6 @@ type codecPreset struct {
 	contentType    string
 	defaultBitrate int // kbit/s; 0 omits -b:a
 	extraArgs      []string
-	// inProcessStream marks codecs whose streams the encoder muxes and sends
-	// itself; their recordings still use the FFmpeg encoder above.
-	inProcessStream bool
 }
 
 // codecPresets maps each codec to its FFmpeg encoding parameters.
@@ -240,14 +237,15 @@ var codecPresets = map[Codec]codecPreset{
 	CodecOpus: {encoder: "libopus", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", defaultBitrate: 128, extraArgs: []string{"-frame_duration", "10"}},
 	// SMPTE 302M is the only PCM-in-MPEG-TS encoder Liquidsoap can decode.
 	// FFmpeg marks s302m as experimental, so -strict -2 is required.
-	// Streams pack PCM into SMPTE 302M in-process (internal/pcmts).
-	CodecPCM: {encoder: "s302m", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", extraArgs: []string{"-strict", "-2"}, inProcessStream: true},
+	CodecPCM: {encoder: "s302m", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", extraArgs: []string{"-strict", "-2"}},
 }
 
 // StreamsInProcess reports whether streams of this codec are encoded and sent
-// by the encoder itself rather than by an FFmpeg process.
+// by the encoder itself rather than by an FFmpeg process. PCM streams are
+// packed into SMPTE 302M in-process (internal/pcmts); PCM recordings still
+// use FFmpeg's s302m encoder.
 func (c Codec) StreamsInProcess() bool {
-	return codecPresets[c].inProcessStream
+	return c == CodecPCM
 }
 
 // Format returns the output format for this codec.

@@ -314,11 +314,18 @@ func TestPCMCallerDiscardsAudioAndStopsWhileConnecting(t *testing.T) {
 
 func TestPCMCallerCloseStdinWhileConnectingEndsPromptly(t *testing.T) {
 	t.Parallel()
-	// Nothing answers, so the handshake would wait 3 s for its timeout.
-	p, err := startPCMCaller(context.Background(), &types.Stream{Host: "127.0.0.1", Port: freeUDPPort(t), Codec: types.CodecPCM})
+	// The connection never completes on its own; only the end of the run can
+	// cancel it.
+	dialing := make(chan struct{})
+	p, err := startPCMProcess(context.Background(), func(ctx context.Context, _ func(error)) (io.WriteCloser, error) {
+		close(dialing)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitDone(t, dialing, "the connection attempt to start")
 	p.CloseStdin()
 	select {
 	case <-p.done:
@@ -341,6 +348,21 @@ func TestPCMListenerEncoderStdinAndStdoutLifecycle(t *testing.T) {
 		}
 		if _, err := p.WriteStdin([]byte{0, 0, 0, 0}); !errors.Is(err, ffmpeg.ErrStdinClosed) {
 			t.Fatalf("WriteStdin() after CloseStdin = %v, want ErrStdinClosed", err)
+		}
+	})
+	t.Run("kill while idle ends stdout with the cause, not EOF", func(t *testing.T) {
+		t.Parallel()
+		p, err := startPCMListenerEncoder(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The run blocks reading stdin; Kill must reach the stdout reader as
+		// the failure, not as the EOF of a clean end.
+		if err := p.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadAll(p.Stdout()); !errors.Is(err, errPCMKilled) {
+			t.Fatalf("stdout read after Kill = %v, want errPCMKilled", err)
 		}
 	})
 	t.Run("kill unblocks a writer and a reader", func(t *testing.T) {

@@ -151,14 +151,16 @@ func (p *pcmProcess) fail(err error) {
 	p.closePipes()
 }
 
-// closePipes closes stdin's reader and stdout's writer with the run's failure.
-// The first close of a pipe end wins, so repeating it is harmless.
+// closePipes closes stdout's writer and stdin's reader with the run's failure.
+// The first close of a pipe end wins, so repeating it is harmless. Stdout
+// goes first: closing stdin wakes pump, whose deferred sink.Close would
+// otherwise hand the stdout reader a clean EOF.
 func (p *pcmProcess) closePipes() {
 	cause := context.Cause(p.failed)
-	_ = p.stdinR.CloseWithError(cause)
 	if p.stdoutW != nil {
 		_ = p.stdoutW.CloseWithError(cause)
 	}
+	_ = p.stdinR.CloseWithError(cause)
 }
 
 // run pumps stdin into the sink connect opens, or into the sink already in

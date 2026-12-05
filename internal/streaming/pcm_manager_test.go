@@ -116,8 +116,11 @@ func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 	m.mu.Unlock()
 	startMonitor(t, m, stream)
 
-	// stream_started precedes the connection, as it precedes FFmpeg's.
-	waitUntil(t, "a second connection", func() bool { return connections.Load() == 2 })
+	// The dial runs concurrently with the stream_started event, as FFmpeg's
+	// connect does, so wait for both.
+	waitUntil(t, "a second connection and stream_started", func() bool {
+		return connections.Load() == 2 && len(events.names()) >= 4
+	})
 	if got := events.names(); !slices.Equal(got[:4], []string{"stream_started", "stream_error", "stream_retry", "stream_started"}) {
 		t.Fatalf("events = %v, want started, error, retry, started", got)
 	}
