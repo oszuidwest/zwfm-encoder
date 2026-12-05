@@ -85,12 +85,16 @@ func TestPCMEncoderMPEGTSDecodesBitExactWithFFmpeg(t *testing.T) {
 		t.Fatalf("ffprobe stream = %v, want %v", stream, want)
 	}
 	// FFmpeg's demuxer sees one 10 ms s302m frame per PES, 900 ticks apart.
-	var want strings.Builder
-	for i := range 351 {
-		fmt.Fprintf(&want, "%d,%d\n", 126000+900*i, 4+5*min(pcmts.BlockFrames, len(pcm)/4-i*pcmts.BlockFrames))
+	// Some ffprobe versions end each CSV line with an empty field.
+	packets := strings.Fields(probe("-select_streams", "a", "-show_entries", "packet=pts,size", "-of", "csv=p=0"))
+	if len(packets) != 351 {
+		t.Fatalf("ffprobe saw %d packets, want 351", len(packets))
 	}
-	if got := probe("-select_streams", "a", "-show_entries", "packet=pts,size", "-of", "csv=p=0"); got != want.String() {
-		t.Fatalf("ffprobe packets (pts,size) differ from 10 ms frames:\n%.300s", got)
+	for i, line := range packets {
+		want := fmt.Sprintf("%d,%d", 126000+900*i, 4+5*min(pcmts.BlockFrames, len(pcm)/4-i*pcmts.BlockFrames))
+		if got := strings.TrimSuffix(line, ","); got != want {
+			t.Fatalf("packet %d: pts,size = %s, want %s", i, got, want)
+		}
 	}
 }
 
