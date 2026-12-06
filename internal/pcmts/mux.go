@@ -72,6 +72,11 @@ func (m *Muxer) AppendBlock(dst, pcm []byte) []byte {
 	return dst
 }
 
+// AppendPCM is AppendBlock for the in-process encoder; s302m has no end.
+func (m *Muxer) AppendPCM(dst, pcm []byte, _ bool) ([]byte, error) {
+	return m.AppendBlock(dst, pcm), nil
+}
+
 func (m *Muxer) appendOneBlock(dst, pcm []byte) []byte {
 	if m.blocks%tablePeriodBlocks == 0 {
 		dst = appendTables(dst, &s302mTables, &m.tableCC)

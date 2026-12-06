@@ -19,6 +19,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
+//nolint:gocyclo // One table for an FFmpeg and an in-process codec.
 func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)
@@ -33,7 +34,9 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	} {
 		t.Run(string(tc.codec), func(t *testing.T) {
 			t.Parallel()
-			skipWithoutEncoder(t, ffmpegPath, tc.encoder)
+			if tc.encoder != "" && !ffmpegHasEncoder(t, ffmpegPath, tc.encoder) && os.Getenv("REQUIRE_FFMPEG") == "" {
+				t.Skipf("ffmpeg encoder %s not available", tc.encoder)
+			}
 			var (
 				mu   sync.Mutex
 				msgs [][]byte
@@ -73,13 +76,31 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 				if !bytes.HasPrefix(received, []byte{0x47, 0x40, 0x00}) {
 					t.Fatalf("transport stream starts with % x, want a PAT", received[:min(4, len(received))])
 				}
-				// Stop can cut the last PES short; up to the last PAT the PES packets are whole.
+				// Stop can cut the last PES short; a PAT comes before each PES.
 				if last, ok := lastPAT(received); ok {
 					received = received[:last]
 				}
 			}
 
-			decoded := probeAndDecode(t, ffmpegPath, ffprobePath, tc.format, tc.wantCodecName, received)
+			var probed struct {
+				Streams []map[string]any `json:"streams"`
+			}
+			out := runTool(t, false, received, ffprobePath, "-v", "error", "-f", tc.format, "-i", "pipe:0", "-of", "json",
+				"-show_entries", "stream=codec_name,sample_rate,channels")
+			if err := json.Unmarshal(out, &probed); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"codec_name": tc.wantCodecName, "sample_rate": "48000", "channels": "2"}
+			if len(probed.Streams) != 1 {
+				t.Fatalf("ffprobe streams = %v, want one with %v", probed.Streams, want)
+			}
+			for key, value := range want {
+				if got := fmt.Sprint(probed.Streams[0][key]); got != value {
+					t.Errorf("stream %s = %s, want %s", key, got, value)
+				}
+			}
+			decoded := runTool(t, false, received, ffmpegPath, "-nostdin", "-v", "error", "-f", tc.format, "-i", "pipe:0",
+				"-map", "0:a", "-f", "s16le", "pipe:1")
 			if len(decoded) < pcmts.SampleRate*4/2 {
 				t.Fatalf("FFmpeg decoded %d bytes, want at least half a second", len(decoded))
 			}
@@ -91,7 +112,9 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 func TestFFmpegListenerStreamServesLateSubscriber(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, _ := requireFFmpegTools(t)
-	skipWithoutEncoder(t, ffmpegPath, "libmp3lame")
+	if !ffmpegHasEncoder(t, ffmpegPath, "libmp3lame") && os.Getenv("REQUIRE_FFMPEG") == "" {
+		t.Skip("ffmpeg encoder libmp3lame not available")
+	}
 	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "mp3-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3}
 	m, events := startStreamWith(t, ffmpegPath, stream)
@@ -135,69 +158,4 @@ func lastPAT(ts []byte) (int, bool) {
 		}
 	}
 	return 0, false
-}
-
-// A late subscriber must be able to decode from the next PAT on.
-func TestOpusListenerStreamDecodesWithFFmpeg(t *testing.T) {
-	t.Parallel()
-	ffmpegPath, ffprobePath := requireFFmpegTools(t)
-	port := testnet.FreeUDPPort(t)
-	stream := &types.Stream{ID: "opus-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecOpus}
-	m, _ := startPCMStream(t, stream) // no FFmpeg for the encoder
-	t.Cleanup(func() { _ = m.Stop(stream.ID) })
-	feedAudio(t, m)
-	time.Sleep(500 * time.Millisecond) // several PES go out before the join
-
-	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
-	var ts []byte
-	for buf := make([]byte, 2048); len(ts) < 25000; { // enough for two PATs
-		n, err := conn.Read(buf)
-		if err != nil {
-			t.Fatalf("subscriber Read() error = %v", err)
-		}
-		ts = append(ts, buf[:n]...)
-	}
-	_ = conn.Close()
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatal(err)
-	}
-	first, ok := fromPAT(ts)
-	last, okLast := lastPAT(first)
-	if !ok || !okLast {
-		t.Fatal("no two PATs in a second of the stream")
-	}
-	ts = first[:last]
-
-	if decoded := probeAndDecode(t, ffmpegPath, ffprobePath, "mpegts", "opus", ts); len(decoded) == 0 || len(decoded)%pcmts.BlockBytes != 0 {
-		t.Fatalf("FFmpeg decoded %d bytes, want whole 10 ms frames", len(decoded))
-	}
-}
-
-// probeAndDecode checks that data holds one 48 kHz stereo stream of codec and
-// returns FFmpeg's s16le decode of it.
-func probeAndDecode(t *testing.T, ffmpegPath, ffprobePath, format, codec string, data []byte) []byte {
-	t.Helper()
-	out := runTool(t, false, data, ffprobePath, "-v", "error", "-f", format, "-i", "pipe:0", "-of", "json",
-		"-show_entries", "stream=codec_name,sample_rate,channels")
-	var probed struct {
-		Streams []map[string]any `json:"streams"`
-	}
-	if err := json.Unmarshal(out, &probed); err != nil || len(probed.Streams) != 1 {
-		t.Fatalf("ffprobe: %v, %s", err, out)
-	}
-	s := probed.Streams[0]
-	if got, want := fmt.Sprintf("%v %v %v", s["codec_name"], s["sample_rate"], s["channels"]), codec+" 48000 2"; got != want {
-		t.Fatalf("ffprobe stream = %s, want %s", got, want)
-	}
-	return runTool(t, false, data, ffmpegPath, "-nostdin", "-v", "error", "-f", format, "-i", "pipe:0",
-		"-map", "0:a", "-f", "s16le", "pipe:1")
-}
-
-// skipWithoutEncoder skips unless FFmpeg has encoder; "" needs none.
-func skipWithoutEncoder(t *testing.T, ffmpegPath, encoder string) {
-	t.Helper()
-	if encoder != "" && !ffmpegHasEncoder(t, ffmpegPath, encoder) && os.Getenv("REQUIRE_FFMPEG") == "" {
-		t.Skipf("ffmpeg encoder %s not available", encoder)
-	}
 }

@@ -700,10 +700,8 @@ func TestInvariantConfigApplies(t *testing.T) {
 			} {
 				if !slices.ContainsFunc(files, func(file string) bool {
 					data, _ := os.ReadFile(file) //nolint:gosec // Test temp dir.
-					if want.ext == ".ts" {
-						return filepath.Dir(file) == want.dir && len(data) > 0 && len(data)%pcmts.PacketSize == 0 && data[0] == 0x47
-					}
-					return filepath.Dir(file) == want.dir && filepath.Ext(file) == want.ext && string(data) == want.data
+					isTS := want.ext == ".ts" && len(data) > 0 && len(data)%pcmts.PacketSize == 0 && data[0] == 0x47
+					return filepath.Dir(file) == want.dir && filepath.Ext(file) == want.ext && (isTS || string(data) == want.data)
 				}) {
 					t.Errorf("recordings %v hold no %s file in %s with the audio from its settings' time", files, want.ext, want.dir)
 				}

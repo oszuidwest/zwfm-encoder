@@ -271,9 +271,7 @@ func TestOpusStreamEncoderUsesStreamBitrate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := m.AppendBlocks(nil, pcm)
-	want, _ = m.AppendEnd(want, nil)
-	if !bytes.Equal(<-got, want) {
+	if want, _ := m.AppendPCM(nil, pcm, true); !bytes.Equal(<-got, want) {
 		t.Fatal("stream encoder output differs from a 64 kbit/s OpusMuxer")
 	}
 }

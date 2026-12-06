@@ -2,6 +2,7 @@ package pcmts
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/thesyncim/gopus"
@@ -12,135 +13,79 @@ const (
 	// libopus, takes the buffer size as the packet size limit.
 	opusPacketBudget = 1275*6 + 7
 
-	// FFmpeg's mpegts muxer starts a new PES when the next AU, with its
-	// control header, would take the payload past 2930 bytes or to 120 ms.
-	opusPESPayloadSize = 2930
-	opusPESMaxSamples  = 5760
-
-	tablePeriodTicks = 9000 // FFmpeg's default pat_period of 0.1 s
+	// opusPESFrames puts 100 ms in each PES, so the tables and the PCR that
+	// come with it repeat every 100 ms, as for PCM.
+	opusPESFrames = 10
 )
 
 // OpusMuxer encodes s16le stereo PCM as 10 ms Opus frames with FFmpeg's
-// libopus settings, and muxes them into MPEG-TS like FFmpeg's mpegts muxer
-// without its SDT; it is not concurrency-safe.
+// libopus settings and muxes them into MPEG-TS; it is not concurrency-safe.
 type OpusMuxer struct {
-	enc     *gopus.Encoder
-	samples []int16
-	packet  []byte
-	ts      opusTS
-	frames  uint64 // input sample frames, without padding
+	enc              *gopus.Encoder
+	samples          []int16
+	packet           []byte
+	aus, muxedAUs    uint64 // encoded, and written in a PES
+	pending, pes     []byte // AUs with their control headers, and the PES
+	tableCC, audioCC uint8
 }
 
 // NewOpusMuxer returns an OpusMuxer for kbit kbit/s whose first output starts
 // a new transport stream.
 func NewOpusMuxer(kbit int) (*OpusMuxer, error) {
-	// FFmpeg's limits for stereo; gopus would clamp instead.
-	if kbit < 1 || kbit > 512 {
-		return nil, fmt.Errorf("opus bitrate %d kbit/s: want 1 to 512", kbit)
-	}
 	enc, err := gopus.NewEncoder(gopus.EncoderConfig{SampleRate: SampleRate, Channels: 2, Application: gopus.ApplicationAudio})
 	if err != nil {
 		return nil, fmt.Errorf("create opus encoder: %w", err)
 	}
-	// FFmpeg sets each of these; gopus defaults to constrained VBR and
-	// complexity 9.
-	enc.SetVBR(true)
+	// gopus defaults to constrained VBR, complexity 9 and 20 ms frames.
 	enc.SetVBRConstraint(false)
-	enc.SetFEC(false)
-	enc.SetDTX(false)
-	enc.SetPhaseInversionDisabled(false)
-	for _, set := range []func() error{
-		func() error { return enc.SetBitrate(kbit * 1000) },
-		func() error { return enc.SetComplexity(10) },
-		func() error { return enc.SetPacketLoss(0) },
-		func() error { return enc.SetFrameSize(BlockFrames) },
-	} {
-		if err := set(); err != nil {
-			return nil, fmt.Errorf("configure opus encoder: %w", err)
-		}
+	if err := errors.Join(enc.SetBitrate(kbit*1000), enc.SetComplexity(10), enc.SetFrameSize(BlockFrames)); err != nil {
+		return nil, fmt.Errorf("configure opus encoder: %w", err)
 	}
-	return &OpusMuxer{
-		enc:     enc,
-		samples: make([]int16, 2*BlockFrames),
-		packet:  make([]byte, opusPacketBudget),
-		ts:      opusTS{trimStart: enc.Lookahead()},
-	}, nil
+	return &OpusMuxer{enc: enc, samples: make([]int16, 2*BlockFrames), packet: make([]byte, opusPacketBudget)}, nil
 }
 
-// AppendBlocks encodes pcm, a multiple of [BlockBytes], and appends the PES
-// packets that complete.
-func (m *OpusMuxer) AppendBlocks(dst, pcm []byte) ([]byte, error) {
-	if len(pcm)%BlockBytes != 0 {
-		return dst, fmt.Errorf("opus input of %d bytes is not whole blocks", len(pcm))
+// AppendPCM encodes the whole blocks of pcm and appends the PES packets that
+// complete. At the end it encodes the rest and silence until the encoder's
+// lookahead is out, marks that padding with an end trim and writes the last
+// PES; partial sample frames are dropped.
+func (m *OpusMuxer) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
+	var err error
+	for ; len(pcm) >= BlockBytes && err == nil; pcm = pcm[BlockBytes:] {
+		dst, err = m.appendFrame(dst, pcm[:BlockBytes], 0)
 	}
-	for ; len(pcm) > 0; pcm = pcm[BlockBytes:] {
-		var err error
-		if dst, err = m.appendFrame(dst, pcm[:BlockBytes], 0); err != nil {
-			return dst, err
-		}
+	if err != nil || !end || m.aus == 0 && len(pcm) < inputFrameBytes {
+		return dst, err
+	}
+	for left := len(pcm)/inputFrameBytes + m.enc.Lookahead(); left > 0 && err == nil; left -= BlockFrames {
+		dst, err = m.appendFrame(dst, pcm, max(BlockFrames-left, 0))
+		pcm = nil
+	}
+	return m.flush(dst), err
+}
+
+func (m *OpusMuxer) appendFrame(dst, pcm []byte, trimEnd int) ([]byte, error) {
+	n := len(pcm) / inputFrameBytes * 2
+	for i := range n {
+		m.samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:])) //nolint:gosec // G115: s16le samples
+	}
+	clear(m.samples[n:])
+	size, err := m.enc.EncodeInt16(m.samples, m.packet)
+	if err != nil {
+		return dst, fmt.Errorf("encode opus frame: %w", err)
+	}
+	trimStart := 0
+	if m.aus == 0 {
+		trimStart = m.enc.Lookahead()
+	}
+	m.pending = append(appendControlHeader(m.pending, size, trimStart, trimEnd), m.packet[:size]...)
+	if m.aus++; m.aus-m.muxedAUs == opusPESFrames { //nolint:gocritic // counts the AU just queued
+		dst = m.flush(dst)
 	}
 	return dst, nil
 }
 
-// AppendEnd ends the stream like FFmpeg: it encodes tail, shorter than a
-// block, and silence until the encoder's lookahead is out, and marks the
-// padding with an end trim on the last frame. Partial sample frames are
-// dropped.
-func (m *OpusMuxer) AppendEnd(dst, tail []byte) ([]byte, error) {
-	if len(tail) >= BlockBytes {
-		return dst, fmt.Errorf("opus tail of %d bytes is not a partial block", len(tail))
-	}
-	tail = tail[:len(tail)-len(tail)%inputFrameBytes]
-	if m.frames == 0 && len(tail) == 0 {
-		return dst, nil
-	}
-	end := m.frames + uint64(len(tail)/inputFrameBytes+m.enc.Lookahead()) //nolint:gosec // G115: small positive counts
-	for len(tail) > 0 || m.ts.aus*BlockFrames < end {
-		trimEnd := 0
-		if out := (m.ts.aus + 1) * BlockFrames; out >= end {
-			trimEnd = int(out - end) //nolint:gosec // G115: less than BlockFrames
-		}
-		var err error
-		if dst, err = m.appendFrame(dst, tail, trimEnd); err != nil {
-			return dst, err
-		}
-		tail = nil
-	}
-	return m.ts.flush(dst), nil
-}
-
-func (m *OpusMuxer) appendFrame(dst, pcm []byte, trimEnd int) ([]byte, error) {
-	clear(m.samples)
-	for i := range len(pcm) / 2 {
-		m.samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:])) //nolint:gosec // G115: s16le samples
-	}
-	n, err := m.enc.EncodeInt16(m.samples, m.packet)
-	if err != nil {
-		return dst, fmt.Errorf("encode opus frame: %w", err)
-	}
-	m.frames += uint64(len(pcm) / inputFrameBytes) //nolint:gosec // G115: at most BlockFrames
-	return m.ts.appendAU(dst, m.packet[:n], trimEnd), nil
-}
-
-// opusTS packs Opus access units of one 10 ms frame each into PES packets the
-// way FFmpeg's mpegts muxer does.
-type opusTS struct {
-	aus              uint64 // AU k has PTS firstPTS + k*ptsPerBlock
-	trimStart        int    // encoder delay still to trim
-	pending          []byte // queued AUs with their control headers
-	pendingAUs       int
-	nextTables       uint64 // unwrapped PTS from which a PES gets tables
-	pes              []byte
-	tableCC, audioCC uint8
-}
-
-// appendAU queues packet as the next access unit; an AU that does not fit in
-// the queued PES starts the next one.
-func (t *opusTS) appendAU(dst, packet []byte, trimEnd int) []byte {
-	trimStart := min(t.trimStart, BlockFrames)
-	t.trimStart -= trimStart
-	trimEnd = min(trimEnd, BlockFrames-trimStart)
-
+// appendControlHeader appends the opus_control_header of an AU of size bytes.
+func appendControlHeader(dst []byte, size, trimStart, trimEnd int) []byte {
 	flags := byte(0xE0) // completes the 11-bit control_header_prefix 0x3FF
 	if trimStart > 0 {
 		flags |= 0x10
@@ -148,47 +93,30 @@ func (t *opusTS) appendAU(dst, packet []byte, trimEnd int) []byte {
 	if trimEnd > 0 {
 		flags |= 0x08
 	}
-	var buf [64]byte
-	header := append(buf[:0], 0x7F, flags)
+	dst = append(dst, 0x7F, flags)
 	// au_size is a run of 0xFF bytes ended by one below 0xFF, so a multiple
 	// of 255 ends in a zero.
-	for n := len(packet); ; n -= 255 {
-		header = append(header, byte(min(n, 255))) //nolint:gosec // G115: 0 to 255
-		if n < 255 {
-			break
+	for ; size >= 255; size -= 255 {
+		dst = append(dst, 0xFF)
+	}
+	dst = append(dst, byte(size)) //nolint:gosec // G115: below 255
+	for _, trim := range []int{trimStart, trimEnd} {
+		if trim > 0 {
+			dst = binary.BigEndian.AppendUint16(dst, uint16(trim)) //nolint:gosec // G115: less than BlockFrames
 		}
 	}
-	if trimStart > 0 {
-		header = binary.BigEndian.AppendUint16(header, uint16(trimStart)) //nolint:gosec // G115: at most BlockFrames
-	}
-	if trimEnd > 0 {
-		header = binary.BigEndian.AppendUint16(header, uint16(trimEnd)) //nolint:gosec // G115: at most BlockFrames
-	}
-
-	size := len(header) + len(packet)
-	if t.pendingAUs > 0 && (len(t.pending)+size > opusPESPayloadSize || (t.pendingAUs+1)*BlockFrames >= opusPESMaxSamples) {
-		dst = t.flush(dst)
-	}
-	t.pending = append(append(t.pending, header...), packet...)
-	t.pendingAUs++
-	t.aus++
 	return dst
 }
 
-// flush appends the queued AUs as one PES, after PAT and PMT once 100 ms have
-// passed since the last ones.
-func (t *opusTS) flush(dst []byte) []byte {
-	if t.pendingAUs == 0 {
+// flush writes the queued AUs as one PES after a PAT and PMT.
+func (m *OpusMuxer) flush(dst []byte) []byte {
+	if len(m.pending) == 0 {
 		return dst
 	}
-	ticks := firstPTS + (t.aus-uint64(t.pendingAUs))*ptsPerBlock //nolint:gosec // G115: pendingAUs <= aus
-	if ticks >= t.nextTables {
-		dst = appendTables(dst, &opusTables, &t.tableCC)
-		t.nextTables = ticks + tablePeriodTicks
-	}
-	t.pes = appendPESHeader(t.pes[:0], len(t.pending), ticks)
-	t.pes = append(t.pes, t.pending...)
-	dst = appendPES(dst, &t.audioCC, t.pes, ticks-pcrDelay)
-	t.pending, t.pendingAUs = t.pending[:0], 0
+	ticks := firstPTS + m.muxedAUs*ptsPerBlock
+	dst = appendTables(dst, &opusTables, &m.tableCC)
+	m.pes = append(appendPESHeader(m.pes[:0], len(m.pending), ticks), m.pending...)
+	dst = appendPES(dst, &m.audioCC, m.pes, ticks-pcrDelay)
+	m.pending, m.muxedAUs = m.pending[:0], m.aus
 	return dst
 }

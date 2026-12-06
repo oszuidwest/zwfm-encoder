@@ -18,22 +18,10 @@ import (
 // ErrKilled is the cause [Encoder.Kill] ends a run with.
 var ErrKilled = errors.New("encoder killed")
 
-// muxer encodes s16le stereo PCM, given in whole blocks, as MPEG-TS.
+// muxer appends the transport stream for s16le stereo PCM; at the end it
+// also takes a partial block.
 type muxer interface {
-	AppendBlocks(dst, pcm []byte) ([]byte, error)
-	// AppendEnd ends the stream at EOF, also for an empty tail; the tail is
-	// shorter than a block.
-	AppendEnd(dst, tail []byte) ([]byte, error)
-}
-
-type s302mMuxer struct{ Muxer }
-
-func (m *s302mMuxer) AppendBlocks(dst, pcm []byte) ([]byte, error) {
-	return m.AppendBlock(dst, pcm), nil
-}
-
-func (m *s302mMuxer) AppendEnd(dst, tail []byte) ([]byte, error) {
-	return m.AppendBlock(dst, tail), nil
+	AppendPCM(dst, pcm []byte, end bool) ([]byte, error)
 }
 
 // readBytes is one 100 ms capture chunk, so a chunk usually costs one write.
@@ -67,7 +55,7 @@ func StartEncoder(ctx context.Context, out io.Writer, codec types.Codec, kbit in
 	var mux muxer
 	switch codec {
 	case types.CodecPCM:
-		mux = &s302mMuxer{}
+		mux = NewMuxer()
 	case types.CodecOpus:
 		m, err := NewOpusMuxer(cmp.Or(kbit, codec.DefaultBitrate()))
 		if err != nil {
@@ -93,7 +81,7 @@ func start(ctx context.Context, out io.Writer, mux muxer) *Encoder {
 	// Cancel and Kill end a pending WriteStdin, and a write nobody reads.
 	stop := context.AfterFunc(ctx, func() { end(context.Cause(ctx)) })
 	go func() {
-		e.err = e.encodeRecovered(mux, out)
+		e.err = e.encode(mux, out)
 		stop()
 		end(e.err) // reject later writes
 		close(e.done)
@@ -101,19 +89,14 @@ func start(ctx context.Context, out io.Writer, mux muxer) *Encoder {
 	return e
 }
 
-// encodeRecovered turns a panic in the codec into a failed run, as a crash
-// of FFmpeg would be, so it does not take down the other streams.
-func (e *Encoder) encodeRecovered(mux muxer, out io.Writer) (err error) {
+func (e *Encoder) encode(mux muxer, out io.Writer) (err error) {
+	// A codec panic fails this run only, as an FFmpeg crash would.
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("in-process encoder panicked", "panic", r, "stack", string(debug.Stack()))
 			err = fmt.Errorf("encoder panicked: %v", r)
 		}
 	}()
-	return e.encode(mux, out)
-}
-
-func (e *Encoder) encode(mux muxer, out io.Writer) error {
 	buf := make([]byte, readBytes)
 	var ts []byte
 	pending := 0
@@ -121,12 +104,12 @@ func (e *Encoder) encode(mux muxer, out io.Writer) error {
 		n, readErr := e.stdinR.Read(buf[pending:])
 		pending += n
 		whole := pending - pending%BlockBytes
-		var muxErr error
-		if ts, muxErr = mux.AppendBlocks(ts[:0], buf[:whole]); muxErr == nil && errors.Is(readErr, io.EOF) {
-			ts, muxErr = mux.AppendEnd(ts, buf[whole:pending])
+		end := errors.Is(readErr, io.EOF)
+		if end {
 			whole = pending
 		}
-		if len(ts) > 0 {
+		var muxErr error
+		if ts, muxErr = mux.AppendPCM(ts[:0], buf[:whole], end); len(ts) > 0 {
 			if _, err := out.Write(ts); err != nil {
 				if e.stdout != nil { // a closed pipe carries the cancel cause
 					return cmp.Or(context.Cause(e.ctx), err)

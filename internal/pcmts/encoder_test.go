@@ -116,14 +116,11 @@ func TestEncoderLifecycle(t *testing.T) {
 	}
 }
 
-type failingMuxer struct {
-	s302mMuxer
-	panics bool
-}
+type failingMuxer struct{ panics bool }
 
 var errCodec = errors.New("codec failed")
 
-func (m *failingMuxer) AppendBlocks(dst, _ []byte) ([]byte, error) {
+func (m *failingMuxer) AppendPCM(dst, _ []byte, _ bool) ([]byte, error) {
 	if m.panics {
 		panic(errCodec)
 	}
