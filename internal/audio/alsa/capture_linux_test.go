@@ -159,6 +159,8 @@ func TestCancelReleasesDevice(t *testing.T) {
 		t.Run(fmt.Sprintf("before start %v", beforeStart), func(t *testing.T) {
 			t.Parallel()
 			_, p := newFakeDevice(t)
+			release := p.release
+			p.release = func() { time.Sleep(20 * time.Millisecond); release() } // Wait must outlast it
 			ctx, cancel := context.WithCancel(context.Background())
 			if beforeStart {
 				cancel()

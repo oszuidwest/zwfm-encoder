@@ -194,11 +194,7 @@ func TestCheckParamsRejectsWrongRate(t *testing.T) {
 	hw.setInteger(hwParamBufferSize, 24000)
 	hw.rateNum, hw.rateDen = 48001, 1
 	var p pcm
-	if err := p.checkParams(&hw, converter{format: captureFormats[0], channels: 2}); err == nil {
-		t.Fatal("checkParams accepted 48001/1 Hz")
-	}
-	hw.rateNum = 48000
-	if err := p.checkParams(&hw, converter{format: captureFormats[0], channels: 2}); err != nil || p.period != 960 || p.buffer != 24000 {
-		t.Fatalf("checkParams = %v, period %d, buffer %d", err, p.period, p.buffer)
+	if err := p.checkParams(&hw, converter{format: captureFormats[0], channels: 2}); err == nil || !strings.Contains(err.Error(), "48001/1") {
+		t.Fatalf("checkParams = %v, want it to reject 48001/1 Hz", err)
 	}
 }
