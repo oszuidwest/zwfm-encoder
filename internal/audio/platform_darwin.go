@@ -2,39 +2,24 @@
 
 package audio
 
-import "regexp"
+import (
+	"log/slog"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/coreaudio"
+)
 
 func getPlatformConfig() CaptureConfig {
 	return CaptureConfig{
-		Command:       "ffmpeg",
-		DefaultDevice: ":0",
-		UsesFFmpeg:    true,
-		BuildArgs:     buildDarwinArgs,
+		DefaultDevice: coreaudio.DefaultInput,
+		Open:          coreaudio.Open,
 	}
 }
 
-func buildDarwinArgs(device string) []string {
-	return buildFFmpegCaptureArgs("avfoundation", device)
-}
-
-var darwinDevicePattern = regexp.MustCompile(`\[AVFoundation[^\]]*\]\s*\[(\d+)\]\s*(.+)`)
-
-// Devices lists AVFoundation audio inputs without using the device cache.
+// Devices lists CoreAudio inputs, the system default first when known.
 func (cfg *CaptureConfig) Devices() []Device {
-	return parseDeviceList(DeviceListConfig{
-		Command:          []string{cfg.Command, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""},
-		AudioStartMarker: "AVFoundation audio devices:",
-		AudioStopMarker:  "AVFoundation video devices:",
-		DevicePattern:    darwinDevicePattern,
-		ParseDevice: func(matches []string) *Device {
-			if len(matches) < 3 {
-				return nil
-			}
-			return &Device{
-				ID:   ":" + matches[1],
-				Name: matches[2],
-			}
-		},
-		FallbackDevices: nil,
-	})
+	devices, err := coreaudio.Devices()
+	if err != nil {
+		slog.Error("failed to list audio devices", "error", err)
+	}
+	return devices
 }
