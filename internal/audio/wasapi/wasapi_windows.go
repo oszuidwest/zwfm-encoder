@@ -1,5 +1,3 @@
-//go:build amd64 || arm64
-
 package wasapi
 
 import (
@@ -25,7 +23,7 @@ const (
 // Open starts shared-mode capture of 48 kHz s16le stereo from an endpoint ID,
 // [DefaultDevice] or a [LegacyPrefix] name, with Windows converting the format.
 func Open(ctx context.Context, device string) (capture.Source, error) {
-	return start(ctx, func() (session, error) { return openSession(device) })
+	return start(ctx, func() (capture.Session, error) { return openSession(device) })
 }
 
 type wasapiSession struct {
@@ -37,14 +35,13 @@ type wasapiSession struct {
 	started    bool
 	ready      windows.Handle // auto-reset
 	stop       windows.Handle // manual-reset, so a wake is never lost
-	buf        []byte
 	glitches   int
 }
 
-func openSession(device string) (session, error) {
+func openSession(device string) (capture.Session, error) {
 	s := &wasapiSession{}
 	if err := s.open(device); err != nil {
-		s.close()
+		s.Close()
 		return nil, err
 	}
 	return s, nil
@@ -65,7 +62,7 @@ func (s *wasapiSession) open(device string) error {
 	if s.client, err = activateAudioClient(s.device); err != nil {
 		return err
 	}
-	// Zero lets the engine size the buffer from its period; run does not
+	// Zero lets the engine size the buffer from its period; Pump does not
 	// block on the reader.
 	flags := uint32(audclntStreamFlagsEventCallback | audclntStreamFlagsAutoConvertPCM | audclntStreamFlagsSRCDefaultQual)
 	if err := initializeShared(s.client, flags, 0, &pcm16Stereo); err != nil {
@@ -119,9 +116,9 @@ func findDevice(enumerator *comObject, device string) (*comObject, error) {
 	return d, nil
 }
 
-func (s *wasapiSession) next() ([]byte, error) {
-	s.buf = s.buf[:0]
-	// Bounded, so run checks for cancellation while packets keep arriving.
+func (s *wasapiSession) Next() ([]byte, error) {
+	var pcm []byte
+	// Bounded, so Pump checks for cancellation while packets keep arriving.
 	for range maxDrainPackets {
 		n, err := nextPacketSize(s.capture)
 		if err != nil {
@@ -139,9 +136,9 @@ func (s *wasapiSession) next() ([]byte, error) {
 		}
 		size := int(frames) * int(pcm16Stereo.blockAlign)
 		if flags&audclntBufferFlagsSilent != 0 || data == nil {
-			s.buf = append(s.buf, make([]byte, size)...)
+			pcm = append(pcm, make([]byte, size)...)
 		} else {
-			s.buf = append(s.buf, unsafe.Slice(data, size)...) //nolint:gosec // G103: the engine's packet, copied before ReleaseBuffer
+			pcm = append(pcm, unsafe.Slice(data, size)...) //nolint:gosec // G103: the engine's packet, copied before ReleaseBuffer
 		}
 		if flags&audclntBufferFlagsDataDiscontinuity != 0 {
 			s.glitches++
@@ -153,8 +150,8 @@ func (s *wasapiSession) next() ([]byte, error) {
 			return nil, err
 		}
 	}
-	if len(s.buf) > 0 {
-		return s.buf, nil
+	if len(pcm) > 0 {
+		return pcm, nil
 	}
 	event, err := windows.WaitForMultipleObjects([]windows.Handle{s.ready, s.stop}, false, uint32(packetWait/time.Millisecond))
 	if err != nil {
@@ -166,11 +163,11 @@ func (s *wasapiSession) next() ([]byte, error) {
 	return nil, nil
 }
 
-func (s *wasapiSession) wake() {
+func (s *wasapiSession) Wake() {
 	_ = windows.SetEvent(s.stop)
 }
 
-func (s *wasapiSession) close() {
+func (s *wasapiSession) Close() {
 	if s.started {
 		_ = stopClient(s.client)
 	}
@@ -189,7 +186,7 @@ func (s *wasapiSession) close() {
 }
 
 // Devices lists the active capture endpoints, the default one first when known.
-func Devices() ([]Device, error) {
+func Devices() ([]capture.Device, error) {
 	runtime.LockOSThread() // COM stays on this thread until CoUninitialize
 	defer runtime.UnlockOSThread()
 	if err := coInitialize(); err != nil {
@@ -204,7 +201,7 @@ func Devices() ([]Device, error) {
 	return listEndpoints(enumerator)
 }
 
-func listEndpoints(enumerator *comObject) ([]Device, error) {
+func listEndpoints(enumerator *comObject) ([]capture.Device, error) {
 	collection, err := enumCaptureEndpoints(enumerator)
 	if err != nil {
 		return nil, err
@@ -221,14 +218,14 @@ func listEndpoints(enumerator *comObject) ([]Device, error) {
 		d.release()
 	}
 
-	devices := make([]Device, 0, count)
+	devices := make([]capture.Device, 0, count)
 	for i := range count {
 		d, err := describe(collection, i)
 		if err != nil {
 			return nil, err
 		}
 		if d.ID == defaultID {
-			devices = append([]Device{d}, devices...)
+			devices = append([]capture.Device{d}, devices...)
 		} else {
 			devices = append(devices, d)
 		}
@@ -236,19 +233,19 @@ func listEndpoints(enumerator *comObject) ([]Device, error) {
 	return devices, nil
 }
 
-func describe(collection *comObject, i uint32) (Device, error) {
+func describe(collection *comObject, i uint32) (capture.Device, error) {
 	device, err := collectionItem(collection, i)
 	if err != nil {
-		return Device{}, err
+		return capture.Device{}, err
 	}
 	defer device.release()
 	id, err := deviceID(device)
 	if err != nil {
-		return Device{}, err
+		return capture.Device{}, err
 	}
 	name, err := friendlyName(device)
 	if err != nil || name == "" {
 		name = id
 	}
-	return Device{ID: id, Name: name}, nil
+	return capture.Device{ID: id, Name: name}, nil
 }

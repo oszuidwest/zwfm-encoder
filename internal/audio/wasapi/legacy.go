@@ -3,6 +3,8 @@ package wasapi
 import (
 	"fmt"
 	"strings"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 )
 
 // DefaultDevice selects the Windows default capture endpoint (console role)
@@ -18,8 +20,8 @@ const directShowNameUnits = 31
 
 // FindByDirectShowName returns the one device whose name, or its waveIn
 // truncation with spaces trimmed, equals name. No match or several fail.
-func FindByDirectShowName(devices []Device, name string) (_ Device, truncated bool, _ error) {
-	var found []Device
+func FindByDirectShowName(devices []capture.Device, name string) (_ capture.Device, truncated bool, _ error) {
+	var found []capture.Device
 	for _, d := range devices {
 		if d.Name == name || strings.TrimSpace(truncateUTF16(d.Name, directShowNameUnits)) == name {
 			found = append(found, d)
@@ -29,9 +31,9 @@ func FindByDirectShowName(devices []Device, name string) (_ Device, truncated bo
 	case 1:
 		return found[0], found[0].Name != name, nil
 	case 0:
-		return Device{}, false, fmt.Errorf("audio input %q not found; select the input again", name)
+		return capture.Device{}, false, fmt.Errorf("audio input %q not found; select the input again", name)
 	default:
-		return Device{}, false, fmt.Errorf("audio input %q matches %d devices; select the input again", name, len(found))
+		return capture.Device{}, false, fmt.Errorf("audio input %q matches %d devices; select the input again", name, len(found))
 	}
 }
 

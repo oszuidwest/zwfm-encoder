@@ -1,5 +1,3 @@
-//go:build amd64 || arm64
-
 //nolint:gosec // G103, G115: COM calls pass pointers and HRESULTs through syscall.SyscallN by design.
 package wasapi
 
@@ -9,6 +7,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 	"golang.org/x/sys/windows"
 )
 
@@ -23,17 +22,22 @@ var (
 )
 
 var (
-	clsidMMDeviceEnumerator = windows.GUID{Data1: 0xBCDE0395, Data2: 0xE52F, Data3: 0x467C, Data4: [8]byte{0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}}
-	iidIMMDeviceEnumerator  = windows.GUID{Data1: 0xA95664D2, Data2: 0x9614, Data3: 0x4F35, Data4: [8]byte{0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}}
-	iidIAudioClient         = windows.GUID{Data1: 0x1CB9AD4C, Data2: 0xDBFA, Data3: 0x4C32, Data4: [8]byte{0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}}
-	iidIAudioCaptureClient  = windows.GUID{Data1: 0xC8ADBD64, Data2: 0xE71E, Data3: 0x48A0, Data4: [8]byte{0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17}}
-	ksDataFormatSubtypePCM  = windows.GUID{Data1: 0x00000001, Data2: 0x0000, Data3: 0x0010, Data4: [8]byte{0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}}
-
-	pkeyDeviceFriendlyName = propertyKey{
-		fmtid: windows.GUID{Data1: 0xA45C254E, Data2: 0xDF1C, Data3: 0x4EFD, Data4: [8]byte{0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}},
-		pid:   14,
-	}
+	clsidMMDeviceEnumerator = guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
+	iidIMMDeviceEnumerator  = guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+	iidIAudioClient         = guid("{1CB9AD4C-DBFA-4C32-B178-C2F568A703B2}")
+	iidIAudioCaptureClient  = guid("{C8ADBD64-E71E-48A0-A4DE-185C395CD317}")
+	ksDataFormatSubtypePCM  = guid("{00000001-0000-0010-8000-00AA00389B71}")
+	pkeyDeviceFriendlyName  = propertyKey{fmtid: guid("{A45C254E-DF1C-4EFD-8020-67D146A850E0}"), pid: 14}
 )
+
+// guid parses a GUID as the SDK headers spell it.
+func guid(s string) windows.GUID {
+	g, err := windows.GUIDFromString(s)
+	if err != nil {
+		panic(err)
+	}
+	return g
+}
 
 const (
 	clsctxAll         = 0x17
@@ -122,13 +126,13 @@ type waveFormatExt struct {
 	subFormat      windows.GUID
 }
 
-// pcm16Stereo is the format capture.Source promises: 48 kHz s16le stereo.
+// pcm16Stereo is the format capture.Source promises.
 var pcm16Stereo = waveFormatExt{
 	formatTag:      waveFormatExtensible,
-	channels:       2,
-	samplesPerSec:  48000,
-	avgBytesPerSec: 48000 * 4,
-	blockAlign:     4,
+	channels:       capture.Channels,
+	samplesPerSec:  capture.SampleRate,
+	avgBytesPerSec: capture.SampleRate * capture.Channels * 2,
+	blockAlign:     capture.Channels * 2,
 	bitsPerSample:  16,
 	cbSize:         uint16(unsafe.Sizeof(waveFormatExt{}) - 18), // bytes after WAVEFORMATEX
 	validBits:      16,
