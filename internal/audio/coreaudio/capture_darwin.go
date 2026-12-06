@@ -160,6 +160,7 @@ func (s *source) stop() error {
 	stopErr := check("AudioQueueStop", audioQueueStop(s.aq, 1))
 	if err := check("AudioQueueDispose", audioQueueDispose(s.aq, 1)); err != nil {
 		leaked.Store(true)
+		slog.Error("CoreAudio input queue could not be disposed; restart the encoder to capture again", "error", err)
 		return fmt.Errorf("%w: %w", errLeaked, errors.Join(stopErr, err))
 	}
 	current.CompareAndSwap(s, nil)

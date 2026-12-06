@@ -53,9 +53,20 @@ func TestDevicesLiveListsInputs(t *testing.T) {
 	}
 }
 
+// firstInput returns the UID of a listed input, so the live test needs no
+// particular microphone.
+func firstInput(t *testing.T) string {
+	t.Helper()
+	listed, err := Devices()
+	if err != nil || len(listed) == 0 {
+		t.Fatalf("Devices() = %v, %v; want an input to open by UID", listed, err)
+	}
+	return listed[0].ID
+}
+
 func TestCaptureLive(t *testing.T) {
 	requireDevice(t)
-	for _, device := range []string{DefaultInput, "BuiltInMicrophoneDevice"} {
+	for _, device := range []string{DefaultInput, firstInput(t)} {
 		t.Run("device="+device, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
