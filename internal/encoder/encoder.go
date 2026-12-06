@@ -186,7 +186,7 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 
 func (e *Encoder) onStreamEvent(
 	streamID, streamName, mode, eventType, message, errMsg string,
-	retryCount, maxRetries int,
+	retryCount int,
 ) {
 	if e.eventLogger == nil {
 		return
@@ -194,7 +194,7 @@ func (e *Encoder) onStreamEvent(
 
 	if err := e.eventLogger.LogStream(
 		eventlog.EventType(eventType), streamID, streamName, mode, message, errMsg,
-		retryCount, maxRetries,
+		retryCount,
 	); err != nil {
 		slog.Warn("failed to log stream event", "error", err)
 	}
@@ -362,7 +362,7 @@ func (e *Encoder) Status() types.EncoderStatus {
 
 // StreamStatuses returns status for all configured streams.
 func (e *Encoder) StreamStatuses(streams []types.Stream) map[string]types.ProcessStatus {
-	processStatuses := e.streamManager.Statuses(e.config.Stream)
+	processStatuses := e.streamManager.Statuses()
 
 	result := make(map[string]types.ProcessStatus, len(streams))
 	for i := range streams {
@@ -375,15 +375,9 @@ func (e *Encoder) StreamStatuses(streams []types.Stream) map[string]types.Proces
 			}
 			result[stream.ID] = status
 		case !stream.Enabled:
-			result[stream.ID] = types.ProcessStatus{
-				State:      types.ProcessDisabled,
-				MaxRetries: stream.MaxRetriesOrDefault(),
-			}
+			result[stream.ID] = types.ProcessStatus{State: types.ProcessDisabled}
 		default:
-			result[stream.ID] = types.ProcessStatus{
-				State:      types.ProcessStopped,
-				MaxRetries: stream.MaxRetriesOrDefault(),
-			}
+			result[stream.ID] = types.ProcessStatus{State: types.ProcessStopped}
 		}
 	}
 	return result

@@ -965,13 +965,12 @@ func seededSensitiveServer(t *testing.T) sensitiveFixture {
 		t.Fatalf("SetRecordingAPIKey() error = %v", err)
 	}
 	stream := &types.Stream{
-		Host:       "stream.example.com",
-		Port:       9000,
-		Password:   fixture.streamPassword,
-		StreamID:   "studio",
-		Codec:      types.CodecMP3,
-		Bitrate:    128,
-		MaxRetries: 3,
+		Host:     "stream.example.com",
+		Port:     9000,
+		Password: fixture.streamPassword,
+		StreamID: "studio",
+		Codec:    types.CodecMP3,
+		Bitrate:  128,
 	}
 	if err := s.config.AddStream(stream); err != nil {
 		t.Fatalf("AddStream() error = %v", err)
@@ -1304,8 +1303,7 @@ func TestHandleCreateStreamListenerDefaults(t *testing.T) {
 	rec := runJSONHandler(t, s.handleCreateStream, http.MethodPost, "/api/streams", `{
 		"mode": "listener",
 		"host": "",
-		"port": 9000,
-		"max_retries": 3
+		"port": 9000
 	}`)
 	assertStatus(t, rec, http.StatusCreated)
 	resp := decodeJSON[types.StreamResponse](t, rec.Body.Bytes())
@@ -1365,7 +1363,6 @@ func streamUpdateBody(t *testing.T, password string, clearPassword bool) string 
 		StreamID:      "studio",
 		Codec:         types.CodecMP3,
 		Bitrate:       128,
-		MaxRetries:    3,
 	}
 	body, err := json.Marshal(req) //nolint:gosec // G117: Test marshals the SRT password field.
 	if err != nil {

@@ -1014,7 +1014,7 @@
                             <span class="icon-container" x-html="icons.encoding"></span>
                             <h3>Encoding</h3>
                         </div>
-                        <p class="section-desc">Audio encoding format and retry settings.</p>
+                        <p class="section-desc">Audio codec and bitrate.</p>
                         <div class="form">
                             <div class="row">
                                 <div class="group">
@@ -1034,11 +1034,6 @@
                                         </template>
                                     </select>
                                 </div>
-                            </div>
-                            <div class="group">
-                                <label for="stream-retries">Max Retries</label>
-                                <input id="stream-retries" type="number" max="9999" min="1"
-                                       x-model.number="streamForm.max_retries" @input="markStreamFormDirty()">
                             </div>
                         </div>
                     </div>

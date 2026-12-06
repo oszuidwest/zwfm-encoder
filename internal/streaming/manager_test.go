@@ -110,7 +110,7 @@ func TestMaybeEmitStableOnlyForSameRunningInstance(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager("ffmpeg")
 			var events []string
-			m.SetEventCallback(func(_, _, _, event, _, _ string, _, _ int) {
+			m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
 				events = append(events, event)
 			}, nil)
 			started := &Stream{state: types.ProcessRunning}
@@ -136,11 +136,11 @@ func TestEmitEventIncludesRuntimeStreamMode(t *testing.T) {
 	}
 
 	var gotMode string
-	m.SetEventCallback(func(_, _, mode, _, _, _ string, _, _ int) {
+	m.SetEventCallback(func(_, _, mode, _, _, _ string, _ int) {
 		gotMode = mode
 	}, nil)
 
-	m.emitEventWithMode(id, "", "stream_error", "Listener encoder failed", "boom", 0, 0)
+	m.emitEventWithMode(id, "", "stream_error", "Listener encoder failed", "boom", 0)
 	if gotMode != string(types.StreamModeListener) {
 		t.Fatalf("mode = %q, want %q", gotMode, types.StreamModeListener)
 	}
@@ -212,7 +212,7 @@ func TestStartReportsNotStartedOnValidationError(t *testing.T) {
 func TestStartKeepsFailedCallerLaunchForRetry(t *testing.T) {
 	m := NewManager("/nonexistent/ffmpeg-binary-for-test")
 	var events []string
-	m.SetEventCallback(func(_, _, _, event, _, errMsg string, _, _ int) { events = append(events, event+": "+errMsg) }, nil)
+	m.SetEventCallback(func(_, _, _, event, _, errMsg string, _ int) { events = append(events, event+": "+errMsg) }, nil)
 	stream := validStream()
 	started, err := m.Start(stream)
 	if err == nil || !started {
@@ -244,7 +244,7 @@ func TestCallerRetriesEncoderThatFailsToStart(t *testing.T) {
 	if err := entry.result.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	status := func() types.ProcessStatus { return m.Statuses(func(string) *types.Stream { return cfg })[cfg.ID] }
+	status := func() types.ProcessStatus { return m.Statuses()[cfg.ID] }
 	waitUntil(t, "a failed restart in error", func() bool { return strings.HasPrefix(status().Error, "start ffmpeg") })
 	if err := os.Rename(path+".old", path); err != nil {
 		t.Fatal(err)
@@ -380,9 +380,7 @@ func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 	stream.audioDrops.Store(7)
 	m.streams[id] = stream
 
-	status := m.Statuses(func(string) *types.Stream {
-		return &types.Stream{ID: id, Mode: types.StreamModeListener, MaxRetries: 3}
-	})[id]
+	status := m.Statuses()[id]
 
 	if status.ListenerDrops != wantDrops {
 		t.Fatalf("ListenerDrops = %d, want %d (from fanout.DropCount())", status.ListenerDrops, wantDrops)
@@ -507,18 +505,32 @@ func TestWriteAudioFanOutAllocationContract(t *testing.T) {
 	}
 }
 
-func TestMonitorListenerEncoderRetriesAndStopsFanoutOnExhaustion(t *testing.T) {
+func TestCallerKeepsRetryingPastOldLimit(t *testing.T) {
+	m := NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n"))
+	stream := validStream()
+	if started, err := m.Start(stream); err != nil || !started {
+		t.Fatalf("Start() = %v, %v; want started", started, err)
+	}
+	m.mu.Lock()
+	m.streams[stream.ID].retryCount = 99 // The limit retrying used to stop at.
+	m.streams[stream.ID].backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
+	m.mu.Unlock()
+	startMonitor(t, m, stream)
+
+	waitUntil(t, "a restart past the old limit", func() bool { return m.RetryCount(stream.ID) > 100 })
+}
+
+func TestMonitorListenerEncoderRetriesWhileFanoutKeepsPort(t *testing.T) {
 	ffmpegPath := fakeLongRunningExecutable(t)
 	port := testnet.FreeUDPPort(t)
 	m := NewManager(ffmpegPath)
 	stream := &types.Stream{
-		ID:         "listener-retry",
-		Enabled:    true,
-		Mode:       types.StreamModeListener,
-		Host:       "127.0.0.1",
-		Port:       port,
-		Codec:      types.CodecMP3,
-		MaxRetries: 1,
+		ID:      "listener-retry",
+		Enabled: true,
+		Mode:    types.StreamModeListener,
+		Host:    "127.0.0.1",
+		Port:    port,
+		Codec:   types.CodecMP3,
 	}
 	started, err := m.Start(stream)
 	if err != nil {
@@ -533,17 +545,17 @@ func TestMonitorListenerEncoderRetriesAndStopsFanoutOnExhaustion(t *testing.T) {
 	managed.backoff = util.NewBackoff(500*time.Millisecond, 500*time.Millisecond)
 	m.mu.Unlock()
 	stopChan := make(chan struct{})
+	done := make(chan struct{})
 	t.Cleanup(func() {
 		close(stopChan)
 		if err := m.Stop(stream.ID); err != nil {
 			t.Fatalf("Stop(listener) cleanup error = %v", err)
 		}
+		<-done
 	})
-	ctx := staticStreamContext{stream: stream}
-	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		m.MonitorAndRetry(stream.ID, m.current(stream.ID), ctx, stopChan)
+		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stopChan)
 	}()
 	firstRun := waitListenerRun(t, m, stream.ID, nil)
 	if err := firstRun.result.Kill(); err != nil {
@@ -553,19 +565,7 @@ func TestMonitorListenerEncoderRetriesAndStopsFanoutOnExhaustion(t *testing.T) {
 		return status.State == types.ProcessRunning && !status.EncoderRunning
 	}, "listener encoder to stop while fanout remains running")
 	assertUDPPortUnavailable(t, port)
-	secondRun := waitListenerRun(t, m, stream.ID, firstRun)
-	if err := secondRun.result.Kill(); err != nil {
-		t.Fatalf("second encoder Kill() error = %v", err)
-	}
-	waitStatus(t, m, stream.ID, func(status types.ProcessStatus) bool {
-		return status.State == types.ProcessError && !status.EncoderRunning
-	}, "listener retry exhaustion to mark the stream errored")
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("MonitorAndRetry did not return after listener retry exhaustion")
-	}
-	assertUDPPortAvailable(t, port)
+	waitListenerRun(t, m, stream.ID, firstRun)
 }
 func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T) {
 	origSignalTimeout := encoderRunSignalTimeout
@@ -581,7 +581,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	m := NewManager(ffmpegPath)
 	var eventMu sync.Mutex
 	var events []streamEventForTest
-	m.SetEventCallback(func(_, _, mode, event, message, _ string, _, _ int) {
+	m.SetEventCallback(func(_, _, mode, event, message, _ string, _ int) {
 		eventMu.Lock()
 		defer eventMu.Unlock()
 		events = append(events, streamEventForTest{
@@ -591,13 +591,12 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 		})
 	}, nil)
 	stream := &types.Stream{
-		ID:         "listener-blocked-writer",
-		Enabled:    true,
-		Mode:       types.StreamModeListener,
-		Host:       "127.0.0.1",
-		Port:       port,
-		Codec:      types.CodecMP3,
-		MaxRetries: 1,
+		ID:      "listener-blocked-writer",
+		Enabled: true,
+		Mode:    types.StreamModeListener,
+		Host:    "127.0.0.1",
+		Port:    port,
+		Codec:   types.CodecMP3,
 	}
 	started, err := m.Start(stream)
 	if err != nil {
@@ -644,9 +643,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	if lastStarted.message != "Listening on "+stream.Endpoint() {
 		t.Fatalf("restart event message = %q, want listener endpoint", lastStarted.message)
 	}
-	statuses := m.Statuses(func(string) *types.Stream {
-		return stream
-	})
+	statuses := m.Statuses()
 	status := statuses[stream.ID]
 	if status.State != types.ProcessRunning {
 		t.Fatalf("listener state = %q, want %q", status.State, types.ProcessRunning)
@@ -805,9 +802,7 @@ func waitStatus(
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		statuses := m.Statuses(func(string) *types.Stream {
-			return &types.Stream{ID: streamID, Mode: types.StreamModeListener, MaxRetries: 1}
-		})
+		statuses := m.Statuses()
 		status, ok := statuses[streamID]
 		if ok && match(status) {
 			return

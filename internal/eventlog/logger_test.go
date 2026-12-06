@@ -503,7 +503,6 @@ func TestLogStreamPersistsModeInDetails(t *testing.T) {
 		"Listening on 0.0.0.0:9000",
 		"",
 		0,
-		0,
 	); err != nil {
 		t.Fatalf("LogStream() error = %v", err)
 	}

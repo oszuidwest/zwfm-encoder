@@ -100,7 +100,7 @@ func TestCallerStreamLifecycle(t *testing.T) {
 				}
 				return stats.Accumulated.PktRecv > 0
 			})
-			status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]
+			status := m.Statuses()[stream.ID]
 			if status.State != types.ProcessRunning || status.Error != "" || status.RetryCount != 0 {
 				t.Fatalf("status = %+v, want running without error or retries", status)
 			}
@@ -150,7 +150,7 @@ func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 			if err := events.last("stream_error").err; !strings.Contains(err, "srt connection to "+stream.Endpoint()+" closed") {
 				t.Fatalf("stream_error = %q, want the closed connection", err)
 			}
-			if status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]; status.State != types.ProcessRunning || status.RetryCount != 1 {
+			if status := m.Statuses()[stream.ID]; status.State != types.ProcessRunning || status.RetryCount != 1 {
 				t.Fatalf("status after reconnect = %+v, want running with 1 retry", status)
 			}
 		})
@@ -184,7 +184,7 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 		}
 		sawPAT = sawPAT || ts[off+1]&0x1F == 0 && ts[off+2] == 0
 	}
-	if status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]; !sawPAT || status.State != types.ProcessRunning || !status.EncoderRunning {
+	if status := m.Statuses()[stream.ID]; !sawPAT || status.State != types.ProcessRunning || !status.EncoderRunning {
 		t.Fatalf("PAT seen = %t, status = %+v; want a PAT within 200 ms and a running encoder", sawPAT, status)
 	}
 	if err := m.Stop(stream.ID); err != nil {

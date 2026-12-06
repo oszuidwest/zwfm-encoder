@@ -102,7 +102,6 @@ func redactStream(stream *types.Stream) types.StreamResponse {
 		StreamID:    stream.StreamID,
 		Codec:       stream.Codec,
 		Bitrate:     stream.Bitrate,
-		MaxRetries:  stream.MaxRetries,
 		CreatedAt:   stream.CreatedAt,
 	}
 }
@@ -298,8 +297,6 @@ type StreamRequest struct {
 	Codec types.Codec `json:"codec"`
 	// Bitrate is the encoding bitrate in kbit/s (0 = codec default).
 	Bitrate int `json:"bitrate"`
-	// MaxRetries is the maximum number of retries before giving up.
-	MaxRetries int `json:"max_retries"`
 }
 
 func streamRequestDefaults(req *StreamRequest) (types.StreamMode, types.Codec, string) {
@@ -330,14 +327,13 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 
 	// AddStream stamps ID, CreatedAt, and Enabled.
 	stream := &types.Stream{
-		Mode:       mode,
-		Host:       host,
-		Port:       req.Port,
-		Password:   password,
-		StreamID:   req.StreamID,
-		Codec:      codec, // Already validated by UnmarshalJSON when present
-		Bitrate:    req.Bitrate,
-		MaxRetries: req.MaxRetries,
+		Mode:     mode,
+		Host:     host,
+		Port:     req.Port,
+		Password: password,
+		StreamID: req.StreamID,
+		Codec:    codec, // Already validated by UnmarshalJSON when present
+		Bitrate:  req.Bitrate,
 	}
 
 	// Validate first - client error
@@ -385,17 +381,16 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	// Full replacement - preserve only ID and CreatedAt.
 	// For password: empty string means keep existing unless clear_password is true.
 	updated := &types.Stream{
-		ID:         id,
-		Enabled:    req.Enabled,
-		Mode:       mode,
-		Host:       host,
-		Port:       req.Port,
-		Password:   password,
-		StreamID:   req.StreamID,
-		Codec:      codec,
-		Bitrate:    req.Bitrate,
-		MaxRetries: req.MaxRetries,
-		CreatedAt:  existing.CreatedAt,
+		ID:        id,
+		Enabled:   req.Enabled,
+		Mode:      mode,
+		Host:      host,
+		Port:      req.Port,
+		Password:  password,
+		StreamID:  req.StreamID,
+		Codec:     codec,
+		Bitrate:   req.Bitrate,
+		CreatedAt: existing.CreatedAt,
 	}
 
 	// Validate first - client error
@@ -1084,7 +1079,7 @@ func readyStreams(streams []types.Stream, statuses map[string]types.ProcessStatu
 		}
 		monitored++
 		status := statuses[stream.ID]
-		if status.State == types.ProcessRunning && status.Stable && !status.Exhausted {
+		if status.State == types.ProcessRunning && status.Stable {
 			continue
 		}
 		notReady = append(notReady, stream.ID)

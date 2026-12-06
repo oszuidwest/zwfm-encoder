@@ -51,9 +51,7 @@ const (
 type ProcessStatus struct {
 	State          ProcessState `json:"state"`
 	Stable         bool         `json:"stable,omitempty"`
-	Exhausted      bool         `json:"exhausted,omitempty"`
 	RetryCount     int          `json:"retry_count,omitempty"`
-	MaxRetries     int          `json:"max_retries,omitempty"`
 	Error          string       `json:"error,omitempty"`
 	Uptime         string       `json:"uptime,omitempty"`
 	AudioDrops     int64        `json:"audio_drops,omitempty"`
@@ -158,21 +156,17 @@ func validateStreamMode(mode StreamMode) error {
 
 // Stream defines an SRT streaming destination.
 type Stream struct {
-	ID         string     `json:"id"`
-	Enabled    bool       `json:"enabled"`
-	Mode       StreamMode `json:"mode"`
-	Host       string     `json:"host"`
-	Port       int        `json:"port"`
-	Password   string     `json:"password"` //nolint:gosec // G117: intentional config field for SRT stream auth
-	StreamID   string     `json:"stream_id"`
-	Codec      Codec      `json:"codec"`
-	Bitrate    int        `json:"bitrate"`     // kbit/s, 0 = codec default
-	MaxRetries int        `json:"max_retries"` // 0 = no retries
-	CreatedAt  int64      `json:"created_at"`  // Unix ms
+	ID        string     `json:"id"`
+	Enabled   bool       `json:"enabled"`
+	Mode      StreamMode `json:"mode"`
+	Host      string     `json:"host"`
+	Port      int        `json:"port"`
+	Password  string     `json:"password"` //nolint:gosec // G117: intentional config field for SRT stream auth
+	StreamID  string     `json:"stream_id"`
+	Codec     Codec      `json:"codec"`
+	Bitrate   int        `json:"bitrate"`    // kbit/s, 0 = codec default
+	CreatedAt int64      `json:"created_at"` // Unix ms
 }
-
-// DefaultMaxRetries is the default number of retry attempts for streams.
-const DefaultMaxRetries = 99
 
 // StreamRestartDelay is the delay between stopping and starting a stream during restart.
 const StreamRestartDelay = 2000 * time.Millisecond
@@ -202,14 +196,6 @@ func (s *Stream) Endpoint() string {
 		host = s.ListenerBindHost()
 	}
 	return net.JoinHostPort(host, strconv.Itoa(s.Port))
-}
-
-// MaxRetriesOrDefault returns MaxRetries, or [DefaultMaxRetries] if not set.
-func (s *Stream) MaxRetriesOrDefault() int {
-	if s.MaxRetries <= 0 {
-		return DefaultMaxRetries
-	}
-	return s.MaxRetries
 }
 
 // codecPreset defines a codec's container and, for FFmpeg codecs, its encoder.
@@ -321,9 +307,6 @@ func (s *Stream) Validate() error {
 	}
 	if !validation.ValidPort(s.Port) {
 		return fmt.Errorf("port: must be between 1 and 65535")
-	}
-	if s.MaxRetries < 0 {
-		return fmt.Errorf("max_retries: cannot be negative")
 	}
 	if s.Password != "" && (len(s.Password) < minSRTPasswordLength || len(s.Password) > maxSRTPasswordLength) {
 		return fmt.Errorf("password: must be empty or between 10 and 64 characters")
@@ -565,9 +548,8 @@ type StreamResponse struct {
 	HasPassword bool       `json:"has_password"`
 	StreamID    string     `json:"stream_id"`
 	Codec       Codec      `json:"codec"`
-	Bitrate     int        `json:"bitrate"`     // kbit/s, 0 = codec default
-	MaxRetries  int        `json:"max_retries"` // 0 = no retries
-	CreatedAt   int64      `json:"created_at"`  // Unix ms
+	Bitrate     int        `json:"bitrate"`    // kbit/s, 0 = codec default
+	CreatedAt   int64      `json:"created_at"` // Unix ms
 }
 
 // RecorderResponse is the browser-safe representation of a recorder.

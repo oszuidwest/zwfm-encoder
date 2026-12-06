@@ -18,7 +18,7 @@ func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := NewManager("/nonexistent/ffmpeg-test")
 		var events []string
-		m.SetEventCallback(func(_, _, _, event, _, _ string, _, _ int) { events = append(events, event) }, nil)
+		m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) { events = append(events, event) }, nil)
 		cfg := validStream()
 		old := &Stream{state: types.ProcessError, audioCh: make(chan []byte)}
 		old.writerWg.Add(1)
@@ -34,7 +34,7 @@ func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatalf("resumed startup = %v, want a cancelled claim reported like a lost one", err)
 		}
-		if len(m.Statuses(func(string) *types.Stream { return cfg })) != 0 || !slices.Equal(events, []string{"stream_stopped"}) {
+		if len(m.Statuses()) != 0 || !slices.Equal(events, []string{"stream_stopped"}) {
 			t.Fatalf("canceled startup published a late stream or events %q", events)
 		}
 	})
@@ -44,7 +44,7 @@ func TestStartIfActiveRejectsEndedSource(t *testing.T) {
 	m := NewManager("/nonexistent/ffmpeg-test")
 	cfg := validStream()
 	started, err := m.StartIfActive(cfg, func() bool { return false })
-	statuses := m.Statuses(func(string) *types.Stream { return cfg })
+	statuses := m.Statuses()
 	if err != nil || started != nil || len(statuses) != 0 {
 		t.Fatalf("ended source started a stream: started=%v, err=%v, status=%v", started != nil, err, statuses)
 	}

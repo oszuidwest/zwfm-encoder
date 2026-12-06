@@ -49,7 +49,7 @@ type StreamContext interface {
 // EventCallback handles stream event notifications.
 type EventCallback func(
 	streamID, streamName, mode string, event string, message string,
-	err string, retryCount, maxRetries int,
+	err string, retryCount int,
 )
 
 // Manager orchestrates multiple streams.
@@ -134,7 +134,6 @@ func (m *Manager) emitEventWithMode(
 	message string,
 	errMsg string,
 	retryCount int,
-	maxRetries int,
 ) {
 	m.mu.RLock()
 	cb := m.onEvent
@@ -155,7 +154,7 @@ func (m *Manager) emitEventWithMode(
 	if getName != nil {
 		name = getName(streamID)
 	}
-	cb(streamID, name, modeText, event, message, errMsg, retryCount, maxRetries)
+	cb(streamID, name, modeText, event, message, errMsg, retryCount)
 }
 
 // maybeEmitStable emits stream_stable only for the same running stream instance.
@@ -167,7 +166,7 @@ func (m *Manager) maybeEmitStable(id string, started *Stream) {
 	mode := started.mode
 	m.mu.RUnlock()
 	if stable {
-		m.emitEventWithMode(id, mode, "stream_stable", "Stream connected and stable", "", 0, 0)
+		m.emitEventWithMode(id, mode, "stream_stable", "Stream connected and stable", "", 0)
 	}
 }
 
@@ -331,7 +330,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		if !owned {
 			return nil, err
 		}
-		m.emitEventWithMode(stream.ID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0, 0)
+		m.emitEventWithMode(stream.ID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0)
 		return placeholder, err
 	}
 
@@ -368,7 +367,6 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		"stream_started",
 		fmt.Sprintf("Connecting to %s", stream.Endpoint()),
 		"",
-		0,
 		0,
 	)
 
@@ -455,7 +453,6 @@ func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream,
 		"stream_started",
 		fmt.Sprintf("Listening on %s", stream.Endpoint()),
 		"",
-		0,
 		0,
 	)
 	return s, nil
@@ -707,7 +704,7 @@ func (m *Manager) Stop(streamID string) error {
 }
 
 func (m *Manager) emitStopped(streamID string, mode types.StreamMode) {
-	m.emitEventWithMode(streamID, mode, "stream_stopped", "Stream stopped by user", "", 0, 0)
+	m.emitEventWithMode(streamID, mode, "stream_stopped", "Stream stopped by user", "", 0)
 }
 
 // StopAll terminates all streams and returns any errors joined together.
@@ -802,17 +799,12 @@ func (s *Stream) offerAudio(streamID string, ch chan []byte, buf []byte, logMess
 }
 
 // Statuses returns status information for all managed streams.
-func (m *Manager) Statuses(getStreamConfig func(string) *types.Stream) map[string]types.ProcessStatus {
+func (m *Manager) Statuses() map[string]types.ProcessStatus {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	statuses := make(map[string]types.ProcessStatus)
 	for id, stream := range m.streams {
-		cfg := getStreamConfig(id)
-		maxRetries := types.DefaultMaxRetries
-		if cfg != nil {
-			maxRetries = cfg.MaxRetriesOrDefault()
-		}
 		isRunning := stream.state == types.ProcessRunning
 		runDuration := time.Since(stream.startTime)
 		isListener := stream.mode == types.StreamModeListener
@@ -841,9 +833,7 @@ func (m *Manager) Statuses(getStreamConfig func(string) *types.Stream) map[strin
 		statuses[id] = types.ProcessStatus{
 			State:          stream.state,
 			Stable:         isRunning && !isListener && runDuration >= types.StableThreshold,
-			Exhausted:      stream.retryCount > maxRetries,
 			RetryCount:     stream.retryCount,
-			MaxRetries:     maxRetries,
 			Error:          errMsg,
 			Uptime:         uptime,
 			AudioDrops:     stream.audioDrops.Load(),
@@ -996,7 +986,7 @@ func (m *Manager) handleStreamExit(
 		return
 	case streamExitNormalStop:
 		m.ResetRetry(streamID)
-		m.emitEventWithMode(streamID, mode, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0, 0)
+		m.emitEventWithMode(streamID, mode, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0)
 		return
 	case streamExitFailure:
 		// Handled by the shared error path below.
@@ -1010,7 +1000,7 @@ func (m *Manager) handleStreamExit(
 			slog.Error("stream error", "stream_id", streamID, "error", errMsg)
 		}
 		m.SetError(streamID, errMsg)
-		m.emitEventWithMode(streamID, mode, "stream_error", "Stream failed", errMsg, 0, 0)
+		m.emitEventWithMode(streamID, mode, "stream_error", "Stream failed", errMsg, 0)
 
 		if runDuration >= types.SuccessThreshold {
 			m.ResetRetry(streamID)
@@ -1039,14 +1029,11 @@ func (m *Manager) shouldContinueRetry(
 	if !cfg.Enabled {
 		return nil, "stream disabled"
 	}
-	if m.RetryCount(streamID) > cfg.MaxRetriesOrDefault() {
-		return nil, "max retries exceeded"
-	}
 	return cfg, ""
 }
 
 // MonitorAndRetry watches a stream and restarts it on failure. This method
-// blocks until the stream is stopped or retry limits are exceeded.
+// blocks until the stream is stopped, disabled or removed.
 //
 // The monitor owns the entry its start returned, and each entry it restarts.
 // Once Stop removes, replaces or begins stopping that entry, the monitor exits
@@ -1083,20 +1070,17 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		cfg, reason := m.shouldContinueRetry(streamID, owned, ctx)
 		if cfg == nil {
 			slog.Info("stream monitoring stopped", "stream_id", streamID, "reason", reason)
-			if reason != "max retries exceeded" {
-				m.removeIfOwned(streamID, owned)
-			}
+			m.removeIfOwned(streamID, owned)
 			return
 		}
 
 		retryDelay := backoff.Current()
 		retryCount := m.RetryCount(streamID)
-		maxRetries := cfg.MaxRetriesOrDefault()
 		slog.Info("stream stopped, waiting before retry",
-			"stream_id", streamID, "delay", retryDelay, "retry", retryCount, "max_retries", maxRetries)
+			"stream_id", streamID, "delay", retryDelay, "retry", retryCount)
 		m.emitEventWithMode(streamID, mode, "stream_retry",
 			fmt.Sprintf("Retrying in %s", retryDelay.Round(time.Second)),
-			"", retryCount, maxRetries)
+			"", retryCount)
 
 		select {
 		case <-stopChan:
@@ -1108,9 +1092,7 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		cfg, reason = m.shouldContinueRetry(streamID, owned, ctx)
 		if cfg == nil {
 			slog.Info("stream not restarting", "stream_id", streamID, "reason", reason)
-			if reason != "max retries exceeded" {
-				m.removeIfOwned(streamID, owned)
-			}
+			m.removeIfOwned(streamID, owned)
 			return
 		}
 
@@ -1179,19 +1161,17 @@ func (m *Manager) monitorListenerEncoder(
 		m.recordListenerEncoderFailure(streamID, stream, backoff, errMsg, runDuration)
 
 		for {
-			cfg, ok := m.prepareListenerRetry(streamID, stream, ctx, errMsg)
-			if !ok {
+			if _, ok := m.prepareListenerRetry(streamID, stream, ctx); !ok {
 				return
 			}
 
 			retryDelay := backoff.Current()
 			retryCount := m.RetryCount(streamID)
-			maxRetries := cfg.MaxRetriesOrDefault()
 			slog.Info("listener encoder stopped, waiting before retry",
-				"stream_id", streamID, "delay", retryDelay, "retry", retryCount, "max_retries", maxRetries)
+				"stream_id", streamID, "delay", retryDelay, "retry", retryCount)
 			m.emitEventWithMode(streamID, types.StreamModeListener, "stream_retry",
 				fmt.Sprintf("Retrying encoder in %s", retryDelay.Round(time.Second)),
-				"", retryCount, maxRetries)
+				"", retryCount)
 
 			select {
 			case <-stopChan:
@@ -1199,11 +1179,11 @@ func (m *Manager) monitorListenerEncoder(
 			case <-time.After(retryDelay):
 			}
 
-			cfg, ok = m.prepareListenerRetry(streamID, stream, ctx, errMsg)
+			cfg, ok := m.prepareListenerRetry(streamID, stream, ctx)
 			if !ok {
 				return
 			}
-			ended, err := m.retryListenerEncoder(streamID, stream, cfg, ctx.IsRunning, errMsg)
+			ended, err := m.retryListenerEncoder(streamID, stream, cfg, ctx.IsRunning)
 			if ended {
 				return
 			}
@@ -1226,7 +1206,6 @@ func (m *Manager) monitorListenerEncoder(
 				fmt.Sprintf("Listening on %s", cfg.Endpoint()),
 				"",
 				0,
-				0,
 			)
 			break
 		}
@@ -1236,11 +1215,11 @@ func (m *Manager) monitorListenerEncoder(
 // retryListenerEncoder starts a reserved listener encoder run. ended reports
 // that Stop or the end of the source run took over the stream.
 func (m *Manager) retryListenerEncoder(
-	streamID string, stream *Stream, cfg *types.Stream, active func() bool, errMsg string,
+	streamID string, stream *Stream, cfg *types.Stream, active func() bool,
 ) (ended bool, err error) {
 	retryCtx, cancel := m.reserveListenerEncoderStart(streamID, stream, active)
 	if retryCtx == nil {
-		m.stopListenerAfterRetryEnd(streamID, stream, "stopped or encoder no longer running", errMsg)
+		m.stopListenerAfterRetryEnd(streamID, stream, "stopped or encoder no longer running")
 		return true, nil
 	}
 	if err := m.startListenerEncoderRun(retryCtx, streamID, stream, cfg); err != nil {
@@ -1270,11 +1249,11 @@ func (m *Manager) reserveListenerEncoderStart(streamID string, stream *Stream, a
 
 // prepareListenerRetry returns the current config or finalizes listener shutdown.
 func (m *Manager) prepareListenerRetry(
-	streamID string, stream *Stream, ctx StreamContext, errMsg string,
+	streamID string, stream *Stream, ctx StreamContext,
 ) (cfg *types.Stream, ok bool) {
 	cfg, reason := m.shouldContinueRetry(streamID, stream, ctx)
 	if cfg == nil {
-		m.stopListenerAfterRetryEnd(streamID, stream, reason, errMsg)
+		m.stopListenerAfterRetryEnd(streamID, stream, reason)
 		return nil, false
 	}
 	return cfg, true
@@ -1288,7 +1267,7 @@ func (m *Manager) recordListenerEncoderFailure(
 	stream.encoderMu.Unlock()
 
 	slog.Error("listener encoder error", "stream_id", streamID, "error", errMsg)
-	m.emitEventWithMode(streamID, stream.mode, "stream_error", "Listener encoder failed", errMsg, 0, 0)
+	m.emitEventWithMode(streamID, stream.mode, "stream_error", "Listener encoder failed", errMsg, 0)
 
 	m.mu.Lock()
 	if cur, exists := m.streams[streamID]; exists && cur == stream {
@@ -1307,26 +1286,7 @@ func (m *Manager) recordListenerEncoderFailure(
 	m.mu.Unlock()
 }
 
-func (m *Manager) stopListenerAfterRetryEnd(streamID string, stream *Stream, reason, errMsg string) {
+func (m *Manager) stopListenerAfterRetryEnd(streamID string, stream *Stream, reason string) {
 	slog.Info("listener encoder monitoring stopped", "stream_id", streamID, "reason", reason)
-
-	if reason == "max retries exceeded" {
-		m.mu.Lock()
-		if cur, exists := m.streams[streamID]; exists && cur == stream {
-			cur.state = types.ProcessError
-			cur.lastError = errMsg
-		}
-		m.mu.Unlock()
-
-		if stream.fanout != nil {
-			stream.fanout.Shutdown()
-			if err := stream.fanout.Wait(); err != nil {
-				slog.Warn("srt fanout shutdown after retry exhaustion returned error",
-					"stream_id", streamID, "error", err)
-			}
-		}
-		return
-	}
-
 	m.removeIfOwned(streamID, stream)
 }

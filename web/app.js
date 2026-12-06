@@ -191,8 +191,7 @@ const DEFAULT_STREAM = {
     has_password: false,
     clear_password: false,
     codec: 'pcm',
-    bitrate: 0,
-    max_retries: 99
+    bitrate: 0
 };
 
 const DEFAULT_LOCAL_RECORDING_PATH = '/var/lib/encoder/recordings';
@@ -1084,7 +1083,6 @@ document.addEventListener('alpine:init', () => {
                     clear_password: false,
                     codec: stream.codec || 'pcm',
                     bitrate: stream.bitrate || 0,
-                    max_retries: stream.max_retries || 99,
                     enabled: stream.enabled !== false
                 };
             } else {
@@ -1232,8 +1230,7 @@ document.addEventListener('alpine:init', () => {
                 port: this.streamForm.port,
                 stream_id: mode === 'listener' ? '' : (this.streamForm.stream_id.trim() || 'studio'),
                 codec: this.streamForm.codec,
-                bitrate: this.streamForm.codec === 'pcm' ? 0 : (this.streamForm.bitrate || 0),
-                max_retries: this.streamForm.max_retries
+                bitrate: this.streamForm.codec === 'pcm' ? 0 : (this.streamForm.bitrate || 0)
             };
 
             if (this.streamForm.password) {
@@ -1596,12 +1593,9 @@ document.addEventListener('alpine:init', () => {
                         statusText = 'Stopping...';
                         break;
                     case 'error':
-                        if (status.exhausted) {
-                            stateClass = 'state-danger';
-                            statusText = 'Failed';
-                        } else if (status.retry_count > 0) {
+                        if (status.retry_count > 0) {
                             stateClass = 'state-warning';
-                            statusText = `Retry ${status.retry_count}/${status.max_retries}`;
+                            statusText = `Retry ${status.retry_count}`;
                         } else {
                             stateClass = 'state-danger';
                             statusText = 'Error';

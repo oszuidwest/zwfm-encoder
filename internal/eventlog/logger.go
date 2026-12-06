@@ -108,7 +108,6 @@ type StreamDetails struct {
 	Mode       string `json:"mode"`
 	Error      string `json:"error,omitempty"`
 	RetryCount int    `json:"retry,omitempty"`
-	MaxRetries int    `json:"max_retries,omitempty"`
 }
 
 // SilenceDetails holds silence event information.
@@ -293,7 +292,7 @@ func (l *Logger) Log(event *Event) error {
 // LogStream records a stream event with error and retry details.
 func (l *Logger) LogStream(
 	eventType EventType, streamID, streamName, mode, message, errMsg string,
-	retryCount, maxRetries int,
+	retryCount int,
 ) error {
 	return l.Log(&Event{
 		Type:     eventType,
@@ -304,7 +303,6 @@ func (l *Logger) LogStream(
 			Mode:       mode,
 			Error:      errMsg,
 			RetryCount: retryCount,
-			MaxRetries: maxRetries,
 		},
 	})
 }

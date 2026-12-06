@@ -311,7 +311,7 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 				if tc.outage && tc.enabled {
 					// The delayed restart must not start the stream while the input is down.
 					time.Sleep(types.StreamRestartDelay + 100*time.Millisecond)
-					if e.streamManager.Statuses(e.config.Stream)["s1"].State == types.ProcessRunning {
+					if e.streamManager.Statuses()["s1"].State == types.ProcessRunning {
 						t.Fatal("stream has a running process during the outage")
 					}
 				}
@@ -324,7 +324,7 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 
 			if !tc.enabled {
 				// StreamStatuses would report any process of a disabled stream as disabled.
-				if status, exists := e.streamManager.Statuses(e.config.Stream)["s1"]; exists {
+				if status, exists := e.streamManager.Statuses()["s1"]; exists {
 					t.Fatalf("disabled stream still has a process in state %q", status.State)
 				}
 			} else if err := fakeFFmpegProcess(t, ffmpeg, "-b:a 256k").Signal(syscall.Signal(0)); err != nil {
@@ -429,7 +429,7 @@ func TestStreamThatFailsToStartIsRetried(t *testing.T) {
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.streamManager = streaming.NewManager(filepath.Join(t.TempDir(), "missing-ffmpeg"))
 	retrying := make(chan struct{}, 1)
-	e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _, _ int) {
+	e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
 		if event == "stream_retry" {
 			select {
 			case retrying <- struct{}{}:
