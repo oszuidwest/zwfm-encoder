@@ -81,8 +81,9 @@ func (e *pcmEncoder) run(out io.Writer) {
 }
 
 // encode muxes stdin into out until stdin ends. Whole blocks go out as they
-// arrive; the tail becomes a short block once stdin is closed. After Cancel
-// the tail is dropped, as a killed FFmpeg drops what it buffers.
+// arrive; the tail becomes a short block once stdin is closed. Cancel ends the
+// run as a failure, also while a write is held: after it the tail is dropped,
+// as a killed FFmpeg drops what it buffers.
 func (e *pcmEncoder) encode(out io.Writer) error {
 	mux := pcmts.NewMuxer()
 	buf := make([]byte, pcmReadBytes)
@@ -106,8 +107,8 @@ func (e *pcmEncoder) encode(out io.Writer) error {
 		}
 		switch {
 		case readErr == nil:
-		case eof:
-			return nil
+		case eof: // Clean unless a kill came while the tail was written.
+			return context.Cause(e.ctx)
 		default: // Only Cancel closes stdin's reader while the run lasts.
 			if cause := context.Cause(e.ctx); cause != nil {
 				return cause

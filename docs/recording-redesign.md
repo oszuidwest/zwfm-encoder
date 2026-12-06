@@ -224,7 +224,12 @@ outbox.
   in helpers that send their result back as an event. A slow disk therefore
   never blocks `Status` or a queued command (#477, #486).
   - `Stop` still waits for finalization, which is bounded by FFmpeg's
-    drain/kill escalation.
+    drain/kill escalation. PCM recordings are encoded in-process
+    (`internal/pcmts`) and escalate the same way, but a kill cannot interrupt
+    a file write the kernel holds: like the periodic fsync and the ownership
+    check at release, which hold an FFmpeg recording's finalization too, it
+    waits until an unresponsive share answers or fails. The file stays the
+    encoder's until then, so it is never closed or removed under a write.
   - A helper whose result arrives for a segment that is no longer current
     cleans up what it created (discards the reservation, kills the process)
     instead of being silently dropped.
@@ -319,6 +324,9 @@ failure classes have different guarantees.
     3 s), audio in FFmpeg's encoder and muxer, and an unwritten trailer.
   - FFmpeg runs with `-flush_packets 1`, so finished packets reach the kernel
     as they are muxed. That does not bound the encoder's own backlog.
+  - PCM recordings have no FFmpeg: the recorder writes each 10 ms block into
+    the reserved file as it completes, so a crash loses the capture buffer
+    and at most one block.
   - MP3 and MPEG-TS stay playable up to the last complete frame.
 - **Power loss.** The page cache is lost.
   - While recording, a helper fsyncs the output every W = 30 seconds (D4).

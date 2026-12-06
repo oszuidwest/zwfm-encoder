@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -248,22 +250,67 @@ func TestPCMRecordingHeldPastEscalationIsQuarantined(t *testing.T) {
 	previousStop, previousKill := processStopTimeout, processKillTimeout
 	processStopTimeout, processKillTimeout = 20*time.Millisecond, 20*time.Millisecond
 	t.Cleanup(func() { processStopTimeout, processKillTimeout = previousStop, previousKill })
-	entered, release := make(chan struct{}), make(chan struct{})
-	replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
-	cfg := localOnDemandRecorder(t, "pcm-killed")
-	cfg.Codec = types.CodecPCM
+	for _, tc := range []struct {
+		name   string
+		frames int
+	}{
+		{"block write", 10 * pcmts.BlockFrames},
+		{"tail write at stop", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
+			cfg := localOnDemandRecorder(t, "pcm-killed")
+			cfg.Codec = types.CodecPCM
+			r, events := errorTestRecorder(t, cfg)
+			file := startCaptureTestRecorder(t, r)
+			r.WriteAudio(testPCM(tc.frames, 1))
+			go func() {
+				<-entered
+				time.Sleep(10 * (processStopTimeout + processKillTimeout)) // Past the kill.
+				close(release)
+			}()
+			r.Stop()
+			assertRecordingQuarantined(t, r, file)
+			assertRecorderErrorEvent(t, events, filepath.Base(file), errPCMEncoderKilled.Error())
+		})
+	}
+}
+
+// PCM writes through the reservation, so a path replaced meanwhile gets no
+// audio and is neither uploaded nor removed.
+func TestPCMRecordingReplacedDuringRecordingIsLeftAlone(t *testing.T) {
+	endpoint, uploads := conditionalPutServer(t, "", func(http.ResponseWriter, string) bool { return false })
+	cfg := testS3Recorder()
+	cfg.Codec, cfg.RecordingMode, cfg.StorageMode = types.CodecPCM, types.RecordingOnDemand, types.StorageBoth
+	cfg.LocalPath, cfg.S3Endpoint = t.TempDir(), endpoint
 	r, events := errorTestRecorder(t, cfg)
 	file := startCaptureTestRecorder(t, r)
-	r.WriteAudio(testPCM(10*pcmts.BlockFrames, 1))
-	select {
-	case <-entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the encoder never wrote")
+	writeChunks(r, testPCM(10*pcmts.BlockFrames, 1))
+	if !WaitFor(3*time.Second, func() bool { info, err := os.Stat(file); return err == nil && info.Size() > 0 }) {
+		t.Fatal("no audio reached the recording")
 	}
-	time.AfterFunc(10*(processStopTimeout+processKillTimeout), func() { close(release) })
+	other := filepath.Join(t.TempDir(), "foreign")
+	if err := os.WriteFile(other, []byte("pre-existing recording"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(file); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("Windows protects the open reservation from replacement: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if err := os.Rename(other, file); err != nil {
+		t.Fatal(err)
+	}
+	writeChunks(r, testPCM(10*pcmts.BlockFrames, 2))
 	r.Stop()
-	assertRecordingQuarantined(t, r, file)
-	assertRecorderErrorEvent(t, events, filepath.Base(file), errPCMEncoderKilled.Error())
+	deliverDue(t, r)
+	if got := len(uploads()); got != 0 {
+		t.Errorf("uploaded unrelated replacement %d times", got)
+	}
+	assertRecordedCapture(t, file, []byte("pre-existing recording"))
+	assertRecorderErrorEvent(t, events, filepath.Base(file), "replaced")
 }
 
 func TestPCMEncoderCancelUnblocksWriteStdinAndEndsWithTheCause(t *testing.T) {
@@ -315,24 +362,46 @@ func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 	r := pcmRecorder(t, "pcm-golden", types.RecordingOnDemand)
 	file := startCaptureTestRecorder(t, r)
 	pcm := testPCM(150*pcmts.BlockFrames+100, 7) // 1.5 s and a short tail block
-	writeChunks(r, pcm)
+	blocks := pcm[:150*pcmts.BlockBytes]
+	writeChunks(r, blocks)
+	// What a crash leaves: every block written so far, without a tail.
+	var interrupted []byte
+	if !WaitFor(3*time.Second, func() bool {
+		data, err := os.ReadFile(file) //nolint:gosec // Test temp recording.
+		interrupted = data
+		return err == nil && len(data) == len(muxed(blocks))
+	}) {
+		t.Fatalf("the running recording holds %d bytes, want %d", len(interrupted), len(muxed(blocks)))
+	}
+	writeChunks(r, pcm[len(blocks):])
 	r.Stop()
 	if status := r.Status(); status.AudioDrops != 0 {
 		t.Fatalf("recorder dropped %d chunks", status.AudioDrops)
 	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	cmd := util.CommandContext(ctx, ffmpegPath, "-nostdin", "-v", "error", "-i", file,
-		"-map", "0:a", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	decoded, err := cmd.Output()
-	if err != nil || stderr.Len() > 0 {
-		t.Fatalf("ffmpeg cannot decode the recording: %v\n%s", err, stderr.String())
+	snapshot := filepath.Join(t.TempDir(), "interrupted.ts")
+	if err := os.WriteFile(snapshot, interrupted, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if !bytes.Equal(decoded, pcm) {
-		t.Fatalf("decoded %d bytes, first difference at %d; want the %d recorded bytes",
-			len(decoded), firstDifference(decoded, pcm), len(pcm))
+	for _, tc := range []struct {
+		name, path string
+		want       []byte
+	}{
+		{"finished", file, pcm},
+		{"interrupted", snapshot, blocks},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		cmd := util.CommandContext(ctx, ffmpegPath, "-nostdin", "-v", "error", "-i", tc.path,
+			"-map", "0:a", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		decoded, err := cmd.Output()
+		cancel()
+		if err != nil || stderr.Len() > 0 {
+			t.Fatalf("ffmpeg cannot decode the %s recording: %v\n%s", tc.name, err, stderr.String())
+		}
+		if !bytes.Equal(decoded, tc.want) {
+			t.Fatalf("%s recording decoded to %d bytes, first difference at %d; want the %d recorded bytes",
+				tc.name, len(decoded), firstDifference(decoded, tc.want), len(tc.want))
+		}
 	}
 }
