@@ -221,7 +221,7 @@ func TestStartKeepsFailedCallerLaunchForRetry(t *testing.T) {
 	s := m.streams[stream.ID]
 	want := []string{"stream_error: " + err.Error()}
 	if s.state != types.ProcessError || s.lastError != err.Error() || s.retryCount != 1 ||
-		s.backoff.Current() == types.InitialRetryDelay || !slices.Equal(events, want) {
+		s.backoff.Current() < 2*types.InitialRetryDelay || !slices.Equal(events, want) {
 		t.Fatalf("entry = %s %q retry %d backoff %s, events %q; want a failed run with error %q",
 			s.state, s.lastError, s.retryCount, s.backoff.Current(), events, want)
 	}
