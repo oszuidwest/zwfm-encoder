@@ -75,7 +75,7 @@ type Encoder struct {
 	ffmpegPath          string
 	buildCaptureCommand func(device, ffmpegPath string) (string, []string, error)
 	openDanteSource     func(context.Context, string) (source, error)
-	openNativeCapture   func(context.Context, string) (audio.Source, error) // nil: capture with buildCaptureCommand
+	openNativeCapture   func(context.Context, string) (audio.Source, error) // nil: non-Dante inputs use buildCaptureCommand
 	abandonedOpen       atomic.Pointer[chan struct{}]                       // closed when an abandoned open and any source it returned have ended
 	streamRestartDelay  time.Duration
 	inputStableDelay    time.Duration
