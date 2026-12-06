@@ -13,10 +13,16 @@ import (
 // devicesCacheTTL avoids a device-listing subprocess on every config fetch.
 const devicesCacheTTL = 30 * time.Second
 
+// listTimeout keeps a platform list that hangs from holding up the settings page.
+const listTimeout = 5 * time.Second
+
 var (
 	devicesMu       sync.Mutex
 	devicesCached   []Device
 	devicesCachedAt time.Time
+	// listing is closed when the list in progress returns, so a platform call
+	// that hangs strands one goroutine instead of one per request.
+	listing chan struct{}
 	// listFFmpegPath is the resolved FFmpeg binary, so the list runs the same
 	// binary as capture instead of the first ffmpeg on PATH.
 	listFFmpegPath string
@@ -30,30 +36,49 @@ func SetFFmpegPath(path string) {
 }
 
 // Devices returns available audio inputs, cached for devicesCacheTTL.
-func Devices() []Device {
-	devicesMu.Lock()
-	defer devicesMu.Unlock()
-	if devicesCached != nil && time.Since(devicesCachedAt) < devicesCacheTTL {
-		return devicesCached
-	}
-	return refreshDevicesLocked()
-}
+func Devices() []Device { return devices(false) }
 
 // RefreshDevices bypasses and refills the device cache.
-func RefreshDevices() []Device {
+func RefreshDevices() []Device { return devices(true) }
+
+// devices waits up to listTimeout for a list and returns the cache.
+func devices(refresh bool) []Device {
+	devicesMu.Lock()
+	if !refresh && devicesCached != nil && time.Since(devicesCachedAt) < devicesCacheTTL {
+		defer devicesMu.Unlock()
+		return devicesCached
+	}
+	if listing == nil {
+		listing = make(chan struct{})
+		go list(listing, listFFmpegPath)
+	}
+	done := listing
+	devicesMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(listTimeout):
+		slog.Warn("listing audio devices did not finish in time", "timeout", listTimeout)
+	}
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
-	return refreshDevicesLocked()
+	return devicesCached
 }
 
-func refreshDevicesLocked() []Device {
+func list(done chan struct{}, ffmpegPath string) {
+	found := listPlatformDevices(ffmpegPath)
+	devicesMu.Lock()
+	devicesCached, devicesCachedAt, listing = found, time.Now(), nil
+	devicesMu.Unlock()
+	close(done)
+}
+
+// listPlatformDevices is a variable so tests can hold a list.
+var listPlatformDevices = func(ffmpegPath string) []Device {
 	cfg := getPlatformConfig()
-	if cfg.UsesFFmpeg && listFFmpegPath != "" {
-		cfg.Command = listFFmpegPath
+	if cfg.UsesFFmpeg && ffmpegPath != "" {
+		cfg.Command = ffmpegPath
 	}
-	devicesCached = cfg.Devices()
-	devicesCachedAt = time.Now()
-	return devicesCached
+	return cfg.Devices()
 }
 
 // DeviceListConfig defines how to list audio devices for a platform.

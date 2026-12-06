@@ -3,7 +3,8 @@ package audio
 import (
 	"context"
 	"errors"
-	"io"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 )
 
 // Audio format constants for PCM capture and encoding.
@@ -40,16 +41,8 @@ type CaptureConfig struct {
 	Open func(ctx context.Context, device string) (Source, error)
 }
 
-// Source is in-process capture of s16le stereo PCM at SampleRate.
-//
-// Read returns PCM or an error, never both: the encoder drops bytes that come
-// with an error. Wait returns once the device is released and must not depend
-// on Read, which runs concurrently. Cancelling Open's ctx unblocks Read and
-// ends Wait; a failed capture ends Wait with the failure.
-type Source interface {
-	io.Reader
-	Wait() error
-}
+// Source is in-process capture; see [capture.Source] for its contract.
+type Source = capture.Source
 
 // NativeCapture returns the platform's in-process capture, or nil when the
 // platform captures with a command (see [BuildCaptureCommand]).

@@ -127,10 +127,7 @@ type Encoder struct {
 }
 
 // source provides S16LE stereo PCM and waits for input shutdown.
-type source interface {
-	io.Reader
-	Wait() error
-}
+type source = audio.Source
 
 type captureProcess struct {
 	io.Reader
