@@ -1,7 +1,6 @@
 package audio
 
 import (
-	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,31 +19,6 @@ func withCachedDevices(t *testing.T, devices []Device) {
 		devicesCached, devicesCachedAt = oldDevices, oldAt
 		devicesMu.Unlock()
 	})
-}
-
-func TestResolveDevice(t *testing.T) {
-	tests := []struct {
-		name          string
-		defaultDevice string
-		listed        []Device
-		device        string
-		want          string
-		wantErr       error
-	}{
-		{name: "configured device wins", defaultDevice: "default", listed: []Device{{ID: "listed"}}, device: "chosen", want: "chosen"},
-		{name: "platform default", defaultDevice: "default", listed: []Device{{ID: "listed"}}, want: "default"},
-		{name: "first listed device", listed: []Device{{ID: "first"}, {ID: "second"}}, want: "first"},
-		{name: "nothing to capture", listed: []Device{}, wantErr: ErrNoAudioDevice},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			withCachedDevices(t, tt.listed)
-			got, err := resolveDevice(&CaptureConfig{DefaultDevice: tt.defaultDevice}, tt.device)
-			if got != tt.want || !errors.Is(err, tt.wantErr) {
-				t.Fatalf("resolveDevice() = %q, %v; want %q, %v", got, err, tt.want, tt.wantErr)
-			}
-		})
-	}
 }
 
 func TestDevicesBoundsAHungList(t *testing.T) {

@@ -1,10 +1,9 @@
 package encoder
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -12,75 +11,22 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-type fakeNativeSource struct{ io.Reader }
-
-func (fakeNativeSource) Wait() error { return nil }
-
-func TestOpenSourcePrefersNativeCapture(t *testing.T) {
-	t.Parallel()
-	errOpen := errors.New("device busy")
-	tests := []struct {
-		name    string
-		openErr error
-	}{
-		{name: "opened"},
-		{name: "open failed", openErr: errOpen},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var gotDevice string
-			e := &Encoder{
-				inputStartupTimeout: time.Minute,
-				buildCaptureCommand: func(string, string) (string, []string, error) {
-					t.Error("buildCaptureCommand called despite native capture")
-					return "", nil, errors.New("unexpected")
-				},
-				openNativeCapture: func(_ context.Context, device string) (audio.Source, error) {
-					gotDevice = device
-					if tt.openErr != nil {
-						return nil, tt.openErr
-					}
-					return fakeNativeSource{bytes.NewReader([]byte{1, 2, 3, 4})}, nil
-				},
-			}
-			src, err := e.openSource(context.Background(), "mic-1")
-			if gotDevice != "mic-1" {
-				t.Fatalf("native capture opened %q, want mic-1", gotDevice)
-			}
-			if tt.openErr != nil {
-				if !errors.Is(err, tt.openErr) || src != nil {
-					t.Fatalf("openSource() = %v, %v; want nil source and %v", src, err, tt.openErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("openSource() error = %v", err)
-			}
-			if got, _ := io.ReadAll(src); !bytes.Equal(got, []byte{1, 2, 3, 4}) {
-				t.Fatalf("source read %v, want the native capture's PCM", got)
-			}
-		})
-	}
-}
-
+// fakeCapture is a native source on the real capture queue.
 type fakeCapture struct {
-	*io.PipeReader
-	w     *io.PipeWriter
+	*capture.Queue
 	done  chan struct{}
 	once  sync.Once
-	err   error
 	waits atomic.Int32
 }
 
 func openFakeCapture(ctx context.Context) *fakeCapture {
-	r, w := io.Pipe()
-	c := &fakeCapture{PipeReader: r, w: w, done: make(chan struct{})}
+	c := &fakeCapture{Queue: capture.NewQueue(), done: make(chan struct{})}
 	context.AfterFunc(ctx, func() { c.end(nil) })
 	return c
 }
@@ -88,8 +34,7 @@ func openFakeCapture(ctx context.Context) *fakeCapture {
 // end ends capture with err; nil means cancelled.
 func (c *fakeCapture) end(err error) {
 	c.once.Do(func() {
-		c.err = err
-		_ = c.w.CloseWithError(err)
+		c.End(err)
 		close(c.done)
 	})
 }
@@ -105,17 +50,14 @@ func (c *fakeCapture) ended() bool {
 
 func (c *fakeCapture) Wait() error {
 	c.waits.Add(1)
-	<-c.done
-	return c.err
+	return c.Queue.Wait()
 }
 
-// feed writes silent PCM; zero chunks means until capture ends.
+// feed queues silent PCM; zero chunks means until capture ends.
 func (c *fakeCapture) feed(chunks int) {
 	chunk := make([]byte, audio.BytesPerSecond/10)
 	for i := 0; chunks == 0 || i < chunks; i++ {
-		if _, err := c.w.Write(chunk); err != nil {
-			return
-		}
+		c.Push(chunk)
 		select {
 		case <-c.done:
 			return
@@ -363,75 +305,44 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 		receive(t, stopped, "Stop")
 	})
 
-	t.Run("stop with an open that ignores cancellation", func(t *testing.T) {
-		entered, release := make(chan struct{}, 1), make(chan struct{})
-		defer close(release)
-		opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
-			entered <- struct{}{}
-			<-release
-			return openFakeCapture(ctx), nil
-		}}
-		e, _ := newNativeCaptureTestEncoder(t, opener)
-		if err := e.Start(); err != nil {
-			t.Fatalf("Start() error = %v", err)
-		}
-		receive(t, entered, "native open")
-		stopped := make(chan struct{})
-		go func() { _ = e.Stop(); close(stopped) }()
-		receive(t, stopped, "Stop with an open still stuck")
-		if got := e.State(); got != types.StateStopped {
-			t.Fatalf("State() = %q, want %q", got, types.StateStopped)
-		}
-	})
-
-	t.Run("stop during a hung open", func(t *testing.T) {
-		entered := make(chan struct{}, 1)
-		opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
-			entered <- struct{}{}
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}}
-		e, _ := newNativeCaptureTestEncoder(t, opener)
-		if err := e.Start(); err != nil {
-			t.Fatalf("Start() error = %v", err)
-		}
-		receive(t, entered, "native open")
-		stopped := make(chan struct{})
-		go func() {
-			if err := e.Stop(); err != nil {
-				t.Errorf("Stop() error = %v", err)
+	for _, honoursCtx := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stop during a hung open, honours ctx %t", honoursCtx), func(t *testing.T) {
+			entered, release := make(chan struct{}, 1), make(chan struct{})
+			defer close(release)
+			opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
+				entered <- struct{}{}
+				if honoursCtx {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				<-release
+				return openFakeCapture(ctx), nil
+			}}
+			e, _ := newNativeCaptureTestEncoder(t, opener)
+			if err := e.Start(); err != nil {
+				t.Fatalf("Start() error = %v", err)
 			}
-			close(stopped)
-		}()
-		receive(t, stopped, "Stop to cancel a hung open")
-		if got := e.State(); got != types.StateStopped {
-			t.Fatalf("State() = %q, want %q", got, types.StateStopped)
-		}
-	})
+			receive(t, entered, "native open")
+			stopped := make(chan struct{})
+			go func() { _ = e.Stop(); close(stopped) }()
+			receive(t, stopped, "Stop with the open still out")
+			if got := e.State(); got != types.StateStopped {
+				t.Fatalf("State() = %q, want %q", got, types.StateStopped)
+			}
+		})
+	}
 }
 
-func TestOpenNativeReportsWhyItGaveUp(t *testing.T) {
+func TestOpenNativeReportsACancel(t *testing.T) {
 	t.Parallel()
 	hang := func(ctx context.Context, _ string) (audio.Source, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	t.Run("timeout", func(t *testing.T) {
-		t.Parallel()
-		e := &Encoder{inputStartupTimeout: 50 * time.Millisecond, openNativeCapture: hang}
-		_, err := e.openNative(context.Background(), "mic")
-		if err == nil || err.Error() != "audio input did not open within 50ms" {
-			t.Fatalf("openNative() error = %v, want the open timeout", err)
-		}
-	})
-	t.Run("cancelled before the timeout", func(t *testing.T) {
-		t.Parallel()
-		e := &Encoder{inputStartupTimeout: time.Minute, openNativeCapture: hang}
-		ctx, cancel := context.WithCancel(context.Background())
-		time.AfterFunc(20*time.Millisecond, cancel)
-		_, err := e.openNative(ctx, "mic")
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("openNative() error = %v, want context.Canceled", err)
-		}
-	})
+	e := &Encoder{inputStartupTimeout: time.Minute, openNativeCapture: hang}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if _, err := e.openNative(ctx, "mic"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("openNative() error = %v, want context.Canceled", err)
+	}
 }

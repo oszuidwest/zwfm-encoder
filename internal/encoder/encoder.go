@@ -76,7 +76,7 @@ type Encoder struct {
 	buildCaptureCommand func(device, ffmpegPath string) (string, []string, error)
 	openDanteSource     func(context.Context, string) (source, error)
 	openNativeCapture   func(context.Context, string) (audio.Source, error) // nil: non-Dante inputs use buildCaptureCommand
-	abandonedOpen       atomic.Pointer[chan struct{}]                       // closed when an abandoned open and any source it returned have ended
+	abandonedOpen       chan struct{}                                       // closed when an abandoned open and any source it returned have ended; source loop only
 	streamRestartDelay  time.Duration
 	inputStableDelay    time.Duration
 	inputStartupTimeout time.Duration
@@ -1050,18 +1050,18 @@ func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, er
 // and refuses another open until an abandoned one and any source it returned
 // have ended, so calls do not pile up on a hung device.
 func (e *Encoder) openNative(ctx context.Context, audioInput string) (_ source, err error) {
-	if pending := e.abandonedOpen.Load(); pending != nil {
+	if e.abandonedOpen != nil {
 		select {
-		case <-*pending:
-			e.abandonedOpen.CompareAndSwap(pending, nil)
+		case <-e.abandonedOpen:
+			e.abandonedOpen = nil
 		default:
 			return nil, errors.New("audio input is still opening from an earlier attempt")
 		}
 	}
-	ctx, cancel := context.WithCancelCause(ctx)
+	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
 		if err != nil {
-			cancel(err) // On success the source keeps ctx until the run ends.
+			cancel() // On success the source keeps ctx until the run ends.
 		}
 	}()
 	type opened struct {
@@ -1087,7 +1087,7 @@ func (e *Encoder) openNative(ctx context.Context, audioInput string) (_ source, 
 		err = context.Cause(ctx)
 	}
 	abandoned := make(chan struct{})
-	e.abandonedOpen.Store(&abandoned)
+	e.abandonedOpen = abandoned
 	go func() {
 		defer close(abandoned)
 		if r := <-result; r.err == nil && r.src != nil {
