@@ -35,6 +35,7 @@ func TestSetupRoutesRejectsUnauthenticatedRequests(t *testing.T) {
 		"GET /ready":                 true,
 		"/style.css":                 true,
 		"/icons.js":                  true,
+		"/notices.txt":               true,
 		"/favicon.svg":               true,
 		"POST /api/recordings/start": true,
 		"POST /api/recordings/stop":  true,

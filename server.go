@@ -268,9 +268,10 @@ func (s *Server) SetupRoutes() http.Handler {
 	// Logout needs the session and its CSRF token like any other mutation.
 	mux.HandleFunc("POST /logout", auth(s.handleLogout))
 
-	// Public static assets (needed for login page styling)
+	// Public static assets (login page styling, licence notices)
 	mux.HandleFunc("/style.css", s.handlePublicStatic)
 	mux.HandleFunc("/icons.js", s.handlePublicStatic)
+	mux.HandleFunc("/notices.txt", s.handlePublicStatic)
 	mux.HandleFunc("/favicon.svg", s.handleFavicon)
 
 	// Recording API routes (API key auth)
