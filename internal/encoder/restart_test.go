@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -342,14 +343,32 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 }
 
 // R1 with audio flowing: restarts, a failed one included, and an input change
-// keep writing the same file.
+// keep writing the same file, with FFmpeg (MP3) and in-process (PCM).
 func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the FFmpeg stand-in is a shell script")
+	for _, codec := range []types.Codec{types.CodecMP3, types.CodecPCM} {
+		t.Run(string(codec), func(t *testing.T) { testRestartsKeepActiveRecordingInOneFile(t, codec) })
 	}
-	ffmpeg := filepath.Join(t.TempDir(), "ffmpeg")
-	if err := os.WriteFile(ffmpeg, []byte("#!/bin/sh\nfor out do :; done\ncat > \"$out\"\n"), 0o700); err != nil { //nolint:gosec // Executable test stand-in.
-		t.Fatal(err)
+}
+
+func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
+	ffmpeg := filepath.Join(t.TempDir(), "ffmpeg") // Missing for PCM, which needs none.
+	// holds reports whether a recording holds all audio fed so far: the
+	// FFmpeg stand-in copies it, and PCM writes every whole block as muxed.
+	holds := func(data []byte, fed [][]byte) bool {
+		return !slices.ContainsFunc(fed, func(pcm []byte) bool { return !bytes.Contains(data, pcm) })
+	}
+	if codec == types.CodecPCM {
+		holds = func(data []byte, fed [][]byte) bool {
+			pcm := bytes.Join(fed, nil)
+			return bytes.Equal(data, pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes]))
+		}
+	} else {
+		if runtime.GOOS == "windows" {
+			t.Skip("the FFmpeg stand-in is a shell script")
+		}
+		if err := os.WriteFile(ffmpeg, []byte("#!/bin/sh\nfor out do :; done\ncat > \"$out\"\n"), 0o700); err != nil { //nolint:gosec // Executable test stand-in.
+			t.Fatal(err)
+		}
 	}
 	e := newSourceLifecycleTestEncoder(t, "exit")
 	t.Cleanup(e.alertOrchestrator.Close)
@@ -370,7 +389,7 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &types.Recorder{
-		ID: "live", Name: "live", Enabled: true, Codec: types.CodecMP3, // Encoded by the FFmpeg stand-in.
+		ID: "live", Name: "live", Enabled: true, Codec: codec,
 		RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
 	}
 	if err := e.recordingManager.AddRecorder(cfg); err != nil {
@@ -387,9 +406,18 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 		return status.State == types.ProcessRunning
 	})
 	var fed [][]byte
+	recorded := func() []byte {
+		files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
+		if len(files) != 1 {
+			return nil
+		}
+		data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
+		return data
+	}
 	feed := func(tag byte) {
 		t.Helper()
-		pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, 200)
+		// A block and a part: PCM keeps a partial block across each restart.
+		pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, pcmts.BlockFrames+200)
 		select {
 		case writer := <-sources:
 			stuck := time.AfterFunc(5*time.Second, func() { _ = writer.Close() }) // A source that never reads.
@@ -403,12 +431,7 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 		}
 		fed = append(fed, pcm)
 		waitForCondition(t, 5*time.Second, "the recording to hold all audio so far", func() bool {
-			files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
-			if len(files) != 1 {
-				return false
-			}
-			data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
-			return !slices.ContainsFunc(fed, func(pcm []byte) bool { return !bytes.Contains(data, pcm) })
+			return holds(recorded(), fed)
 		})
 	}
 	feed(4)
@@ -423,6 +446,14 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 	e.config.Audio.Input = "dante://tx/New/Right"
 	e.RestartInBackground()
 	feed(6)
+	if codec == types.CodecPCM {
+		if err := e.recordingManager.StopRecorder(cfg.ID); err != nil {
+			t.Fatal(err)
+		}
+		if want := pcmts.NewMuxer().AppendBlock(nil, bytes.Join(fed, nil)); !bytes.Equal(recorded(), want) {
+			t.Fatalf("finished recording holds %d bytes, want the %d of all audio fed", len(recorded()), len(want))
+		}
+	}
 }
 
 func TestInputChangeStartsEncoderLeftStoppedByAFailure(t *testing.T) {
