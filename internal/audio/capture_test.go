@@ -30,9 +30,11 @@ func TestDevicesBoundsAHungList(t *testing.T) {
 		var lists atomic.Int32
 		old := listPlatformDevices
 		listPlatformDevices = func(string) []Device {
-			lists.Add(1)
-			<-release
-			return []Device{{ID: "listed"}}
+			if lists.Add(1) == 1 {
+				<-release
+				return []Device{{ID: "before"}}
+			}
+			return []Device{{ID: "after"}}
 		}
 		t.Cleanup(func() { listPlatformDevices = old })
 		withCachedDevices(t, []Device{{ID: "cached"}})
@@ -42,15 +44,19 @@ func TestDevicesBoundsAHungList(t *testing.T) {
 				t.Fatalf("RefreshDevices() = %+v, %v while the list hangs; want no list and the timeout", got, err)
 			}
 		}
-		if got := Devices(); len(got) != 1 || got[0].ID != "cached" {
-			t.Fatalf("Devices() = %+v while the list hangs, want the cache", got)
-		}
 		if n := lists.Load(); n != 1 {
 			t.Fatalf("%d lists started, want one while it hangs", n)
 		}
+		if got := Devices(); len(got) != 1 || got[0].ID != "cached" {
+			t.Fatalf("Devices() = %+v while the list hangs, want the cache", got)
+		}
+		// A refresh must not take the result of a list that started before it.
+		got := make(chan []Device, 1)
+		go func() { d, _ := RefreshDevices(); got <- d }()
+		synctest.Wait()
 		releaseList()
-		if got, err := RefreshDevices(); err != nil || len(got) != 1 || got[0].ID != "listed" {
-			t.Fatalf("RefreshDevices() = %+v, %v; want the finished list", got, err)
+		if d := <-got; len(d) != 1 || d[0].ID != "after" {
+			t.Fatalf("RefreshDevices() = %+v, want a list that started after the request", d)
 		}
 	})
 }

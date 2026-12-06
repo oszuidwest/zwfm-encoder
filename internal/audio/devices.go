@@ -21,9 +21,9 @@ var (
 	devicesMu       sync.Mutex
 	devicesCached   []Device
 	devicesCachedAt time.Time
-	// listing is closed when the list in progress returns, so a platform call
-	// that hangs strands one goroutine instead of one per request.
-	listing chan struct{}
+	// listing is the list in progress, so a platform call that hangs strands
+	// one goroutine instead of one per request.
+	listing *flight
 	// listFFmpegPath is the resolved FFmpeg binary, so the list runs the same
 	// binary as capture instead of the first ffmpeg on PATH.
 	listFFmpegPath string
@@ -51,38 +51,53 @@ func Devices() []Device {
 // old cache: a caller that decides from the list needs a current one.
 func RefreshDevices() ([]Device, error) { return devices(true) }
 
-// devices waits up to listTimeout for a list and returns the cache.
-func devices(refresh bool) ([]Device, error) {
-	devicesMu.Lock()
-	if !refresh && devicesCached != nil && time.Since(devicesCachedAt) < devicesCacheTTL {
-		defer devicesMu.Unlock()
-		return devicesCached, nil
-	}
-	if listing == nil {
-		listing = make(chan struct{})
-		go list(listing, listFFmpegPath)
-	}
-	done := listing
-	devicesMu.Unlock()
-	select {
-	case <-done:
-	case <-time.After(listTimeout):
-		slog.Warn("listing audio devices did not finish in time", "timeout", listTimeout)
-		if refresh {
-			return nil, ErrDeviceListTimeout
-		}
-	}
-	devicesMu.Lock()
-	defer devicesMu.Unlock()
-	return devicesCached, nil
+// flight is one platform list; devices is set before done closes.
+type flight struct {
+	started time.Time
+	done    chan struct{}
+	devices []Device
 }
 
-func list(done chan struct{}, ffmpegPath string) {
-	found := listPlatformDevices(ffmpegPath)
+// devices waits up to listTimeout for a list. A refresh only takes a list that
+// started after it was asked for, so a list that was already running cannot
+// approve a device that has since gone.
+func devices(refresh bool) ([]Device, error) {
+	asked, timeout := time.Now(), time.After(listTimeout)
 	devicesMu.Lock()
-	devicesCached, devicesCachedAt, listing = found, time.Now(), nil
+	defer devicesMu.Unlock()
+	if !refresh && devicesCached != nil && time.Since(devicesCachedAt) < devicesCacheTTL {
+		return devicesCached, nil
+	}
+	for {
+		if listing == nil {
+			listing = &flight{started: time.Now(), done: make(chan struct{})}
+			go list(listing, listFFmpegPath)
+		}
+		f := listing
+		devicesMu.Unlock()
+		select {
+		case <-f.done:
+			devicesMu.Lock()
+			if !refresh || !f.started.Before(asked) {
+				return f.devices, nil
+			}
+		case <-timeout:
+			devicesMu.Lock()
+			slog.Warn("listing audio devices did not finish in time", "timeout", listTimeout)
+			if refresh {
+				return nil, ErrDeviceListTimeout
+			}
+			return devicesCached, nil
+		}
+	}
+}
+
+func list(f *flight, ffmpegPath string) {
+	f.devices = listPlatformDevices(ffmpegPath)
+	devicesMu.Lock()
+	devicesCached, devicesCachedAt, listing = f.devices, time.Now(), nil
 	devicesMu.Unlock()
-	close(done)
+	close(f.done)
 }
 
 // listPlatformDevices is a variable so tests can hold a list.
