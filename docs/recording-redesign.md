@@ -324,6 +324,9 @@ failure classes have different guarantees.
     as they are muxed. That does not bound the encoder's own backlog.
   - PCM is muxed in-process in 10 ms blocks. A crash can lose queued audio,
     the partial block and a write that has not completed.
+  - Opus is encoded in-process. Like FFmpeg's muxer, it holds frames until a
+    PES (up to 110 ms) is complete, so a crash can also lose those frames and
+    the encoder's 6.5 ms lookahead.
   - MP3 and MPEG-TS stay playable up to the last complete frame.
 - **Power loss.** The page cache is lost.
   - While recording, a helper fsyncs the output every W = 30 seconds (D4).

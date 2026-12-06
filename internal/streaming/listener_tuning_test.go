@@ -17,10 +17,8 @@ func TestListenerQueueBuffersTargetDurationWithinBounds(t *testing.T) {
 	}{
 		// The PCM encoder writes one chunk per 10 ms block: 2 s / 10 ms.
 		{name: "pcm", codec: types.CodecPCM, want: 200},
-		// Opus default lands exactly on the floor.
-		{name: "opus default", codec: types.CodecOpus, want: 8},
-		// Opus 256k: ceil(32000 B/s * 2s / 4096) = 16 chunks.
-		{name: "opus maximum", codec: types.CodecOpus, bitrate: 256, want: 16},
+		// Opus: ceil(2 s / 60 ms), at any bitrate.
+		{name: "opus", codec: types.CodecOpus, bitrate: 256, want: 34},
 		// MP3 default: ceil(40000 B/s * 2s / 4096) = 20 chunks.
 		{name: "mp3 default", codec: types.CodecMP3, want: 20},
 		// MP3 64k computes below the floor.

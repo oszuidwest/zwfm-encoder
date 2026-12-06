@@ -1,4 +1,4 @@
-// Package pcmts packs 16-bit stereo PCM into SMPTE 302M and muxes it into MPEG-TS.
+// Package pcmts encodes 16-bit stereo PCM as SMPTE 302M or Opus in MPEG-TS.
 //
 // The bit layout and transport metadata match FFmpeg for receiver compatibility.
 package pcmts

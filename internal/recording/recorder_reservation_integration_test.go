@@ -17,7 +17,7 @@ func TestRealFFmpegWritesReservedOutputForEveryFFmpegCodec(t *testing.T) {
 	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.
 		t.Skip("ffmpeg not available")
 	}
-	for _, codec := range []types.Codec{types.CodecMP3, types.CodecOpus} {
+	for _, codec := range []types.Codec{types.CodecMP3} {
 		t.Run(string(codec), func(t *testing.T) {
 			cfg := localOnDemandRecorder(t, "real-ffmpeg")
 			cfg.Codec = codec

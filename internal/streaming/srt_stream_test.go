@@ -1,6 +1,7 @@
 package streaming
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"os"
@@ -249,5 +250,30 @@ func TestStopEndsEncoderBehindLauncher(t *testing.T) {
 			go func() { _ = m.Stop(stream.ID); close(stopped) }()
 			waitDone(t, stopped, "Stop")
 		})
+	}
+}
+
+func TestOpusStreamEncoderUsesStreamBitrate(t *testing.T) {
+	t.Parallel()
+	pcm := testPCM(30 * pcmts.BlockFrames)
+	p, err := NewManager(noFFmpeg).startEncoder(t.Context(), &types.Stream{Codec: types.CodecOpus, Bitrate: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan []byte, 1)
+	go func() { b, _ := io.ReadAll(p.Stdout()); got <- b }()
+	_, _ = p.WriteStdin(pcm)
+	p.CloseStdin()
+	if err := p.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := pcmts.NewOpusMuxer(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := m.AppendBlocks(nil, pcm)
+	want, _ = m.AppendEnd(want, nil)
+	if !bytes.Equal(<-got, want) {
+		t.Fatal("stream encoder output differs from a 64 kbit/s OpusMuxer")
 	}
 }

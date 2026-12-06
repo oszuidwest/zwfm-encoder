@@ -230,7 +230,7 @@ var codecPresets = map[Codec]codecPreset{
 
 // EncodesInProcess reports whether this codec streams and records without FFmpeg.
 func (c Codec) EncodesInProcess() bool {
-	return c == CodecPCM
+	return c == CodecPCM || c == CodecOpus
 }
 
 // Format returns the output format for this codec.

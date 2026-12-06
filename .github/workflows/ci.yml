@@ -64,7 +64,7 @@ jobs:
       - name: Test with a real FFmpeg
         env:
           REQUIRE_FFMPEG: '1'
-        run: go test -race -count=1 -v -run 'FFmpeg|MPEGTS' ./internal/recording ./internal/streaming
+        run: go test -race -count=1 -v -run 'FFmpeg|MPEGTS' ./internal/pcmts ./internal/recording ./internal/streaming
 
   dante-windows:
     name: Dante (windows native)
@@ -105,7 +105,7 @@ jobs:
         env:
           CGO_ENABLED: '1'
           REQUIRE_FFMPEG: '1'
-        run: go test -race -count=1 -v -run 'FFmpeg|MPEGTS' ./internal/streaming
+        run: go test -race -count=1 -v -run 'FFmpeg|MPEGTS' ./internal/pcmts ./internal/streaming
 
   frontend:
     name: Frontend

@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
+	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 // heldWriter holds its writes until release closes, like an unresponsive share.
@@ -98,7 +100,7 @@ func TestEncoderLifecycle(t *testing.T) {
 			if tt.stdout {
 				w = nil
 			}
-			e, _ := StartEncoder(context.Background(), w)
+			e, _ := StartEncoder(context.Background(), w, types.CodecPCM, 0)
 			tt.run(t, e, out)
 			if err := e.Wait(); !errors.Is(err, tt.wantErr) || !errors.Is(context.Cause(e.Context()), tt.cause) {
 				t.Fatalf("Wait() = %v, Context cause %v; want %v, %v", err, context.Cause(e.Context()), tt.wantErr, tt.cause)
@@ -111,5 +113,37 @@ func TestEncoderLifecycle(t *testing.T) {
 				t.Fatalf("output = %d bytes, want the %d-byte muxer output", out.Len(), len(tt.wantOut))
 			}
 		})
+	}
+}
+
+type failingMuxer struct {
+	s302mMuxer
+	panics bool
+}
+
+var errCodec = errors.New("codec failed")
+
+func (m *failingMuxer) AppendBlocks(dst, _ []byte) ([]byte, error) {
+	if m.panics {
+		panic(errCodec)
+	}
+	return append(dst, "done"...), errCodec
+}
+
+// A codec failure fails only its own run, like a crashed FFmpeg, after the
+// output it finished.
+func TestEncoderCodecFailureFailsTheRun(t *testing.T) {
+	t.Parallel()
+	for _, panics := range []bool{false, true} {
+		e := start(context.Background(), nil, &failingMuxer{panics: panics})
+		got := make(chan []byte, 1)
+		go func() { b, _ := io.ReadAll(e.Stdout()); got <- b }()
+		_, _ = e.WriteStdin(make([]byte, BlockBytes))
+		if err := e.Wait(); err == nil || !strings.Contains(err.Error(), errCodec.Error()) {
+			t.Fatalf("panics=%t: Wait() = %v, want the codec failure", panics, err)
+		}
+		if want := map[bool]string{false: "done", true: ""}[panics]; string(<-got) != want {
+			t.Fatalf("panics=%t: stdout lacks the finished output %q", panics, want)
+		}
 	}
 }

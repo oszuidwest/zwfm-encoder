@@ -98,10 +98,16 @@ func TestPCMRecordingWritesEachBlockBeforeTheNext(t *testing.T) {
 	assertRecordedCapture(t, file, want)
 }
 
-func TestPCMRecordingWithoutInputAudioIsDiscarded(t *testing.T) {
-	for _, silenceFilled := range []bool{false, true} {
-		t.Run("silenceFilled="+strconv.FormatBool(silenceFilled), func(t *testing.T) {
-			r := pcmRecorder(t, "pcm-empty", types.RecordingOnDemand)
+func TestInProcessRecordingWithoutInputAudioIsDiscarded(t *testing.T) {
+	for _, tc := range []struct {
+		codec         types.Codec
+		silenceFilled bool
+	}{{types.CodecPCM, false}, {types.CodecPCM, true}, {types.CodecOpus, false}, {types.CodecOpus, true}} {
+		silenceFilled := tc.silenceFilled
+		t.Run(string(tc.codec)+"/silenceFilled="+strconv.FormatBool(silenceFilled), func(t *testing.T) {
+			r := map[types.Codec]func(*testing.T, string, types.RecordingMode) *GenericRecorder{
+				types.CodecPCM: pcmRecorder, types.CodecOpus: opusRecorder,
+			}[tc.codec](t, "empty", types.RecordingOnDemand)
 			file := startCaptureTestRecorder(t, r)
 			if silenceFilled && !WaitFor(5*time.Second, func() bool {
 				info, err := os.Stat(file)

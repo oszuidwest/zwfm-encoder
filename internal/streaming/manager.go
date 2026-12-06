@@ -389,7 +389,7 @@ func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) 
 
 func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (ffmpeg.Process, error) {
 	if stream.Codec.EncodesInProcess() {
-		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil))
+		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil, stream.Codec, stream.Bitrate))
 	}
 	return ffmpeg.AsProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildPipeArgs(stream)))
 }

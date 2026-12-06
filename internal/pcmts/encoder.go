@@ -6,21 +6,42 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
+	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 // ErrKilled is the cause [Encoder.Kill] ends a run with.
-var ErrKilled = errors.New("pcm encoder killed")
+var ErrKilled = errors.New("encoder killed")
+
+// muxer encodes s16le stereo PCM, given in whole blocks, as MPEG-TS.
+type muxer interface {
+	AppendBlocks(dst, pcm []byte) ([]byte, error)
+	// AppendEnd ends the stream at EOF, also for an empty tail; the tail is
+	// shorter than a block.
+	AppendEnd(dst, tail []byte) ([]byte, error)
+}
+
+type s302mMuxer struct{ Muxer }
+
+func (m *s302mMuxer) AppendBlocks(dst, pcm []byte) ([]byte, error) {
+	return m.AppendBlock(dst, pcm), nil
+}
+
+func (m *s302mMuxer) AppendEnd(dst, tail []byte) ([]byte, error) {
+	return m.AppendBlock(dst, tail), nil
+}
 
 // readBytes is one 100 ms capture chunk, so a chunk usually costs one write.
 const readBytes = 10 * BlockBytes
 
-// Encoder muxes the PCM written to its stdin and writes each block to out as
-// soon as it is complete, with the lifecycle of an FFmpeg process. The run's
-// own end leaves Context alone, so a later Cancel still sets the cause.
+// Encoder encodes the PCM written to its stdin and writes the transport stream
+// that each read completes to out, with the lifecycle of an FFmpeg process. The run's own end leaves Context alone, so a later Cancel still
+// sets the cause.
 type Encoder struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
@@ -34,13 +55,31 @@ type Encoder struct {
 	err  error
 }
 
-// StartEncoder starts a run that ends with ctx, unless ctx has already ended,
-// like exec.CommandContext. It never closes out; with a nil out, the run
-// writes to [Encoder.Stdout] instead.
-func StartEncoder(ctx context.Context, out io.Writer) (*Encoder, error) {
+// StartEncoder starts a run that encodes PCM as codec, SMPTE 302M or Opus at
+// kbit kbit/s (0 for the default), and ends with ctx, unless ctx has already
+// ended, like exec.CommandContext. It never closes out; with a nil
+// out, the run writes to [Encoder.Stdout] instead.
+func StartEncoder(ctx context.Context, out io.Writer, codec types.Codec, kbit int) (*Encoder, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("start pcm encoder: %w", err)
+		return nil, fmt.Errorf("start %s encoder: %w", codec, err)
 	}
+	var mux muxer
+	switch codec {
+	case types.CodecPCM:
+		mux = &s302mMuxer{}
+	case types.CodecOpus:
+		m, err := NewOpusMuxer(cmp.Or(kbit, codec.DefaultBitrate()))
+		if err != nil {
+			return nil, fmt.Errorf("start opus encoder: %w", err)
+		}
+		mux = m
+	default:
+		return nil, fmt.Errorf("start encoder: codec %q is not encoded in process", codec)
+	}
+	return start(ctx, out, mux), nil
+}
+
+func start(ctx context.Context, out io.Writer, mux muxer) *Encoder {
 	ctx, cancel := context.WithCancelCause(ctx)
 	e := &Encoder{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	e.stdinR, e.stdinW = io.Pipe()
@@ -53,17 +92,27 @@ func StartEncoder(ctx context.Context, out io.Writer) (*Encoder, error) {
 	// Cancel and Kill end a pending WriteStdin, and a write nobody reads.
 	stop := context.AfterFunc(ctx, func() { end(context.Cause(ctx)) })
 	go func() {
-		e.err = e.encode(out)
+		e.err = e.encodeRecovered(mux, out)
 		stop()
 		end(e.err) // reject later writes
 		close(e.done)
 	}()
-	return e, nil
+	return e
 }
 
-// encode writes whole blocks as they arrive and the tail as a short block at EOF.
-func (e *Encoder) encode(out io.Writer) error {
-	mux := NewMuxer()
+// encodeRecovered turns a panic in the codec into a failed run, as a crash
+// of FFmpeg would be, so it does not take down the other streams.
+func (e *Encoder) encodeRecovered(mux muxer, out io.Writer) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("in-process encoder panicked", "panic", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("encoder panicked: %v", r)
+		}
+	}()
+	return e.encode(mux, out)
+}
+
+func (e *Encoder) encode(mux muxer, out io.Writer) error {
 	buf := make([]byte, readBytes)
 	var ts []byte
 	pending := 0
@@ -71,16 +120,21 @@ func (e *Encoder) encode(out io.Writer) error {
 		n, readErr := e.stdinR.Read(buf[pending:])
 		pending += n
 		whole := pending - pending%BlockBytes
-		if errors.Is(readErr, io.EOF) {
+		var muxErr error
+		if ts, muxErr = mux.AppendBlocks(ts[:0], buf[:whole]); muxErr == nil && errors.Is(readErr, io.EOF) {
+			ts, muxErr = mux.AppendEnd(ts, buf[whole:pending])
 			whole = pending
 		}
-		if ts = mux.AppendBlock(ts[:0], buf[:whole]); len(ts) > 0 {
+		if len(ts) > 0 {
 			if _, err := out.Write(ts); err != nil {
 				if e.stdout != nil { // a closed pipe carries the cancel cause
 					return cmp.Or(context.Cause(e.ctx), err)
 				}
 				return errors.Join(context.Cause(e.ctx), fmt.Errorf("write output: %w", err))
 			}
+		}
+		if muxErr != nil {
+			return muxErr
 		}
 		pending = copy(buf, buf[whole:pending])
 		if readErr != nil {

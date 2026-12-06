@@ -403,7 +403,7 @@ func TestSRTCallerLoopback(t *testing.T) {
 		return readingConn{conn, reading}, err
 	}
 	c, err := startSRTCaller(context.Background(), stream, dial, func(ctx context.Context) (ffmpeg.Process, error) {
-		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil))
+		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil, types.CodecPCM, 0))
 	})
 	if err != nil {
 		t.Fatal(err)
