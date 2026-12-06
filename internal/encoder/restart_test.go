@@ -356,13 +356,18 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 		return !slices.ContainsFunc(fed, func(pcm []byte) bool { return !bytes.Contains(data, pcm) })
 	}
 	if codec == types.CodecPCM {
+		// A pause past the recorder's silence gap fills silence, after which no
+		// exact file exists; the writer logs that fill before the next PCM.
+		fills := &countingLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "filled an input gap with silence"}
+		previous := slog.Default()
+		slog.SetDefault(slog.New(fills))
+		t.Cleanup(func() { slog.SetDefault(previous) })
 		holds = func(data []byte, fed [][]byte) bool {
-			pcm := bytes.Join(fed, nil)
-			want := pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes])
-			if len(data) > len(want) { // a pause past silenceGap filled silence; no exact file to compare
+			if fills.count.Load() > 0 {
 				t.Skip("a slow restart let the recorder fill silence")
 			}
-			return bytes.Equal(data, want)
+			pcm := bytes.Join(fed, nil)
+			return bytes.Equal(data, pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes]))
 		}
 	} else {
 		if runtime.GOOS == "windows" {
