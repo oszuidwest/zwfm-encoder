@@ -1669,23 +1669,28 @@ func TestHandleAPISettingsClearHiddenValueConflictsWithNewValue(t *testing.T) {
 // listAudioDevice makes id the only device a settings save may choose.
 func listAudioDevice(t *testing.T, id string) {
 	t.Helper()
-	listAudioDevices = func() []audio.Device { return []audio.Device{{ID: id}} }
+	listAudioDevices = func() ([]audio.Device, error) { return []audio.Device{{ID: id}}, nil }
 	t.Cleanup(func() { listAudioDevices = audio.RefreshDevices })
 }
 
 func TestHandleAPISettingsOnlyAcceptsListedNewAudioInput(t *testing.T) {
 	// Keep this test serial: the injected device list is package-wide.
-	listAudioDevice(t, "default:CARD=listed")
+	var listErr error
+	listAudioDevices = func() ([]audio.Device, error) { return []audio.Device{{ID: "default:CARD=listed"}}, listErr }
+	t.Cleanup(func() { listAudioDevices = audio.RefreshDevices })
 	tests := []struct {
 		name, saved, posted string
+		listErr             error
 		wantStatus          int
 	}{
 		{name: "new unlisted input", saved: "default:CARD=listed", posted: `file:"|id"`, wantStatus: http.StatusBadRequest},
 		{name: "new listed input", saved: "dante://tx/L/R", posted: "default:CARD=listed", wantStatus: http.StatusNoContent},
 		{name: "unchanged unlisted input", saved: "dante://tx/L/R", posted: "dante://tx/L/R", wantStatus: http.StatusNoContent},
+		{name: "no current list", saved: "dante://tx/L/R", posted: "default:CARD=listed", listErr: audio.ErrDeviceListTimeout, wantStatus: http.StatusServiceUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			listErr = tt.listErr
 			s := seededServer(t, &config.SettingsUpdate{AudioInput: tt.saved})
 			update := validBaselineSettings(s.config)
 			update.AudioInput = tt.posted

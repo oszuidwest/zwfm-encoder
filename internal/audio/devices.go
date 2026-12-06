@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"errors"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -35,18 +36,27 @@ func SetFFmpegPath(path string) {
 	listFFmpegPath = path
 }
 
-// Devices returns available audio inputs, cached for devicesCacheTTL.
-func Devices() []Device { return devices(false) }
+// ErrDeviceListTimeout means the platform device list did not finish within
+// listTimeout, so a refresh has no current list to offer.
+var ErrDeviceListTimeout = errors.New("listing audio devices did not finish in time; try again")
 
-// RefreshDevices bypasses and refills the device cache.
-func RefreshDevices() []Device { return devices(true) }
+// Devices returns available audio inputs, cached for devicesCacheTTL; after a
+// list timeout it returns the cache.
+func Devices() []Device {
+	d, _ := devices(false)
+	return d
+}
+
+// RefreshDevices bypasses and refills the device cache. It never returns the
+// old cache: a caller that decides from the list needs a current one.
+func RefreshDevices() ([]Device, error) { return devices(true) }
 
 // devices waits up to listTimeout for a list and returns the cache.
-func devices(refresh bool) []Device {
+func devices(refresh bool) ([]Device, error) {
 	devicesMu.Lock()
 	if !refresh && devicesCached != nil && time.Since(devicesCachedAt) < devicesCacheTTL {
 		defer devicesMu.Unlock()
-		return devicesCached
+		return devicesCached, nil
 	}
 	if listing == nil {
 		listing = make(chan struct{})
@@ -58,10 +68,13 @@ func devices(refresh bool) []Device {
 	case <-done:
 	case <-time.After(listTimeout):
 		slog.Warn("listing audio devices did not finish in time", "timeout", listTimeout)
+		if refresh {
+			return nil, ErrDeviceListTimeout
+		}
 	}
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
-	return devicesCached
+	return devicesCached, nil
 }
 
 func list(done chan struct{}, ffmpegPath string) {

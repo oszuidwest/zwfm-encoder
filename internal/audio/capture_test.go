@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -37,16 +38,19 @@ func TestDevicesBoundsAHungList(t *testing.T) {
 		withCachedDevices(t, []Device{{ID: "cached"}})
 
 		for range 2 {
-			if got := RefreshDevices(); len(got) != 1 || got[0].ID != "cached" {
-				t.Fatalf("RefreshDevices() = %+v while the list hangs, want the cache", got)
+			if got, err := RefreshDevices(); got != nil || !errors.Is(err, ErrDeviceListTimeout) {
+				t.Fatalf("RefreshDevices() = %+v, %v while the list hangs; want no list and the timeout", got, err)
 			}
+		}
+		if got := Devices(); len(got) != 1 || got[0].ID != "cached" {
+			t.Fatalf("Devices() = %+v while the list hangs, want the cache", got)
 		}
 		if n := lists.Load(); n != 1 {
 			t.Fatalf("%d lists started, want one while it hangs", n)
 		}
 		releaseList()
-		if got := RefreshDevices(); len(got) != 1 || got[0].ID != "listed" {
-			t.Fatalf("RefreshDevices() = %+v, want the finished list", got)
+		if got, err := RefreshDevices(); err != nil || len(got) != 1 || got[0].ID != "listed" {
+			t.Fatalf("RefreshDevices() = %+v, %v; want the finished list", got, err)
 		}
 	})
 }

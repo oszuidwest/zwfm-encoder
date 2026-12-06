@@ -249,10 +249,9 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 		if err := e.Start(); err != nil {
 			t.Fatalf("Start() error = %v", err)
 		}
-		waitForCondition(t, 10*time.Second, "hung open retried", func() bool { return opener.attempts.Load() >= 3 })
-		if got := e.Status().LastError; got != "audio input did not open within 200ms" {
-			t.Fatalf("LastError = %q, want the open timeout", got)
-		}
+		waitForCondition(t, 10*time.Second, "hung open retried with the open timeout", func() bool {
+			return opener.attempts.Load() >= 3 && e.Status().LastError == "audio input did not open within 200ms"
+		})
 		if got := countEvents(t, e, logPath, eventlog.InputLost); got != 1 {
 			t.Fatalf("input_lost events = %d, want 1", got)
 		}
