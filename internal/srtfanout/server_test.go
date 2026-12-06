@@ -220,6 +220,18 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 		t.Fatalf("ClientCount() = %d, want 0", got)
 	}
 }
+func TestAddSubscriberEnforcesMaxClients(t *testing.T) {
+	t.Parallel()
+	server, err := NewServer(Config{Port: 9000, MaxClients: 1, Logger: testLogger()})
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	for i, want := range []bool{true, false} {
+		if got := server.addSubscriber(&subscriber{conn: newFakeConn()}); got != want {
+			t.Fatalf("addSubscriber() #%d = %t, want %t", i+1, got, want)
+		}
+	}
+}
 func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
 	port := testnet.FreeUDPPort(t)
 	server, err := NewServer(Config{
