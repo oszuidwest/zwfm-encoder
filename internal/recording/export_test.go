@@ -334,10 +334,3 @@ func (o *outbox) saveDestination(id string, d S3Config) error {
 	defer o.destMu.Unlock()
 	return o.saveDestinationLocked(id, d)
 }
-
-// IsRunning reports whether recorder management is active.
-func (m *Manager) IsRunning() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.running
-}
