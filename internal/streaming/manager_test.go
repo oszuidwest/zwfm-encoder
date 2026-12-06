@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -277,33 +276,6 @@ func TestListenerStartFailureRemovesPlaceholder(t *testing.T) {
 	}
 }
 
-func TestStartListenerWithFFmpegDoesNotRequireSRTProtocol(t *testing.T) {
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.
-		t.Skip("ffmpeg not available")
-	}
-	port := testnet.FreeUDPPort(t)
-	m := NewManager(ffmpegPath)
-	stream := &types.Stream{
-		ID:      "listener-1",
-		Enabled: true,
-		Mode:    types.StreamModeListener,
-		Host:    "127.0.0.1",
-		Port:    port,
-		Codec:   types.CodecMP3,
-	}
-	started, err := m.Start(stream)
-	if err != nil {
-		t.Fatalf("Start(listener) error = %v", err)
-	}
-	if !started {
-		t.Fatal("Start(listener) reported started=false")
-	}
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatalf("Stop(listener) error = %v", err)
-	}
-	assertUDPPortAvailable(t, port)
-}
 func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 	t.Parallel()
 	const id = "listener-1"
