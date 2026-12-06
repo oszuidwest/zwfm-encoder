@@ -753,12 +753,11 @@ func (e *Encoder) startStream(streamID string, runID uint64) error {
 	}
 
 	started, err := e.streamManager.StartIfActive(stream, active)
-	if err != nil {
-		return fmt.Errorf("failed to start stream: %w", err)
-	}
-
 	if started {
 		go e.streamManager.MonitorAndRetry(streamID, e, stopChan)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to start stream: %w", err)
 	}
 
 	return nil

@@ -199,7 +199,9 @@ func (m *Manager) runWriter(streamID string, s *Stream) {
 	}
 }
 
-// Start launches a stream and reports whether it created a process.
+// Start launches a stream and reports whether it created a process, or a caller
+// entry kept in error for retry because its encoder failed to start; the latter
+// comes with that error.
 //
 // The returned bool is false with a nil error when another path already owns the
 // stream or removed it during startup. Callers use it to avoid duplicate retry
@@ -221,9 +223,10 @@ func (m *Manager) StartIfActive(stream *types.Stream, active func() bool) (bool,
 	return started != nil, err
 }
 
-// start launches stream and returns the running entry, or nil when it did not
-// create one. A non-nil expected restricts the launch to replacing that exact
-// entry, so a retry monitor cannot revive a stream that Stop already removed.
+// start launches stream and returns the running entry, or the caller entry kept
+// in error when its encoder failed to start, or nil when it did not create one.
+// A non-nil expected restricts the launch to replacing that exact entry, so a
+// retry monitor cannot revive a stream that Stop already removed.
 func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bool) (*Stream, error) {
 	placeholder, ctx, err := m.claimStream(stream, stream.ModeOrDefault(), expected, active)
 	if placeholder == nil {
@@ -315,12 +318,20 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 
 	result, err := m.startCallerProcess(ctx, stream)
 	if err != nil {
+		// Keep the claim as a failed run, so the retry monitor backs off and retries it.
 		m.mu.Lock()
-		if m.streams[stream.ID] == placeholder {
-			delete(m.streams, stream.ID)
+		owned := m.streams[stream.ID] == placeholder
+		if owned {
+			placeholder.state, placeholder.lastError = types.ProcessError, err.Error()
+			placeholder.retryCount++
+			backoff.Next()
 		}
 		m.mu.Unlock()
-		return nil, err
+		if !owned {
+			return nil, err
+		}
+		m.emitEventWithMode(stream.ID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0, 0)
+		return placeholder, err
 	}
 
 	s := &Stream{
@@ -1052,19 +1063,22 @@ func (m *Manager) MonitorAndRetry(streamID string, ctx StreamContext, stopChan <
 			m.monitorListenerEncoder(streamID, owned, ctx, stopChan)
 			return
 		}
-		if owned.result == nil || owned.backoff == nil {
+		if owned.backoff == nil {
 			return
 		}
-		result, backoff, mode := owned.result, owned.backoff, owned.mode
+		backoff, mode := owned.backoff, owned.mode
 
-		startTime := time.Now()
-		err := result.Wait()
-		runDuration := time.Since(startTime)
+		// An entry without a process failed to start and is already in error.
+		if result := owned.result; result != nil {
+			startTime := time.Now()
+			err := result.Wait()
+			runDuration := time.Since(startTime)
 
-		if !m.markExited(streamID, owned) {
-			return
+			if !m.markExited(streamID, owned) {
+				return
+			}
+			m.handleStreamExit(streamID, result, backoff, mode, err, runDuration)
 		}
-		m.handleStreamExit(streamID, result, backoff, mode, err, runDuration)
 
 		cfg, reason := m.shouldContinueRetry(streamID, owned, ctx)
 		if cfg == nil {
@@ -1103,8 +1117,6 @@ func (m *Manager) MonitorAndRetry(streamID string, ctx StreamContext, stopChan <
 		next, err := m.start(cfg, owned, ctx.IsRunning)
 		if err != nil {
 			slog.Error("failed to restart stream", "stream_id", streamID, "error", err)
-			m.removeIfOwned(streamID, owned)
-			return
 		}
 		if next == nil {
 			// Stopped during restart, the source ended, or the new owner

@@ -423,3 +423,32 @@ func fakeFFmpegProcess(t *testing.T, path, marker string) *os.Process {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestStreamThatFailsToStartIsRetried(t *testing.T) {
+	e := newSourceLifecycleTestEncoder(t)
+	t.Cleanup(e.alertOrchestrator.Close)
+	e.streamManager = streaming.NewManager(filepath.Join(t.TempDir(), "missing-ffmpeg"))
+	retrying := make(chan struct{}, 1)
+	e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _, _ int) {
+		if event == "stream_retry" {
+			select {
+			case retrying <- struct{}{}:
+			default:
+			}
+		}
+	}, nil)
+	e.config.Streaming.Streams = []types.Stream{{ID: "s1", Enabled: true, Host: "127.0.0.1", Port: 9000, Codec: types.CodecMP3, Bitrate: 192}}
+	e.mu.Lock()
+	e.state, e.sourceRunID = types.StateRunning, 1
+	e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
+	e.mu.Unlock()
+
+	if err := e.StartStream("s1"); err == nil {
+		t.Fatal("StartStream reported success without an FFmpeg binary")
+	}
+	select {
+	case <-retrying:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream that failed to start got no retry")
+	}
+}

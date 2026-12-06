@@ -3,6 +3,7 @@ package streaming
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -16,6 +17,8 @@ import (
 func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := NewManager("/nonexistent/ffmpeg-test")
+		var events []string
+		m.SetEventCallback(func(_, _, _, event, _, _ string, _, _ int) { events = append(events, event) }, nil)
 		cfg := validStream()
 		old := &Stream{state: types.ProcessError, audioCh: make(chan []byte)}
 		old.writerWg.Add(1)
@@ -31,8 +34,8 @@ func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatalf("resumed startup = %v, want a cancelled claim reported like a lost one", err)
 		}
-		if len(m.Statuses(func(string) *types.Stream { return cfg })) != 0 {
-			t.Fatal("canceled startup published a late stream")
+		if len(m.Statuses(func(string) *types.Stream { return cfg })) != 0 || !slices.Equal(events, []string{"stream_stopped"}) {
+			t.Fatalf("canceled startup published a late stream or events %q", events)
 		}
 	})
 }
