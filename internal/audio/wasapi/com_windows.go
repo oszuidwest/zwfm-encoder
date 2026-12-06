@@ -76,8 +76,6 @@ var hresultNames = map[uint32]string{
 	0x8007000E: "E_OUTOFMEMORY",
 }
 
-var errDeviceInvalidated = errors.New("audio device removed or disabled")
-
 type hresultError struct {
 	op string
 	hr uint32
@@ -88,10 +86,6 @@ func (e *hresultError) Error() string {
 		return fmt.Sprintf("%s: %s (0x%08X)", e.op, name, e.hr)
 	}
 	return fmt.Sprintf("%s: HRESULT 0x%08X", e.op, e.hr)
-}
-
-func (e *hresultError) Is(target error) bool {
-	return target == errDeviceInvalidated && (e.hr == 0x88890004 || e.hr == 0x88890026)
 }
 
 func check(op string, r uintptr) error {
