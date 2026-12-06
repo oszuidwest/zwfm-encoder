@@ -965,12 +965,12 @@ func seededSensitiveServer(t *testing.T) sensitiveFixture {
 		t.Fatalf("SetRecordingAPIKey() error = %v", err)
 	}
 	stream := &types.Stream{
-		Host:       "stream.example.com",
-		Port:       9000,
-		Password:   fixture.streamPassword,
-		StreamID:   "studio",
-		Codec:      types.CodecMP3,
-		Bitrate:    128,
+		Host:     "stream.example.com",
+		Port:     9000,
+		Password: fixture.streamPassword,
+		StreamID: "studio",
+		Codec:    types.CodecMP3,
+		Bitrate:  128,
 	}
 	if err := s.config.AddStream(stream); err != nil {
 		t.Fatalf("AddStream() error = %v", err)
