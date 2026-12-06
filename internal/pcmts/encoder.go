@@ -1,6 +1,7 @@
 package pcmts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -75,8 +76,8 @@ func (e *Encoder) encode(out io.Writer) error {
 		}
 		if ts = mux.AppendBlock(ts[:0], buf[:whole]); len(ts) > 0 {
 			if _, err := out.Write(ts); err != nil {
-				if e.stdout != nil { // only Cancel and Kill close it
-					return context.Cause(e.ctx)
+				if e.stdout != nil { // a closed pipe carries the cancel cause
+					return cmp.Or(context.Cause(e.ctx), err)
 				}
 				return errors.Join(context.Cause(e.ctx), fmt.Errorf("write output: %w", err))
 			}

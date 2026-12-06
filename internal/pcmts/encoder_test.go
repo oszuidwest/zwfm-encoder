@@ -54,6 +54,15 @@ func TestEncoderLifecycle(t *testing.T) {
 				t.Fatalf("WriteStdin() after CloseStdin = %v, want ErrStdinClosed", err)
 			}
 		}, nil, nil, NewMuxer().AppendBlock(nil, pcm)},
+		{"close stdin writes the tail to stdout", true, func(t *testing.T, e *Encoder, _ *heldWriter) {
+			got := make(chan []byte, 1)
+			go func() { b, _ := io.ReadAll(e.Stdout()); got <- b }()
+			_, _ = e.WriteStdin(tail)
+			e.CloseStdin()
+			if b := <-got; !bytes.Equal(b, NewMuxer().AppendBlock(nil, tail)) {
+				t.Fatalf("stdout = %d bytes, want the muxed tail", len(b))
+			}
+		}, nil, nil, nil},
 		{"cancel ends a pending WriteStdin and an unread stdout", true, func(t *testing.T, e *Encoder, _ *heldWriter) {
 			written := make(chan error, 1)
 			go func() { _, err := e.WriteStdin(make([]byte, 2*readBytes)); written <- err }()

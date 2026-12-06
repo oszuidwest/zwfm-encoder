@@ -28,8 +28,9 @@ var errStoppedByUser = errors.New("stopped by user")
 // At ~100ms per chunk, 5 chunks provides ~500ms of buffer.
 const audioBufferSize = 5
 
-// encoderStdoutBufferSize fits a PCM block's transport stream (at most 3008 bytes) in one io.Pipe read.
-const encoderStdoutBufferSize = 4 * 1024
+// encoderStdoutBufferSize is whole TS packets, so reads of the PCM encoder's
+// packet-aligned io.Pipe writes never end inside a packet.
+const encoderStdoutBufferSize = 22 * pcmts.PacketSize
 
 // Variables so lifecycle tests can shorten escalation without changing production defaults.
 var (

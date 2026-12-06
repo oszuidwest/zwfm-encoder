@@ -319,8 +319,10 @@ func TestSRTCallerEnds(t *testing.T) {
 			if cause := context.Cause(c.Context()); !errors.Is(cause, tc.wantCause) {
 				t.Fatalf("context cause = %v, want %v: a failure must not read as a Stop", cause, tc.wantCause)
 			}
-			if enc.killed.Load() != tc.wantKill {
-				t.Fatalf("encoder killed = %t, want %t", enc.killed.Load(), tc.wantKill)
+			if tc.wantKill {
+				waitUntil(t, "the encoder killed", enc.killed.Load) // the hangup path kills after it fails the run
+			} else if enc.killed.Load() {
+				t.Fatal("encoder killed, want it left running")
 			}
 			if got := c.Stderr() != ""; got != tc.wantStderr {
 				t.Fatalf("Stderr() = %q; want the encoder's only when it explains the error", c.Stderr())
