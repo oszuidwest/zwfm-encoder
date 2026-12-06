@@ -472,6 +472,9 @@ func (m *Manager) startListenerEncoderRun(
 		_ = result.Wait()
 		return fmt.Errorf("listener encoder stdout pipe unavailable")
 	}
+	// Killing a launcher such as a Chocolatey shim leaves FFmpeg running with
+	// the pipes; stdin EOF ends it.
+	context.AfterFunc(result.Context(), result.CloseStdin)
 
 	run := &encoderRun{
 		result:     result,
