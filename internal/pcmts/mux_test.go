@@ -12,6 +12,7 @@ import (
 type pes struct {
 	pts, pcr uint64
 	payload  []byte
+	tables   bool // a PAT comes two packets before it
 }
 
 func demux(t *testing.T, ts []byte) (pesList []pes, patAt []int) {
@@ -50,7 +51,8 @@ func demux(t *testing.T, ts []byte) (pesList []pes, patAt []int) {
 		default:
 			stuffed = len(af) > 7
 			pcr := uint64(af[1])<<25 | uint64(af[2])<<17 | uint64(af[3])<<9 | uint64(af[4])<<1 | uint64(af[5]>>7)
-			pesList = append(pesList, pes{pcr: pcr, payload: bytes.Clone(body)})
+			tables := len(patAt) > 0 && patAt[len(patAt)-1] == i-2
+			pesList = append(pesList, pes{pcr: pcr, payload: bytes.Clone(body), tables: tables})
 		}
 	}
 	parsePESHeaders(t, pesList)

@@ -173,14 +173,14 @@ func (r *GenericRecorder) reserveOutput(job *prepareJob) (*recordingOutput, erro
 	return output, err
 }
 
-// pcmRecordingSink lets tests fail or hold the in-process encoder's file writes.
-var pcmRecordingSink = func(f *os.File) io.Writer { return f }
+// inProcessRecordingSink lets tests fail or hold the in-process encoder's file writes.
+var inProcessRecordingSink = func(f *os.File) io.Writer { return f }
 
 // startEncoder writes PCM and Opus through the reserved descriptor, which
 // recordingOutput closes after Wait; FFmpeg reopens the path.
 func (r *GenericRecorder) startEncoder(cfg *types.Recorder, file *os.File) (ffmpeg.Process, error) {
 	if cfg.Codec.EncodesInProcess() {
-		return ffmpeg.AsProcess(pcmts.StartEncoder(context.Background(), pcmRecordingSink(file), cfg.Codec, cfg.Bitrate))
+		return ffmpeg.AsProcess(pcmts.StartEncoder(context.Background(), inProcessRecordingSink(file), cfg.Codec, cfg.Bitrate))
 	}
 	return ffmpeg.AsProcess(ffmpeg.StartProcess(r.ffmpegPath, encoderArgs(cfg, file.Name())))
 }

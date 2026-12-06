@@ -40,8 +40,9 @@ func (m *s302mMuxer) AppendEnd(dst, tail []byte) ([]byte, error) {
 const readBytes = 10 * BlockBytes
 
 // Encoder encodes the PCM written to its stdin and writes the transport stream
-// that each read completes to out, with the lifecycle of an FFmpeg process. The run's own end leaves Context alone, so a later Cancel still
-// sets the cause.
+// that each read completes to out, with the lifecycle of an FFmpeg process.
+// The run's own end leaves Context alone, so a later Cancel still sets the
+// cause.
 type Encoder struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
@@ -57,8 +58,8 @@ type Encoder struct {
 
 // StartEncoder starts a run that encodes PCM as codec, SMPTE 302M or Opus at
 // kbit kbit/s (0 for the default), and ends with ctx, unless ctx has already
-// ended, like exec.CommandContext. It never closes out; with a nil
-// out, the run writes to [Encoder.Stdout] instead.
+// ended, like exec.CommandContext. It never closes out; with a nil out, the
+// run writes to [Encoder.Stdout] instead.
 func StartEncoder(ctx context.Context, out io.Writer, codec types.Codec, kbit int) (*Encoder, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("start %s encoder: %w", codec, err)

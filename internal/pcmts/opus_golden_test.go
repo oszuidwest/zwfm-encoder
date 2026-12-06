@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"runtime"
-	"slices"
 	"testing"
 )
 
@@ -24,7 +23,7 @@ func TestOpusPacketsGolden(t *testing.T) {
 		t.Skipf("no golden packets for %s", runtime.GOARCH)
 	}
 	h := sha256.New()
-	for _, au := range slices.Concat(demuxAUs(t, encodeOpus(t, 128, testMusic(100*BlockFrames)))...) {
+	for _, au := range demuxAUs(t, encodeOpus(t, 128, testMusic(100*BlockFrames))) {
 		_ = binary.Write(h, binary.LittleEndian, uint32(len(au.packet))) //nolint:gosec // G115: small packets
 		h.Write(au.packet)
 	}

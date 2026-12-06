@@ -15,14 +15,6 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// opusRecorder has no FFmpeg, so only the in-process encoder can write.
-func opusRecorder(t *testing.T, id string, mode types.RecordingMode) *GenericRecorder {
-	t.Helper()
-	cfg := localOnDemandRecorder(t, id)
-	cfg.Codec, cfg.RecordingMode = types.CodecOpus, mode
-	return newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: filepath.Join(t.TempDir(), "no-ffmpeg")})
-}
-
 func opusEncodedAt(t *testing.T, kbit int, pcm []byte) []byte {
 	t.Helper()
 	m, err := pcmts.NewOpusMuxer(kbit)
@@ -95,7 +87,7 @@ func TestOpusRecordingDecodesWithFFmpeg(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := opusRecorder(t, "opus-golden", types.RecordingOnDemand)
+	r := inProcessRecorder(t, "opus-golden", types.CodecOpus, types.RecordingOnDemand)
 	file := startCaptureTestRecorder(t, r)
 	writeChunks(r, pcm[:100*pcmts.BlockBytes])
 	var interrupted []byte

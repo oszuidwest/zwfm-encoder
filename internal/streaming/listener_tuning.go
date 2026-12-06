@@ -17,8 +17,9 @@ const (
 	maxListenerQueueChunks = 256
 	// listenerLatencyPCM gives PCM retransmission time for its larger queue.
 	listenerLatencyPCM = time.Second
-	// opusChunkDuration is below the 83 ms an Opus read holds on average at
-	// 256 kbit/s, leaving room for VBR peaks.
+	// opusChunkDuration is below the audio a stdout read holds at 256 kbit/s,
+	// the highest Opus bitrate (83 ms on average, measured), leaving room for
+	// shorter reads during VBR peaks.
 	opusChunkDuration = 60 * time.Millisecond
 )
 

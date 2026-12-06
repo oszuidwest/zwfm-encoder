@@ -2,11 +2,9 @@ package pcmts
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -84,8 +82,7 @@ func TestOpusTSMatchesFFmpegMPEGTS(t *testing.T) {
 		t.Run(strconv.Itoa(kbit), func(t *testing.T) {
 			t.Parallel()
 			want := ffmpegOpusTS(t, ffmpegPath, kbit, pcm)
-			_, pesAUs, _ := demuxOpus(t, want)
-			aus := slices.Concat(pesAUs...)
+			aus := demuxAUs(t, want)
 			// FFmpeg encodes the lookahead and marks the padding with an end trim.
 			wantAUs := (frames + 312 + BlockFrames - 1) / BlockFrames
 			if len(aus) != wantAUs || aus[0].trimStart != 312 || aus[len(aus)-1].trimEnd != wantAUs*BlockFrames-frames-312 {
@@ -107,7 +104,7 @@ func TestOpusTSMatchesFFmpegMPEGTS(t *testing.T) {
 			}
 
 			// Logged only: identical packets depend on FFmpeg's libopus build.
-			ours := slices.Concat(demuxAUs(t, encodeOpus(t, kbit, pcm))...)
+			ours := demuxAUs(t, encodeOpus(t, kbit, pcm))
 			same := 0
 			for i := range min(len(ours), len(aus)) {
 				if bytes.Equal(ours[i].packet, aus[i].packet) {
@@ -117,12 +114,6 @@ func TestOpusTSMatchesFFmpegMPEGTS(t *testing.T) {
 			t.Logf("%d of %d packets are identical to FFmpeg's libopus", same, len(aus))
 		})
 	}
-}
-
-func demuxAUs(t *testing.T, ts []byte) [][]opusAU {
-	t.Helper()
-	_, aus, _ := demuxOpus(t, ts)
-	return aus
 }
 
 // snr returns the SNR in dB of decoded against the source, after skipping
@@ -147,18 +138,7 @@ func TestOpusEncoderDecodesLikeLibopusWithFFmpeg(t *testing.T) {
 	for _, kbit := range []int{64, 128, 256} {
 		t.Run(strconv.Itoa(kbit), func(t *testing.T) {
 			t.Parallel()
-			e, err := StartEncoder(context.Background(), nil, types.CodecOpus, kbit)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := make(chan []byte, 1)
-			go func() { b, _ := io.ReadAll(e.Stdout()); got <- b }()
-			_, _ = e.WriteStdin(pcm)
-			e.CloseStdin()
-			if err := e.Wait(); err != nil {
-				t.Fatal(err)
-			}
-			ours, theirs := <-got, ffmpegOpusTS(t, ffmpegPath, kbit, pcm)
+			ours, theirs := runOpusEncoder(t, kbit, pcm, len(pcm)), ffmpegOpusTS(t, ffmpegPath, kbit, pcm)
 
 			probe := func(ts []byte) map[string]any {
 				var probed struct {
@@ -188,7 +168,7 @@ func TestOpusEncoderDecodesLikeLibopusWithFFmpeg(t *testing.T) {
 			// libopus; 1 dB leaves room for other libopus versions.
 			// The bitrate must be the one asked for.
 			size := func(ts []byte) (n int) {
-				for _, au := range slices.Concat(demuxAUs(t, ts)...) {
+				for _, au := range demuxAUs(t, ts) {
 					n += len(au.packet)
 				}
 				return n

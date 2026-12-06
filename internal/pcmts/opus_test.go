@@ -53,9 +53,9 @@ func parseOpusAUs(t *testing.T, payload []byte) (aus []opusAU) {
 }
 
 // demuxOpus checks the tables and returns the PES packets and their AUs.
-func demuxOpus(t *testing.T, ts []byte) (pesList []pes, aus [][]opusAU, patAt []int) {
+func demuxOpus(t *testing.T, ts []byte) (pesList []pes, aus [][]opusAU) {
 	t.Helper()
-	pesList, patAt = demux(t, ts)
+	pesList, patAt := demux(t, ts)
 	for _, at := range patAt {
 		want := opusTables
 		cc := ts[at*PacketSize+3] & 0x0F
@@ -68,7 +68,14 @@ func demuxOpus(t *testing.T, ts []byte) (pesList []pes, aus [][]opusAU, patAt []
 	for _, p := range pesList {
 		aus = append(aus, parseOpusAUs(t, p.payload))
 	}
-	return pesList, aus, patAt
+	return pesList, aus
+}
+
+// demuxAUs returns the AUs of all PES packets in order.
+func demuxAUs(t *testing.T, ts []byte) []opusAU {
+	t.Helper()
+	_, aus := demuxOpus(t, ts)
+	return slices.Concat(aus...)
 }
 
 // testMusic is a deterministic signal with tones, beats and noise, so that
@@ -108,6 +115,28 @@ func encodeOpus(t *testing.T, kbit int, pcm []byte) []byte {
 	return ts
 }
 
+// runOpusEncoder writes pcm to an Encoder in chunks of the given size and
+// returns its output.
+func runOpusEncoder(t *testing.T, kbit int, pcm []byte, chunk int) []byte {
+	t.Helper()
+	e, err := StartEncoder(context.Background(), nil, types.CodecOpus, kbit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan []byte, 1)
+	go func() { b, _ := io.ReadAll(e.Stdout()); got <- b }()
+	for b := range slices.Chunk(pcm, chunk) {
+		if _, err := e.WriteStdin(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.CloseStdin()
+	if err := e.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	return <-got
+}
+
 func TestOpusControlHeaders(t *testing.T) {
 	t.Parallel()
 	pkt := func(n int) []byte { return bytes.Repeat([]byte{0xF4}, n) }
@@ -132,7 +161,7 @@ func TestOpusControlHeaders(t *testing.T) {
 			t.Parallel()
 			ts := opusTS{trimStart: tt.trimStart}
 			out := ts.flush(ts.appendAU(nil, pkt(tt.size), tt.trimEnd))
-			pesList, aus, _ := demuxOpus(t, out)
+			pesList, aus := demuxOpus(t, out)
 			if want := append(slices.Clone(tt.want), pkt(tt.size)...); len(pesList) != 1 || !bytes.Equal(pesList[0].payload, want) {
 				t.Fatalf("PES payload starts % x, want % x", pesList[0].payload[:min(len(tt.want)+2, len(pesList[0].payload))], tt.want)
 			}
@@ -150,18 +179,20 @@ func TestOpusControlHeaders(t *testing.T) {
 
 func TestOpusPESGrouping(t *testing.T) {
 	t.Parallel()
+	type au struct{ size, trimEnd int }
 	tests := []struct {
-		name     string
-		aus      uint64 // already muxed
-		sizes    []int
-		wantAUs  []int    // per PES
-		wantPTS  []uint64 // per PES
-		wantPATs []int    // PES indexes with tables
+		name      string
+		trimStart int    // of the opusTS
+		aus       uint64 // already muxed
+		in        []au
+		wantAUs   []int    // per PES
+		wantPTS   []uint64 // per PES
+		wantPATs  []int    // PES indexes with tables
 	}{
 		{
 			// The twelfth 10 ms frame starts a new PES.
 			name:     "120 ms limit",
-			sizes:    slices.Repeat([]int{100}, 25),
+			in:       slices.Repeat([]au{{100, 0}}, 25),
 			wantAUs:  []int{11, 11, 3},
 			wantPTS:  []uint64{126000, 135900, 145800},
 			wantPATs: []int{0, 1, 2},
@@ -169,7 +200,7 @@ func TestOpusPESGrouping(t *testing.T) {
 		{
 			// 5 x 586 bytes fill 2930 exactly; tables come again after 9000 ticks.
 			name:     "payload limit",
-			sizes:    slices.Repeat([]int{581}, 20),
+			in:       slices.Repeat([]au{{581, 0}}, 20),
 			wantAUs:  []int{5, 5, 5, 5},
 			wantPTS:  []uint64{126000, 130500, 135000, 139500},
 			wantPATs: []int{0, 2},
@@ -178,36 +209,68 @@ func TestOpusPESGrouping(t *testing.T) {
 			name: "33-bit wrap",
 			// 126000 + 9544231*900 = 2^33 - 692 ticks.
 			aus:      9544231,
-			sizes:    slices.Repeat([]int{100}, 12),
+			in:       slices.Repeat([]au{{100, 0}}, 12),
 			wantAUs:  []int{11, 1},
 			wantPTS:  []uint64{1<<33 - 692, 9900 - 692},
 			wantPATs: []int{0, 1},
+		},
+		{
+			// 253 + 2677 = 2930 bytes fit; one more byte does not.
+			name:     "payload exactly full",
+			in:       []au{{250, 0}, {2664, 0}},
+			wantAUs:  []int{2},
+			wantPTS:  []uint64{126000},
+			wantPATs: []int{0},
+		},
+		{
+			name:     "payload one over",
+			in:       []au{{250, 0}, {2665, 0}},
+			wantAUs:  []int{1, 1},
+			wantPTS:  []uint64{126000, 126900},
+			wantPATs: []int{0},
+		},
+		{
+			// The au_size bytes and both trims count toward the limit.
+			name:     "au_size bytes count",
+			in:       slices.Repeat([]au{{584, 0}}, 5),
+			wantAUs:  []int{4, 1},
+			wantPTS:  []uint64{126000, 129600},
+			wantPATs: []int{0},
+		},
+		{
+			name:     "end trim counts",
+			in:       []au{{250, 0}, {2663, 100}},
+			wantAUs:  []int{1, 1},
+			wantPTS:  []uint64{126000, 126900},
+			wantPATs: []int{0},
+		},
+		{
+			name:      "start trim counts",
+			trimStart: 312,
+			in:        []au{{248, 0}, {2665, 0}},
+			wantAUs:   []int{1, 1},
+			wantPTS:   []uint64{126000, 126900},
+			wantPATs:  []int{0},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			ts := opusTS{aus: tt.aus}
+			ts := opusTS{trimStart: tt.trimStart, aus: tt.aus}
 			var out []byte
-			for _, n := range tt.sizes {
-				out = ts.appendAU(out, bytes.Repeat([]byte{0xF4}, n), 0)
+			for _, a := range tt.in {
+				out = ts.appendAU(out, bytes.Repeat([]byte{0xF4}, a.size), a.trimEnd)
 			}
-			out = ts.flush(out)
-			pesList, aus, patAt := demuxOpus(t, out)
-			var gotAUs []int
+			pesList, aus := demuxOpus(t, ts.flush(out))
+			var gotAUs, gotPATs []int
 			var gotPTS []uint64
-			var gotPATs []int
 			for i, p := range pesList {
 				gotAUs, gotPTS = append(gotAUs, len(aus[i])), append(gotPTS, p.pts)
+				if p.tables {
+					gotPATs = append(gotPATs, i)
+				}
 				if wantPCR := (p.pts - 63000) & (1<<33 - 1); p.pcr != wantPCR {
 					t.Fatalf("PES %d PCR %d, want %d", i, p.pcr, wantPCR)
-				}
-			}
-			// PAT and PMT are the two packets right before a PES sent with tables.
-			starts := pesStarts(out)
-			for i, at := range starts {
-				if slices.Contains(patAt, at-2) {
-					gotPATs = append(gotPATs, i)
 				}
 			}
 			if !slices.Equal(gotAUs, tt.wantAUs) || !slices.Equal(gotPTS, tt.wantPTS) || !slices.Equal(gotPATs, tt.wantPATs) {
@@ -215,17 +278,6 @@ func TestOpusPESGrouping(t *testing.T) {
 			}
 		})
 	}
-}
-
-// pesStarts returns the packet indexes that start an audio PES.
-func pesStarts(ts []byte) (at []int) {
-	for i := 0; i*PacketSize < len(ts); i++ {
-		p := ts[i*PacketSize:]
-		if binary.BigEndian.Uint16(p[1:])&0x1FFF == audioPID && p[1]&0x40 != 0 {
-			at = append(at, i)
-		}
-	}
-	return at
 }
 
 func TestOpusMuxerEnd(t *testing.T) {
@@ -253,8 +305,7 @@ func TestOpusMuxerEnd(t *testing.T) {
 				}
 				return
 			}
-			_, pesAUs, _ := demuxOpus(t, ts)
-			aus := slices.Concat(pesAUs...)
+			aus := demuxAUs(t, ts)
 			if len(aus) != tt.wantAUs || aus[0].trimStart != 312 || aus[len(aus)-1].trimEnd != tt.wantTrim {
 				t.Fatalf("%d AUs, start trim %d, end trim %d; want %d, 312, %d",
 					len(aus), aus[0].trimStart, aus[len(aus)-1].trimEnd, tt.wantAUs, tt.wantTrim)
@@ -279,22 +330,8 @@ func TestOpusEncoderWritesMuxerOutput(t *testing.T) {
 	t.Parallel()
 	pcm := testMusic(37*BlockFrames + 11)
 	for kbit, want := range map[int]int{0: 128, 64: 64} {
-		e, err := StartEncoder(context.Background(), nil, types.CodecOpus, kbit)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := make(chan []byte, 1)
-		go func() { b, _ := io.ReadAll(e.Stdout()); got <- b }()
-		for chunk := range slices.Chunk(pcm, 3001) { // splits blocks and sample frames
-			if _, err := e.WriteStdin(chunk); err != nil {
-				t.Fatal(err)
-			}
-		}
-		e.CloseStdin()
-		if err := e.Wait(); err != nil {
-			t.Fatal(err)
-		}
-		if b := <-got; !bytes.Equal(b, encodeOpus(t, want, pcm)) {
+		// 3001-byte writes split blocks and sample frames.
+		if b := runOpusEncoder(t, kbit, pcm, 3001); !bytes.Equal(b, encodeOpus(t, want, pcm)) {
 			t.Fatalf("encoder at %d kbit/s wrote %d bytes, want the OpusMuxer's %d kbit/s output", kbit, len(b), want)
 		}
 	}
@@ -318,7 +355,7 @@ func TestOpusBitrateFollowsSetting(t *testing.T) {
 	t.Parallel()
 	for _, kbit := range []int{64, 128, 256} {
 		size, aus := 0, 0
-		for _, au := range slices.Concat(demuxAUs(t, encodeOpus(t, kbit, testMusic(300*BlockFrames)))...) {
+		for _, au := range demuxAUs(t, encodeOpus(t, kbit, testMusic(300*BlockFrames))) {
 			size, aus = size+len(au.packet), aus+1
 		}
 		if got := float64(size*8) / float64(aus*10); got < float64(kbit) || got > 1.25*float64(kbit) {
@@ -350,41 +387,5 @@ func TestOpusTablesAreFFmpegs(t *testing.T) {
 	}
 	if crc(opusTables[5:5+3+0x0D]) != 0 || crc(opusTables[PacketSize+5:PacketSize+5+3+0x1C]) != 0 {
 		t.Fatal("a table section has a bad CRC")
-	}
-}
-
-func TestOpusPESBoundaries(t *testing.T) {
-	t.Parallel()
-	type au struct{ size, trimEnd int }
-	tests := []struct {
-		name      string
-		trimStart int
-		aus       []au
-		wantAUs   []int
-	}{
-		// 253 + 2677 = 2930 bytes fit; one more byte does not.
-		{"payload exactly full", 0, []au{{250, 0}, {2664, 0}}, []int{2}},
-		{"payload one over", 0, []au{{250, 0}, {2665, 0}}, []int{1, 1}},
-		// The au_size bytes and both trims count toward the limit.
-		{"au_size bytes count", 0, slices.Repeat([]au{{584, 0}}, 5), []int{4, 1}},
-		{"end trim counts", 0, []au{{250, 0}, {2663, 100}}, []int{1, 1}},
-		{"start trim counts", 312, []au{{248, 0}, {2665, 0}}, []int{1, 1}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			ts := opusTS{trimStart: tt.trimStart}
-			var out []byte
-			for _, a := range tt.aus {
-				out = ts.appendAU(out, bytes.Repeat([]byte{0xF4}, a.size), a.trimEnd)
-			}
-			var got []int
-			for _, p := range demuxAUs(t, ts.flush(out)) {
-				got = append(got, len(p))
-			}
-			if !slices.Equal(got, tt.wantAUs) {
-				t.Fatalf("AUs per PES %v, want %v", got, tt.wantAUs)
-			}
-		})
 	}
 }

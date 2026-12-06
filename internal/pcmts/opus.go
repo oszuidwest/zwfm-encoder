@@ -129,8 +129,7 @@ type opusTS struct {
 	trimStart        int    // encoder delay still to trim
 	pending          []byte // queued AUs with their control headers
 	pendingAUs       int
-	tablesWritten    bool
-	lastTables       uint64 // unwrapped PTS of the last PES with tables
+	nextTables       uint64 // unwrapped PTS from which a PES gets tables
 	pes              []byte
 	tableCC, audioCC uint8
 }
@@ -141,16 +140,6 @@ func (t *opusTS) appendAU(dst, packet []byte, trimEnd int) []byte {
 	trimStart := min(t.trimStart, BlockFrames)
 	t.trimStart -= trimStart
 	trimEnd = min(trimEnd, BlockFrames-trimStart)
-	size := 2 + len(packet)/255 + 1 + len(packet)
-	if trimStart > 0 {
-		size += 2
-	}
-	if trimEnd > 0 {
-		size += 2
-	}
-	if t.pendingAUs > 0 && (len(t.pending)+size > opusPESPayloadSize || (t.pendingAUs+1)*BlockFrames >= opusPESMaxSamples) {
-		dst = t.flush(dst)
-	}
 
 	flags := byte(0xE0) // completes the 11-bit control_header_prefix 0x3FF
 	if trimStart > 0 {
@@ -159,22 +148,28 @@ func (t *opusTS) appendAU(dst, packet []byte, trimEnd int) []byte {
 	if trimEnd > 0 {
 		flags |= 0x08
 	}
-	t.pending = append(t.pending, 0x7F, flags)
+	var buf [64]byte
+	header := append(buf[:0], 0x7F, flags)
 	// au_size is a run of 0xFF bytes ended by one below 0xFF, so a multiple
 	// of 255 ends in a zero.
 	for n := len(packet); ; n -= 255 {
-		t.pending = append(t.pending, byte(min(n, 255))) //nolint:gosec // G115: 0 to 255
+		header = append(header, byte(min(n, 255))) //nolint:gosec // G115: 0 to 255
 		if n < 255 {
 			break
 		}
 	}
 	if trimStart > 0 {
-		t.pending = binary.BigEndian.AppendUint16(t.pending, uint16(trimStart)) //nolint:gosec // G115: at most BlockFrames
+		header = binary.BigEndian.AppendUint16(header, uint16(trimStart)) //nolint:gosec // G115: at most BlockFrames
 	}
 	if trimEnd > 0 {
-		t.pending = binary.BigEndian.AppendUint16(t.pending, uint16(trimEnd)) //nolint:gosec // G115: at most BlockFrames
+		header = binary.BigEndian.AppendUint16(header, uint16(trimEnd)) //nolint:gosec // G115: at most BlockFrames
 	}
-	t.pending = append(t.pending, packet...)
+
+	size := len(header) + len(packet)
+	if t.pendingAUs > 0 && (len(t.pending)+size > opusPESPayloadSize || (t.pendingAUs+1)*BlockFrames >= opusPESMaxSamples) {
+		dst = t.flush(dst)
+	}
+	t.pending = append(append(t.pending, header...), packet...)
 	t.pendingAUs++
 	t.aus++
 	return dst
@@ -187,9 +182,9 @@ func (t *opusTS) flush(dst []byte) []byte {
 		return dst
 	}
 	ticks := firstPTS + (t.aus-uint64(t.pendingAUs))*ptsPerBlock //nolint:gosec // G115: pendingAUs <= aus
-	if !t.tablesWritten || ticks-t.lastTables >= tablePeriodTicks {
+	if ticks >= t.nextTables {
 		dst = appendTables(dst, &opusTables, &t.tableCC)
-		t.tablesWritten, t.lastTables = true, ticks
+		t.nextTables = ticks + tablePeriodTicks
 	}
 	t.pes = appendPESHeader(t.pes[:0], len(t.pending), ticks)
 	t.pes = append(t.pes, t.pending...)
