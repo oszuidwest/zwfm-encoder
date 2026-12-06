@@ -128,7 +128,7 @@ func TestConfigureNegotiates(t *testing.T) {
 			name: "small periods, large minimum buffer",
 			hw: fakeHardware{rates: []uint32{48000}, formats: map[uint32][]int{2: {pcmFormatS16LE}},
 				period: [2]uint32{64, 512}, buffer: [2]uint32{32768, 65536}},
-			wantFormat: "S16_LE", wantCh: 2, wantPeriod: 512, wantBuffer: 65536,
+			wantFormat: "S16_LE", wantCh: 2, wantPeriod: 512, wantBuffer: 32768,
 		},
 		{
 			name: "HW_PARAMS refuses S16 after refine allowed it: S32",

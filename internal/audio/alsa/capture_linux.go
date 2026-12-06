@@ -248,12 +248,11 @@ func (p *pcm) pickBuffer(hw *hwParams) error {
 	} else if ok {
 		*hw = try
 	}
+	// The kernel picks the largest buffer left, so cap it at the target, or at
+	// the device's minimum when that is larger.
 	buffers := *hw.interval(hwParamBufferSize)
-	if buffers.lowest() > targetBuffer {
-		return nil
-	}
 	try = *hw
-	try.setRange(hwParamBufferSize, buffers.lowest(), min(buffers.highest(), targetBuffer))
+	try.setRange(hwParamBufferSize, buffers.lowest(), min(buffers.highest(), max(targetBuffer, buffers.lowest())))
 	if ok, err := p.refine(&try); err != nil {
 		return err
 	} else if ok {
