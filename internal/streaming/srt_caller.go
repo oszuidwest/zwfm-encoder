@@ -59,6 +59,9 @@ func startSRTCaller(
 	failed, fail := context.WithCancelCause(ctx)
 	c := &srtCaller{enc: enc, ctx: ctx, cancel: cancel, failed: failed, fail: fail,
 		connected: make(chan struct{}), done: make(chan struct{})}
+	// Killing a launcher such as a Chocolatey shim leaves FFmpeg running with
+	// the pipes; stdin EOF ends it.
+	context.AfterFunc(failed, enc.CloseStdin)
 	endpoint := stream.Endpoint()
 	sinks := make(chan io.Writer, 1)
 	c.dialing.Go(func() { c.connect(endpoint, dial, sinks) })

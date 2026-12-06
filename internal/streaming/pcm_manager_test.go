@@ -3,6 +3,7 @@ package streaming
 import (
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -192,4 +193,47 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
 	}
 	assertUDPPortAvailable(t, port)
+}
+
+func TestCallerEndsEncoderBehindLauncher(t *testing.T) {
+	t.Parallel()
+	for _, reject := range []bool{false, true} {
+		t.Run("rejected="+strconv.FormatBool(reject), func(t *testing.T) {
+			t.Parallel()
+			// Like a Chocolatey shim: killing the launcher leaves its child with the pipes.
+			launcher := writeFakeFFmpeg(t, "#!/bin/sh\ncat <&0 &\necho $! > \"$0.child\"\nwait\n")
+			child := func() int {
+				b, _ := os.ReadFile(launcher + ".child") //nolint:gosec // Test temp dir.
+				pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+				return pid
+			}
+			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType {
+				waitUntil(t, "the launcher's child", func() bool { return child() != 0 })
+				if reject {
+					return srt.REJECT
+				}
+				return srt.PUBLISH
+			}, func(conn srt.Conn) { _, _ = io.Copy(io.Discard, conn) })
+			stream := pcmCallerStream(port)
+			stream.Codec = types.CodecMP3
+			m, events := startStreamWith(t, launcher, stream)
+			feedAudio(t, m)
+			if reject {
+				startMonitor(t, m, stream)
+			}
+			waitUntil(t, "the launcher's child", func() bool { return child() != 0 })
+			// Runs first, so a hung Stop fails the test instead of hanging the run.
+			t.Cleanup(func() {
+				if p, err := os.FindProcess(child()); err == nil {
+					_ = p.Kill()
+				}
+			})
+			if reject {
+				events.waitFor(t, "stream_retry", 1)
+			}
+			stopped := make(chan struct{})
+			go func() { _ = m.Stop(stream.ID); close(stopped) }()
+			waitDone(t, stopped, "Stop")
+		})
+	}
 }

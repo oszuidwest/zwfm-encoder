@@ -26,6 +26,7 @@ type fakeEncoder struct {
 	out    *io.PipeWriter
 	stderr string
 	killed atomic.Bool
+	ended  atomic.Bool
 
 	once sync.Once
 	done chan struct{}
@@ -51,13 +52,21 @@ func (e *fakeEncoder) exit(err error) {
 }
 
 func (e *fakeEncoder) WriteStdin(data []byte) (int, error) { return len(data), nil }
-func (e *fakeEncoder) CloseStdin()                         { e.exit(nil) }
-func (e *fakeEncoder) Wait() error                         { <-e.done; return e.err }
-func (e *fakeEncoder) Cancel(cause error)                  { e.cancel(cause) }
-func (e *fakeEncoder) Kill() error                         { e.killed.Store(true); e.exit(errFakeKilled); return nil }
-func (e *fakeEncoder) Context() context.Context            { return e.ctx }
-func (e *fakeEncoder) Stderr() string                      { return e.stderr }
-func (e *fakeEncoder) Stdout() io.Reader                   { return e.stdout }
+
+// CloseStdin ends the encoder cleanly, unless it is being killed or its output has ended.
+func (e *fakeEncoder) CloseStdin() {
+	if !e.ended.Load() && e.ctx.Err() == nil {
+		e.exit(nil)
+	}
+}
+
+func (e *fakeEncoder) endOutput()               { e.ended.Store(true); _ = e.out.Close() }
+func (e *fakeEncoder) Wait() error              { <-e.done; return e.err }
+func (e *fakeEncoder) Cancel(cause error)       { e.cancel(cause) }
+func (e *fakeEncoder) Kill() error              { e.killed.Store(true); e.exit(errFakeKilled); return nil }
+func (e *fakeEncoder) Context() context.Context { return e.ctx }
+func (e *fakeEncoder) Stderr() string           { return e.stderr }
+func (e *fakeEncoder) Stdout() io.Reader        { return e.stdout }
 
 func (e *fakeEncoder) EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func()) {
 	ffmpeg.Escalate(done, signalTimeout, killTimeout, func() { onSignal(); e.CloseStdin() }, func() { onKill(); _ = e.Kill() })
@@ -331,7 +340,7 @@ func TestSRTCallerReleasesConnectionWhenOutputEnds(t *testing.T) {
 				waitDone(t, c.connected, "the connection")
 				released = conn.closed
 			}
-			_ = enc.out.Close()
+			enc.endOutput()
 			waitDone(t, released, "the run to let go of the connection")
 			enc.exit(errors.New("exit status 1"))
 			if err := c.Wait(); err == nil || err.Error() != "exit status 1" || c.Stderr() == "" || enc.killed.Load() {
