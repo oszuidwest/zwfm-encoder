@@ -76,7 +76,7 @@ type Encoder struct {
 	buildCaptureCommand func(device, ffmpegPath string) (string, []string, error)
 	openDanteSource     func(context.Context, string) (source, error)
 	openNativeCapture   func(context.Context, string) (audio.Source, error) // nil: capture with buildCaptureCommand
-	abandonedOpen       atomic.Pointer[chan struct{}]                       // closed once an abandoned native Open has returned and ended
+	abandonedOpen       atomic.Pointer[chan struct{}]                       // closed when an abandoned open and any source it returned have ended
 	streamRestartDelay  time.Duration
 	inputStableDelay    time.Duration
 	inputStartupTimeout time.Duration
@@ -1013,8 +1013,7 @@ func (e *Encoder) superviseSource(runID uint64, src source, cancel context.Cance
 	}
 }
 
-// openSource selects native Dante, in-process platform capture or a capture
-// command from the input URI and platform.
+// openSource opens Dante, in-process platform capture or a capture command.
 func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, error) {
 	if dante.IsInput(audioInput) {
 		slog.Info("starting native Dante audio capture", "input", audioInput)
@@ -1050,13 +1049,9 @@ func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, er
 	return process, nil
 }
 
-// openNative opens in-process capture within the input startup timeout. A
-// device that hangs while opening delivers no audio either, so it is reopened
-// like one that opens and stays silent; capture commands and Dante bound their
-// setup themselves. Open runs in its own goroutine, so a call that ignores
-// cancellation holds up neither the source loop nor Stop; a source it returns
-// after that is ended and dropped. While such a call is still out, later
-// attempts fail at once instead of piling up calls on a hung device.
+// openNative bounds Open by the startup timeout, also when Open ignores ctx,
+// and refuses another open until an abandoned one and any source it returned
+// have ended, so calls do not pile up on a hung device.
 func (e *Encoder) openNative(ctx context.Context, audioInput string) (_ source, err error) {
 	if pending := e.abandonedOpen.Load(); pending != nil {
 		select {
@@ -1092,14 +1087,14 @@ func (e *Encoder) openNative(ctx context.Context, audioInput string) (_ source, 
 	case <-timer.C:
 		err = fmt.Errorf("audio input did not open within %s", e.inputStartupTimeout)
 	case <-ctx.Done():
-		err = context.Cause(ctx) // Stop cancelled the run.
+		err = context.Cause(ctx)
 	}
 	abandoned := make(chan struct{})
 	e.abandonedOpen.Store(&abandoned)
 	go func() {
 		defer close(abandoned)
 		if r := <-result; r.err == nil && r.src != nil {
-			_ = r.src.Wait() // ctx is cancelled: the late source ends.
+			_ = r.src.Wait()
 		}
 	}()
 	return nil, err

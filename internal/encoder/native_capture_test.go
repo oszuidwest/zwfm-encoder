@@ -69,16 +69,13 @@ func TestOpenSourcePrefersNativeCapture(t *testing.T) {
 	}
 }
 
-// fakeCapture follows the audio.Source contract: Read returns what feed
-// writes, cancelling the open's ctx unblocks a pending Read, and Wait returns
-// once capture ended, whether or not anyone reads.
 type fakeCapture struct {
 	*io.PipeReader
 	w     *io.PipeWriter
 	done  chan struct{}
 	once  sync.Once
 	err   error
-	waits atomic.Int32 // Wait calls so far
+	waits atomic.Int32
 }
 
 func openFakeCapture(ctx context.Context) *fakeCapture {
@@ -88,7 +85,7 @@ func openFakeCapture(ctx context.Context) *fakeCapture {
 	return c
 }
 
-// end stops capture with err, nil meaning a cancellation.
+// end ends capture with err; nil means cancelled.
 func (c *fakeCapture) end(err error) {
 	c.once.Do(func() {
 		c.err = err
@@ -112,8 +109,7 @@ func (c *fakeCapture) Wait() error {
 	return c.err
 }
 
-// feed writes 100 ms of silent PCM every 100 ms, chunks in total (0: until
-// capture ends).
+// feed writes silent PCM; zero chunks means until capture ends.
 func (c *fakeCapture) feed(chunks int) {
 	chunk := make([]byte, audio.BytesPerSecond/10)
 	for i := 0; chunks == 0 || i < chunks; i++ {
@@ -128,7 +124,6 @@ func (c *fakeCapture) feed(chunks int) {
 	}
 }
 
-// captureOpener counts opens and records every fake capture they return.
 type captureOpener struct {
 	attempts atomic.Int32
 	mu       sync.Mutex
@@ -175,7 +170,6 @@ func receive(t *testing.T, ch <-chan struct{}, what string) {
 }
 
 func TestNativeCaptureStopEndsBlockedReadAndRestarts(t *testing.T) {
-	// A capture that opens but never delivers: the distributor's Read blocks.
 	opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
 		return openFakeCapture(ctx), nil
 	}}
@@ -208,7 +202,7 @@ func TestNativeCaptureFailureIsReopenedAndRestored(t *testing.T) {
 	opener := &captureOpener{open: func(ctx context.Context, attempt int) (*fakeCapture, error) {
 		c := openFakeCapture(ctx)
 		if attempt == 1 {
-			go func() { c.feed(2); c.end(errUnplugged) }() // Audio, then a failure.
+			go func() { c.feed(2); c.end(errUnplugged) }()
 		} else {
 			go c.feed(0)
 		}
@@ -249,8 +243,6 @@ func TestNativeCaptureFailureIsReopenedAndRestored(t *testing.T) {
 }
 
 func TestNativeCaptureOutlivesTheOpenTimeout(t *testing.T) {
-	// The open bound must stop with Open: a capture that opened in time
-	// keeps running past the startup timeout.
 	opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
 		c := openFakeCapture(ctx)
 		go c.feed(0)
@@ -322,16 +314,12 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 		if got := countEvents(t, e, logPath, eventlog.InputLost); got != 1 {
 			t.Fatalf("input_lost events = %d, want 1", got)
 		}
-		// Giving up cancels the open, so every abandoned call returns.
 		waitForCondition(t, 5*time.Second, "abandoned opens cancelled", func() bool {
 			return returned.Load() >= 2
 		})
 	})
 
 	t.Run("open that ignores cancellation, then returns a source", func(t *testing.T) {
-		// Like a device ioctl that does not return on cancel: the source
-		// loop gives up on it, makes no further calls while it is out, ends
-		// the source it returns late, and opens again after that.
 		release := make(chan struct{})
 		opener := &captureOpener{open: func(ctx context.Context, attempt int) (*fakeCapture, error) {
 			if attempt == 1 {
@@ -364,7 +352,7 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 			t.Fatalf("input_lost events = %d, want 1", got)
 		}
 
-		close(release) // The stuck open returns a source nobody wants.
+		close(release)
 		waitForCondition(t, 10*time.Second, "input ready on a new open", func() bool { return e.Status().InputReady })
 		late := opener.opened()[0]
 		if !late.ended() || late.waits.Load() != 1 {
@@ -387,7 +375,7 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 		if err := e.Start(); err != nil {
 			t.Fatalf("Start() error = %v", err)
 		}
-		receive(t, entered, "native open") // inputStartupTimeout is 30 s.
+		receive(t, entered, "native open")
 		stopped := make(chan struct{})
 		go func() { _ = e.Stop(); close(stopped) }()
 		receive(t, stopped, "Stop with an open still stuck")
@@ -407,7 +395,7 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 		if err := e.Start(); err != nil {
 			t.Fatalf("Start() error = %v", err)
 		}
-		receive(t, entered, "native open") // inputStartupTimeout is 30 s: only Stop can end it.
+		receive(t, entered, "native open")
 		stopped := make(chan struct{})
 		go func() {
 			if err := e.Stop(); err != nil {

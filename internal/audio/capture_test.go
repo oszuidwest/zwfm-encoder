@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-// withCachedDevices makes Devices return devices without a listing command.
 func withCachedDevices(t *testing.T, devices []Device) {
 	t.Helper()
 	devicesMu.Lock()
