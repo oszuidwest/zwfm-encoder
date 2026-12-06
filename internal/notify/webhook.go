@@ -17,8 +17,11 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/validation"
 )
 
+// webhookClient uses its own transport, so httptest.Server.Close, which closes
+// the default transport's idle connections, cannot break a webhook request.
 var webhookClient = &http.Client{
-	Timeout: 10 * time.Second,
+	Transport: http.DefaultTransport.(*http.Transport).Clone(),
+	Timeout:   10 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
