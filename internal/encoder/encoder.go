@@ -76,6 +76,7 @@ type Encoder struct {
 	buildCaptureCommand func(device, ffmpegPath string) (string, []string, error)
 	openDanteSource     func(context.Context, string) (source, error)
 	openNativeCapture   func(context.Context, string) (audio.Source, error) // nil: capture with buildCaptureCommand
+	abandonedOpen       atomic.Pointer[chan struct{}]                       // closed once an abandoned native Open has returned and ended
 	streamRestartDelay  time.Duration
 	inputStableDelay    time.Duration
 	inputStartupTimeout time.Duration
@@ -1021,11 +1022,7 @@ func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, er
 	}
 	if e.openNativeCapture != nil {
 		slog.Info("starting native audio capture", "input", audioInput)
-		src, err := e.openNativeCapture(ctx, audioInput)
-		if err != nil {
-			return nil, err // not a typed nil in the interface
-		}
-		return src, nil
+		return e.openNative(ctx, audioInput)
 	}
 
 	cmdName, args, err := e.buildCaptureCommand(audioInput, e.ffmpegPath)
@@ -1051,6 +1048,61 @@ func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, er
 		return nil, err
 	}
 	return process, nil
+}
+
+// openNative opens in-process capture within the input startup timeout. A
+// device that hangs while opening delivers no audio either, so it is reopened
+// like one that opens and stays silent; capture commands and Dante bound their
+// setup themselves. Open runs in its own goroutine, so a call that ignores
+// cancellation holds up neither the source loop nor Stop; a source it returns
+// after that is ended and dropped. While such a call is still out, later
+// attempts fail at once instead of piling up calls on a hung device.
+func (e *Encoder) openNative(ctx context.Context, audioInput string) (_ source, err error) {
+	if pending := e.abandonedOpen.Load(); pending != nil {
+		select {
+		case <-*pending:
+			e.abandonedOpen.CompareAndSwap(pending, nil)
+		default:
+			return nil, errors.New("audio input is still opening from an earlier attempt")
+		}
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer func() {
+		if err != nil {
+			cancel(err) // On success the source keeps ctx until the run ends.
+		}
+	}()
+	type opened struct {
+		src audio.Source
+		err error
+	}
+	result := make(chan opened, 1)
+	go func() {
+		src, err := e.openNativeCapture(ctx, audioInput)
+		result <- opened{src, err}
+	}()
+	timer := time.NewTimer(e.inputStartupTimeout)
+	defer timer.Stop()
+	select {
+	case r := <-result:
+		if r.err != nil {
+			return nil, r.err // not a typed nil in the interface
+		}
+		return r.src, nil
+	case <-timer.C:
+		err = fmt.Errorf("audio input did not open within %s", e.inputStartupTimeout)
+	case <-ctx.Done():
+		err = context.Cause(ctx) // Stop cancelled the run.
+	}
+	abandoned := make(chan struct{})
+	e.abandonedOpen.Store(&abandoned)
+	go func() {
+		defer close(abandoned)
+		if r := <-result; r.err == nil && r.src != nil {
+			_ = r.src.Wait() // ctx is cancelled: the late source ends.
+		}
+	}()
+	return nil, err
 }
 
 // reserveSource makes setup cancellable unless shutdown has begun.

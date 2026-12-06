@@ -34,13 +34,24 @@ type CaptureConfig struct {
 	// The device parameter is the audio input device identifier.
 	BuildArgs func(device string) []string
 
-	// Open, when set, captures in-process instead of running Command. The
-	// capture ends when ctx does.
+	// Open, when set, captures in-process instead of running Command. It
+	// returns a non-nil Source or an error, having released what it acquired.
+	// Cancelling ctx must promptly end a pending Open as well as the capture it
+	// started: the encoder cancels it to stop, and when Open outlasts the input
+	// startup timeout. The encoder then stops waiting for Open; a Source that
+	// Open still returns is waited for, so it must end with the cancelled ctx.
 	Open func(ctx context.Context, device string) (Source, error)
 }
 
-// Source is in-process capture: s16le stereo PCM at SampleRate. Read fails
-// once capture ends; Wait then returns why it ended.
+// Source is in-process capture of s16le stereo PCM at SampleRate.
+//
+// Read returns PCM until capture ends, then an error; never both at once, as
+// the encoder drops bytes that come with an error. Wait blocks until
+// capture has ended and released the device, and returns why it ended. The
+// encoder calls Wait from another goroutine, before and while it reads, so
+// Wait must not depend on Read being called. Cancelling the ctx given to
+// Open must unblock a pending Read and let Wait return, and a capture that
+// fails on its own must end Wait as well, with the failure.
 type Source interface {
 	io.Reader
 	Wait() error
