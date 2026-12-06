@@ -3,6 +3,7 @@ package streaming
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -16,6 +17,8 @@ import (
 func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := NewManager("/nonexistent/ffmpeg-test")
+		var events []string
+		m.SetEventCallback(func(_, _, _, event, _, _ string, _, _ int) { events = append(events, event) }, nil)
 		cfg := validStream()
 		old := &Stream{state: types.ProcessError, audioCh: make(chan []byte)}
 		old.writerWg.Add(1)
@@ -31,8 +34,8 @@ func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatalf("resumed startup = %v, want a cancelled claim reported like a lost one", err)
 		}
-		if len(m.Statuses(func(string) *types.Stream { return cfg })) != 0 {
-			t.Fatal("canceled startup published a late stream")
+		if len(m.Statuses(func(string) *types.Stream { return cfg })) != 0 || !slices.Equal(events, []string{"stream_stopped"}) {
+			t.Fatalf("canceled startup published a late stream or events %q", events)
 		}
 	})
 }
@@ -42,8 +45,8 @@ func TestStartIfActiveRejectsEndedSource(t *testing.T) {
 	cfg := validStream()
 	started, err := m.StartIfActive(cfg, func() bool { return false })
 	statuses := m.Statuses(func(string) *types.Stream { return cfg })
-	if err != nil || started || len(statuses) != 0 {
-		t.Fatalf("ended source started a stream: started=%t, err=%v, status=%v", started, err, statuses)
+	if err != nil || started != nil || len(statuses) != 0 {
+		t.Fatalf("ended source started a stream: started=%v, err=%v, status=%v", started != nil, err, statuses)
 	}
 }
 
@@ -87,7 +90,7 @@ func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
 	entry.backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
 	ctx := &sourceEndingOnRetryConfig{cfg: cfg}
 	ctx.running.Store(true)
-	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, ctx, stop) }()
+	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, m.current(cfg.ID), ctx, stop) }()
 	run := waitListenerRun(t, m, cfg.ID, nil)
 	if err := run.result.Kill(); err != nil {
 		t.Fatal(err)
@@ -115,7 +118,7 @@ func TestCallerRetryLosingSourceRemovesItsEntry(t *testing.T) {
 	ctx.running.Store(true)
 	stop, done := make(chan struct{}), make(chan struct{})
 	defer close(stop)
-	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, ctx, stop) }()
+	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, m.current(cfg.ID), ctx, stop) }()
 	if err := entry.result.Kill(); err != nil {
 		t.Fatal(err)
 	}

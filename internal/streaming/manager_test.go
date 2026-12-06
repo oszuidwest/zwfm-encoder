@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,9 +50,9 @@ func TestStartWithExistingEntry(t *testing.T) {
 			existing := &Stream{state: tc.state}
 			m.streams[stream.ID] = existing
 			started, err := m.Start(stream)
-			if started {
-				t.Fatalf("Start reported started=true for a %s entry; "+
-					"the caller would spawn a duplicate monitor or trust a failed relaunch", tc.name)
+			if started == tc.shortcut {
+				t.Fatalf("Start reported started=%t for a %s entry; "+
+					"the caller would spawn a duplicate monitor or miss a failed relaunch", started, tc.name)
 			}
 			if !tc.shortcut {
 				if err == nil {
@@ -208,15 +209,58 @@ func TestStartReportsNotStartedOnValidationError(t *testing.T) {
 	}
 }
 
-func TestStartReportsNotStartedWhenCallerLaunchFails(t *testing.T) {
+func TestStartKeepsFailedCallerLaunchForRetry(t *testing.T) {
 	m := NewManager("/nonexistent/ffmpeg-binary-for-test")
+	var events []string
+	m.SetEventCallback(func(_, _, _, event, _, errMsg string, _, _ int) { events = append(events, event+": "+errMsg) }, nil)
 	stream := validStream()
 	started, err := m.Start(stream)
-	if err == nil || started {
-		t.Fatalf("Start() = (%t, %v), want false and an error", started, err)
+	if err == nil || !started {
+		t.Fatalf("Start() = (%t, %v), want true and an error", started, err)
 	}
-	if _, exists := m.streams[stream.ID]; exists {
-		t.Fatal("Start left a placeholder entry after a failed caller launch")
+	s := m.streams[stream.ID]
+	want := []string{"stream_error: " + err.Error()}
+	if s.state != types.ProcessError || s.lastError != err.Error() || s.retryCount != 1 ||
+		s.backoff.Current() == types.InitialRetryDelay || !slices.Equal(events, want) {
+		t.Fatalf("entry = %s %q retry %d backoff %s, events %q; want a failed run with error %q",
+			s.state, s.lastError, s.retryCount, s.backoff.Current(), events, want)
+	}
+}
+
+func TestCallerRetriesEncoderThatFailsToStart(t *testing.T) {
+	path := fakeLongRunningExecutable(t)
+	m := NewManager(path)
+	cfg := validStream()
+	if ok, err := m.Start(cfg); err != nil || !ok {
+		t.Fatalf("Start() = %v, %v", ok, err)
+	}
+	entry := m.current(cfg.ID)
+	entry.backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
+	startMonitor(t, m, cfg)
+	// FFmpeg is missing for a while, as during an upgrade.
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := entry.result.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	status := func() types.ProcessStatus { return m.Statuses(func(string) *types.Stream { return cfg })[cfg.ID] }
+	waitUntil(t, "a failed restart in error", func() bool { return strings.HasPrefix(status().Error, "start ffmpeg") })
+	if err := os.Rename(path+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "a retry once FFmpeg is back", func() bool { return status().State == types.ProcessRunning })
+}
+
+func TestMonitorLeavesAnotherStartAlone(t *testing.T) {
+	m := NewManager("")
+	cfg := validStream()
+	failed := &Stream{state: types.ProcessError, backoff: util.NewBackoff(time.Millisecond, time.Millisecond)}
+	starting := &Stream{state: types.ProcessStarting, backoff: util.NewBackoff(time.Millisecond, time.Millisecond)}
+	m.streams[cfg.ID] = starting
+	m.MonitorAndRetry(cfg.ID, failed, staticStreamContext{stream: cfg}, make(chan struct{}))
+	if m.current(cfg.ID) != starting {
+		t.Fatal("a late monitor removed another start's placeholder")
 	}
 }
 
@@ -499,7 +543,7 @@ func TestMonitorListenerEncoderRetriesAndStopsFanoutOnExhaustion(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		m.MonitorAndRetry(stream.ID, ctx, stopChan)
+		m.MonitorAndRetry(stream.ID, m.current(stream.ID), ctx, stopChan)
 	}()
 	firstRun := waitListenerRun(t, m, stream.ID, nil)
 	if err := firstRun.result.Kill(); err != nil {
@@ -578,7 +622,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		m.MonitorAndRetry(stream.ID, ctx, stopChan)
+		m.MonitorAndRetry(stream.ID, m.current(stream.ID), ctx, stopChan)
 	}()
 	run := waitListenerRun(t, m, stream.ID, nil)
 	m.WriteAudioFanOut(bytes.Repeat([]byte{1}, 8*1024*1024))
