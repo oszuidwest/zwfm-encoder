@@ -37,16 +37,27 @@ func testPCM(frames int) []byte {
 
 func startTestSRTServer(t *testing.T, connect func(srt.ConnRequest) srt.ConnType, publish func(srt.Conn)) int {
 	t.Helper()
-	port := freeUDPPort(t)
-	cfg := srt.DefaultConfig()
-	server := &srt.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Config: &cfg,
-		HandleConnect: connect, HandlePublish: publish}
-	if err := server.Listen(); err != nil {
+	ln, err := srt.Listen("srt", "127.0.0.1:0", srt.DefaultConfig())
+	if err != nil {
 		t.Fatalf("Listen() error = %v", err)
 	}
-	go func() { _ = server.Serve() }()
-	t.Cleanup(server.Shutdown)
-	return port
+	t.Cleanup(ln.Close)
+	go func() {
+		for {
+			req, err := ln.Accept2()
+			if err != nil {
+				return
+			}
+			if connect(req) == srt.REJECT {
+				req.Reject(srt.REJ_PEER)
+				continue
+			}
+			if conn, err := req.Accept(); err == nil {
+				go func() { publish(conn); _ = conn.Close() }()
+			}
+		}
+	}()
+	return ln.Addr().(*net.UDPAddr).Port
 }
 
 // Allow for gosrt's 5 s peer idle timeout.

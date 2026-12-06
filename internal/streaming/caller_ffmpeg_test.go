@@ -14,7 +14,6 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-// FFmpeg needs no SRT support: it encodes to a pipe and the caller sends.
 func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)
@@ -39,7 +38,7 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			)
 			port := startTestSRTServer(t, acceptEncrypted, func(conn srt.Conn) {
 				for buf := make([]byte, 2048); ; {
-					n, err := conn.Read(buf) // one SRT message per read
+					n, err := conn.Read(buf)
 					mu.Lock()
 					if n > 0 {
 						msgs, size = append(msgs, bytes.Clone(buf[:n])), size+n
@@ -54,7 +53,6 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			stream.Codec, stream.Password = tc.codec, callerPassword
 			m, _ := startStreamWith(t, ffmpegPath, stream)
 			feedAudio(t, m)
-			// About a second of either codec, after the 2 s SRT latency.
 			waitUntil(t, "a second of the stream", func() bool { mu.Lock(); defer mu.Unlock(); return size >= 20000 })
 			if err := m.Stop(stream.ID); err != nil {
 				t.Fatal(err)
@@ -68,8 +66,14 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 				}
 			}
 			mu.Unlock()
-			if tc.transportPackets && !bytes.HasPrefix(received, []byte{0x47, 0x40, 0x00}) {
-				t.Fatalf("transport stream starts with % x, want a PAT", received[:min(4, len(received))])
+			if tc.transportPackets {
+				if !bytes.HasPrefix(received, []byte{0x47, 0x40, 0x00}) {
+					t.Fatalf("transport stream starts with % x, want a PAT", received[:min(4, len(received))])
+				}
+				// Stop can cut the last PES short; FFmpeg writes a PAT before each PES.
+				if last, ok := lastPAT(received); ok {
+					received = received[:last]
+				}
 			}
 
 			var probed struct {
@@ -89,7 +93,6 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 					t.Errorf("stream %s = %s, want %s", key, got, value)
 				}
 			}
-			// With -v error, FFmpeg reports any damage on stderr, which fails runTool.
 			decoded := runTool(t, false, received, ffmpegPath, "-nostdin", "-v", "error", "-f", tc.format, "-i", "pipe:0",
 				"-map", "0:a", "-f", "s16le", "pipe:1")
 			if len(decoded) < pcmts.SampleRate*4/2 {
@@ -97,4 +100,13 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			}
 		})
 	}
+}
+
+func lastPAT(ts []byte) (int, bool) {
+	for off := len(ts) - len(ts)%pcmts.PacketSize - pcmts.PacketSize; off > 0; off -= pcmts.PacketSize {
+		if pat, ok := fromPAT(ts[off : off+pcmts.PacketSize]); ok && len(pat) > 0 {
+			return off, true
+		}
+	}
+	return 0, false
 }

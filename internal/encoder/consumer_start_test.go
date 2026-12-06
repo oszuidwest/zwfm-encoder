@@ -260,7 +260,6 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.streamManager = streaming.NewManager(ffmpeg)
-			// MP3 streams run the FFmpeg stand-in, whose bitrate tells them apart.
 			port := acceptingSRTServer(t)
 			stream := types.Stream{ID: "s1", Enabled: true, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3, Bitrate: 192}
 			unsaved := types.Stream{ID: "s2", Enabled: true, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3, Bitrate: 128}
@@ -337,20 +336,25 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 	}
 }
 
-// acceptingSRTServer returns the port of an SRT listener that keeps every caller connected.
 func acceptingSRTServer(t *testing.T) int {
 	t.Helper()
-	port := freeUDPPort(t)
-	cfg := srt.DefaultConfig()
-	server := &srt.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Config: &cfg,
-		HandleConnect: func(srt.ConnRequest) srt.ConnType { return srt.PUBLISH },
-		HandlePublish: func(conn srt.Conn) { _, _ = io.Copy(io.Discard, conn) }}
-	if err := server.Listen(); err != nil {
+	ln, err := srt.Listen("srt", "127.0.0.1:0", srt.DefaultConfig())
+	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = server.Serve() }()
-	t.Cleanup(server.Shutdown)
-	return port
+	t.Cleanup(ln.Close)
+	go func() {
+		for {
+			req, err := ln.Accept2()
+			if err != nil {
+				return
+			}
+			if conn, err := req.Accept(); err == nil {
+				go func() { _, _ = io.Copy(io.Discard, conn) }()
+			}
+		}
+	}()
+	return ln.Addr().(*net.UDPAddr).Port
 }
 
 // restartWhileRunPublishes calls RestartStream and runs publish while the
