@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -252,5 +253,31 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 			}
 			assertUDPPortAvailable(t, port)
 		})
+	}
+}
+
+func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
+	m := NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n"))
+	stream := validStream()
+	var replaced atomic.Bool
+	var restarted bool
+	var restartErr error
+	m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
+		// Replace the entry while the old run's exit is being handled.
+		if event == "stream_error" && replaced.CompareAndSwap(false, true) {
+			_ = m.Stop(stream.ID)
+			restarted, restartErr = m.Start(stream)
+		}
+	}, nil)
+	if started, err := m.Start(stream); err != nil || !started {
+		t.Fatalf("Start() = %v, %v; want started", started, err)
+	}
+	waitMonitorDone(t, startMonitor(t, m, stream))
+
+	if !restarted || restartErr != nil {
+		t.Fatalf("restart = %v, %v; want started", restarted, restartErr)
+	}
+	if got, ok := m.Statuses()[stream.ID]; !ok || got.RetryCount != 0 || got.Error != "" {
+		t.Fatalf("new entry status = %+v (present %v), want no retries and no error", got, ok)
 	}
 }

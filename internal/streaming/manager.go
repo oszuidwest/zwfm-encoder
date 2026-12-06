@@ -866,50 +866,6 @@ func (m *Manager) ownsLocked(streamID string, stream *Stream) bool {
 	return exists && cur == stream && cur.state != types.ProcessStopping
 }
 
-// SetError records an error message and sets the stream state to error.
-func (m *Manager) SetError(streamID, errMsg string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if stream, exists := m.streams[streamID]; exists {
-		stream.lastError = errMsg
-		stream.state = types.ProcessError
-	}
-}
-
-// IncrementRetry advances the retry counter for a stream.
-func (m *Manager) IncrementRetry(streamID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if stream, exists := m.streams[streamID]; exists {
-		stream.retryCount++
-	}
-}
-
-// ResetRetry clears the retry counter and backoff delay for a stream.
-func (m *Manager) ResetRetry(streamID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if stream, exists := m.streams[streamID]; exists {
-		stream.retryCount = 0
-		if stream.backoff != nil {
-			stream.backoff.Reset()
-		}
-	}
-}
-
-// markExited records that the owned caller process exited. It returns false
-// when the entry was stopped or replaced, in which case Stop or the new owner
-// handles the lifecycle and the monitor must not act on the exit.
-func (m *Manager) markExited(streamID string, owned *Stream) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.ownsLocked(streamID, owned) {
-		return false
-	}
-	owned.state = types.ProcessStopped
-	return true
-}
-
 // removeIfOwned deletes stream from the manager and cleans up its resources,
 // unless it was replaced or a Stop already owns its shutdown.
 func (m *Manager) removeIfOwned(streamID string, stream *Stream) {
@@ -973,42 +929,48 @@ func resolveExitError(result ffmpeg.Process, err error) string {
 	return err.Error()
 }
 
-// handleStreamExit logs the exit of a caller process and updates retry state.
-// Intentional stops are reported by Stop.
+// handleStreamExit records the exit of the owned caller process and updates
+// its retry state. It returns false when the entry was stopped or replaced, in
+// which case Stop or the new owner handles the lifecycle and the monitor must
+// not act on the exit. Intentional stops are reported by Stop.
 func (m *Manager) handleStreamExit(
-	streamID string, result ffmpeg.Process, backoff *util.Backoff, mode types.StreamMode,
-	err error, runDuration time.Duration,
-) {
+	streamID string, owned *Stream, result ffmpeg.Process, err error, runDuration time.Duration,
+) bool {
 	cause := context.Cause(result.Context())
+	class := classifyStreamExit(owned.mode, err, cause)
+	failed := class == streamExitFailure && err != nil
+	errMsg := resolveExitError(result, err)
 
-	switch classifyStreamExit(mode, err, cause) {
-	case streamExitIntentionalStop:
-		return
-	case streamExitNormalStop:
-		m.ResetRetry(streamID)
-		m.emitEventWithMode(streamID, mode, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0)
-		return
-	case streamExitFailure:
-		// Handled by the shared error path below.
+	m.mu.Lock()
+	if !m.ownsLocked(streamID, owned) {
+		m.mu.Unlock()
+		return false
 	}
+	owned.state = types.ProcessStopped
+	if failed {
+		owned.state, owned.lastError = types.ProcessError, errMsg
+	}
+	switch {
+	case class == streamExitNormalStop, failed && runDuration >= types.SuccessThreshold:
+		owned.retryCount = 0
+		owned.backoff.Reset()
+	case failed:
+		owned.retryCount++
+		owned.backoff.Next()
+	}
+	m.mu.Unlock()
 
-	if err != nil {
-		errMsg := resolveExitError(result, err)
+	if class == streamExitNormalStop {
+		m.emitEventWithMode(streamID, owned.mode, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0)
+	} else if failed {
 		if cause != nil {
 			slog.Error("stream error", "stream_id", streamID, "error", errMsg, "cause", cause)
 		} else {
 			slog.Error("stream error", "stream_id", streamID, "error", errMsg)
 		}
-		m.SetError(streamID, errMsg)
-		m.emitEventWithMode(streamID, mode, "stream_error", "Stream failed", errMsg, 0)
-
-		if runDuration >= types.SuccessThreshold {
-			m.ResetRetry(streamID)
-		} else {
-			m.IncrementRetry(streamID)
-			backoff.Next()
-		}
+		m.emitEventWithMode(streamID, owned.mode, "stream_error", "Stream failed", errMsg, 0)
 	}
+	return true
 }
 
 // shouldContinueRetry returns the stream config to retry with, or nil and the
@@ -1059,12 +1021,9 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		if result := owned.result; result != nil {
 			startTime := time.Now()
 			err := result.Wait()
-			runDuration := time.Since(startTime)
-
-			if !m.markExited(streamID, owned) {
+			if !m.handleStreamExit(streamID, owned, result, err, time.Since(startTime)) {
 				return
 			}
-			m.handleStreamExit(streamID, result, backoff, mode, err, runDuration)
 		}
 
 		cfg, reason := m.shouldContinueRetry(streamID, owned, ctx)
