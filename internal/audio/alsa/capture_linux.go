@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 	"golang.org/x/sys/unix"
 )
 
@@ -25,26 +25,14 @@ const (
 	targetBuffer  = sampleRate / 2
 	resumeRetry   = 100 * time.Millisecond
 
-	// queueDuration targets one second of queued audio; a slow reader loses
-	// audio instead of stalling capture.
-	queueDuration = time.Second
-
 	maxChannels    = 64
 	maxPeriodBytes = 16 << 20
 	maxBuffer      = 10 * sampleRate
 )
 
-// Capture is a running ALSA capture of s16le stereo at 48 kHz.
-type Capture struct {
-	chunks   chan []byte
-	pending  []byte
-	done     chan struct{}
-	terminal error
-}
-
 // Open starts capture from name. Cancelling ctx releases the device, unless
 // the driver blocks inside the kernel.
-func Open(ctx context.Context, name string) (*Capture, error) {
+func Open(ctx context.Context, name string) (capture.Source, error) {
 	addr, err := parseDevice(name)
 	if err != nil {
 		return nil, err
@@ -58,93 +46,20 @@ func Open(ctx context.Context, name string) (*Capture, error) {
 	return start(ctx, p), nil
 }
 
-func start(ctx context.Context, p *pcm) *Capture {
-	perSecond := max(sampleRate/p.period, 1)
-	c := &Capture{
-		chunks: make(chan []byte, max(int(queueDuration.Seconds())*perSecond, 2)),
-		done:   make(chan struct{}),
-	}
-	go c.run(ctx, p)
-	return c
-}
-
-// Read drains queued audio, then returns io.EOF after cancellation or the
-// capture's error. It is not safe for concurrent use.
-func (c *Capture) Read(b []byte) (int, error) {
-	if len(c.pending) == 0 {
-		chunk, ok := <-c.chunks
-		if !ok {
-			<-c.done
-			if c.terminal != nil {
-				return 0, c.terminal
-			}
-			return 0, io.EOF
+func start(ctx context.Context, p *pcm) *capture.Queue {
+	q := capture.NewQueue()
+	go func() {
+		stop := context.AfterFunc(ctx, p.interrupt)
+		err := p.pump(ctx, q)
+		// Decided before cleanup: a cancel during cleanup must not hide a failure.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			err = nil
 		}
-		c.pending = chunk
-	}
-	n := copy(b, c.pending)
-	c.pending = c.pending[n:]
-	return n, nil
-}
-
-// Wait blocks until capture has ended and released the device, and returns
-// nil after cancellation or the failure that ended it.
-func (c *Capture) Wait() error {
-	<-c.done
-	return c.terminal
-}
-
-func (c *Capture) run(ctx context.Context, p *pcm) {
-	stop := context.AfterFunc(ctx, p.interrupt)
-	err := c.pump(ctx, p)
-	// Decided before cleanup: a cancel during cleanup must not hide a failure.
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		err = nil
-	}
-	stop()
-	p.release()
-	c.terminal = err
-	close(c.done)
-	close(c.chunks)
-}
-
-func (c *Capture) pump(ctx context.Context, p *pcm) error {
-	if err := p.cmd(ioctlStart); err != nil {
-		return fmt.Errorf("start capture: %w", err)
-	}
-	frameBytes := p.conv.frameBytes()
-	raw := make([]byte, p.period*frameBytes)
-	var chunk []byte
-	overruns, drops := 0, 0
-	for {
-		want := p.period - len(chunk)/outFrameBytes
-		frames, err := p.read(raw[:want*frameBytes])
-		if err == nil && (frames <= 0 || frames > want) {
-			err = fmt.Errorf("device returned %d frames for %d", frames, want)
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err := p.recover(ctx, err, &overruns); err != nil {
-				return err
-			}
-			continue
-		}
-		if chunk = p.conv.convert(chunk, raw[:frames*frameBytes]); len(chunk) < p.period*outFrameBytes {
-			continue
-		}
-		select {
-		case c.chunks <- chunk:
-			chunk = nil
-		default:
-			chunk = chunk[:0]
-			drops++
-			if drops == 1 || drops%100 == 0 {
-				slog.Warn("ALSA capture is not being read, dropping audio", "drops", drops)
-			}
-		}
-	}
+		stop()
+		p.release()
+		q.End(err)
+	}()
+	return q
 }
 
 type pcm struct {
@@ -397,6 +312,36 @@ func (p *pcm) checkParams(hw *hwParams, conv converter) error {
 	}
 	p.conv, p.msbits, p.period, p.buffer = conv, hw.msbits, int(period), int(buffer)
 	return nil
+}
+
+func (p *pcm) pump(ctx context.Context, q *capture.Queue) error {
+	if err := p.cmd(ioctlStart); err != nil {
+		return fmt.Errorf("start capture: %w", err)
+	}
+	frameBytes := p.conv.frameBytes()
+	raw := make([]byte, p.period*frameBytes)
+	var chunk []byte
+	overruns := 0
+	for {
+		want := p.period - len(chunk)/outFrameBytes
+		frames, err := p.read(raw[:want*frameBytes])
+		if err == nil && (frames <= 0 || frames > want) {
+			err = fmt.Errorf("device returned %d frames for %d", frames, want)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err := p.recover(ctx, err, &overruns); err != nil {
+				return err
+			}
+			continue
+		}
+		if chunk = p.conv.convert(chunk, raw[:frames*frameBytes]); len(chunk) == p.period*outFrameBytes {
+			q.Push(chunk)
+			chunk = nil
+		}
+	}
 }
 
 func (p *pcm) readFrames(fd uintptr, raw []byte) (int, error) {

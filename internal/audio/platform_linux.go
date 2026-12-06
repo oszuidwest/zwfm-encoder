@@ -3,7 +3,6 @@
 package audio
 
 import (
-	"context"
 	"log/slog"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio/alsa"
@@ -12,16 +11,8 @@ import (
 func getPlatformConfig() CaptureConfig {
 	return CaptureConfig{
 		DefaultDevice: alsa.DefaultDevice,
-		Open:          openALSA,
+		Open:          alsa.Open,
 	}
-}
-
-func openALSA(ctx context.Context, device string) (Source, error) {
-	c, err := alsa.Open(ctx, device)
-	if err != nil {
-		return nil, err // not a typed nil in the interface
-	}
-	return c, nil
 }
 
 // Devices lists ALSA capture devices without using the device cache.

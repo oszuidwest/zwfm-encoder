@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,72 +87,56 @@ func (d *fakeDevice) commands() []uintptr {
 	return slices.Clone(d.cmds)
 }
 
-func readFull(t *testing.T, c *Capture, n int) []byte {
+// within fails the test when f does not return in time.
+func within[T any](t *testing.T, f func() T) T {
 	t.Helper()
-	got := make([]byte, n)
-	done := make(chan error, 1)
-	go func() { _, err := io.ReadFull(c, got); done <- err }()
+	done := make(chan T, 1)
+	go func() { done <- f() }()
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("Read: %v", err)
-		}
+	case v := <-done:
+		return v
 	case <-time.After(5 * time.Second):
-		t.Fatal("Read did not return")
-	}
-	return got
-}
-
-func waitDone(t *testing.T, c *Capture) error {
-	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(5 * time.Second):
-		t.Fatal("Wait did not return")
-		return nil
+		t.Fatal("capture did not return")
+		var zero T
+		return zero
 	}
 }
 
-func TestCaptureDeliversAudio(t *testing.T) {
-	t.Parallel()
-	d, p := newFakeDevice(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	c := start(ctx, p)
-	pcm := []byte{1, 2, 3, 4, 5, 6, 7, 8}
-	if _, err := d.dev.Write(pcm); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFull(t, c, len(pcm)); !bytes.Equal(got, pcm) {
-		t.Fatalf("read % x, want % x", got, pcm)
-	}
-	if cmds := d.commands(); len(cmds) == 0 || cmds[0] != ioctlStart {
-		t.Fatalf("commands %#x, want START before reading", cmds)
-	}
-	cancel()
-	if err := waitDone(t, c); err != nil {
-		t.Fatalf("Wait after cancel = %v, want nil", err)
-	}
-}
-
-func TestPartialReadsMakeWholePeriods(t *testing.T) {
+func TestCaptureDeliversWholePeriods(t *testing.T) {
 	t.Parallel()
 	d, p := newFakeDevice(t)
 	p.period = 4
 	read := p.xfer
 	p.xfer = func(fd uintptr, raw []byte) (int, error) { return read(fd, raw[:min(len(raw), 3*4)]) }
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	c := start(ctx, p)
-	if _, err := d.dev.Write(make([]byte, 2*4*4)); err != nil {
+	pcm := make([]byte, 2*4*4)
+	for i := range pcm {
+		pcm[i] = byte(i)
+	}
+	if _, err := d.dev.Write(pcm); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if n, err := c.Read(make([]byte, 64)); n != 16 || err != nil {
-			t.Fatalf("Read = %d, %v; want one whole period of 16 bytes", n, err)
+	// Each Read returns at most one queued chunk, so two Reads get all the
+	// audio only if each chunk is a whole period.
+	got := within(t, func() []byte {
+		var got []byte
+		for range 2 {
+			b := make([]byte, 64)
+			n, _ := c.Read(b)
+			got = append(got, b[:n]...)
 		}
+		return got
+	})
+	if !bytes.Equal(got, pcm) {
+		t.Fatalf("read % x, want % x", got, pcm)
+	}
+	if cmds := d.commands(); len(cmds) == 0 || cmds[0] != ioctlStart {
+		t.Fatalf("commands %#x, want START before reading", cmds)
+	}
+	cancel()
+	if err := within(t, c.Wait); err != nil {
+		t.Fatalf("Wait after cancel = %v, want nil", err)
 	}
 }
 
@@ -165,57 +148,31 @@ func TestCancelDuringCleanupKeepsFailure(t *testing.T) {
 	p.release = func() { cancel(); release() }
 	c := start(ctx, p)
 	d.fail(unix.EIO)
-	if err := waitDone(t, c); !errors.Is(err, unix.EIO) {
+	if err := within(t, c.Wait); !errors.Is(err, unix.EIO) {
 		t.Fatalf("Wait = %v, want EIO", err)
 	}
 }
 
-func TestCancelEndsPendingReadAndWait(t *testing.T) {
+func TestCancelReleasesDevice(t *testing.T) {
 	t.Parallel()
-	_, p := newFakeDevice(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	c := start(ctx, p)
-	readErr := make(chan error, 1)
-	go func() { _, err := c.Read(make([]byte, 64)); readErr <- err }()
-	time.Sleep(50 * time.Millisecond) // let both block
-	cancel()
-	select {
-	case err := <-readErr:
-		if !errors.Is(err, io.EOF) {
-			t.Fatalf("pending Read = %v, want io.EOF", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("pending Read did not return after cancel")
-	}
-	if err := waitDone(t, c); err != nil {
-		t.Fatalf("Wait = %v, want nil", err)
-	}
-	if err := p.f.SetReadDeadline(time.Time{}); err == nil {
-		t.Fatal("device file still open after Wait")
-	}
-}
-
-func TestUnreadCaptureDropsAndStillEnds(t *testing.T) {
-	t.Parallel()
-	_, p := newFakeDevice(t)
-	p.period = sampleRate / 10
-	var reads atomic.Int32
-	readMany := make(chan struct{})
-	p.xfer = func(_ uintptr, raw []byte) (int, error) {
-		if reads.Add(1) == 50 { // well past the one-second queue
-			close(readMany)
-		}
-		return len(raw) / 4, nil
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	c := start(ctx, p)
-	<-readMany
-	cancel()
-	if err := waitDone(t, c); err != nil {
-		t.Fatalf("Wait = %v, want nil", err)
-	}
-	if got, err := io.ReadAll(c); err != nil || len(got) != cap(c.chunks)*sampleRate/10*4 {
-		t.Fatalf("ReadAll after cancel = %d bytes, %v; want the full queue", len(got), err)
+	for _, beforeStart := range []bool{true, false} {
+		t.Run(fmt.Sprintf("before start %v", beforeStart), func(t *testing.T) {
+			t.Parallel()
+			_, p := newFakeDevice(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			if beforeStart {
+				cancel()
+			}
+			c := start(ctx, p)
+			time.Sleep(50 * time.Millisecond) // let the pump block in a read
+			cancel()
+			if err := within(t, c.Wait); err != nil {
+				t.Fatalf("Wait = %v, want nil", err)
+			}
+			if err := p.f.SetReadDeadline(time.Time{}); err == nil {
+				t.Fatal("device file still open after Wait")
+			}
+		})
 	}
 }
 
@@ -238,7 +195,7 @@ func TestCancelDuringResume(t *testing.T) {
 	d.fail(unix.ESTRPIPE)
 	<-resuming
 	cancel()
-	if err := waitDone(t, c); err != nil {
+	if err := within(t, c.Wait); err != nil {
 		t.Fatalf("Wait = %v, want nil", err)
 	}
 	if slices.Contains(d.commands(), ioctlPrepare) {
@@ -246,44 +203,38 @@ func TestCancelDuringResume(t *testing.T) {
 	}
 }
 
-func TestBadStartOrFrameCountEndsCapture(t *testing.T) {
+func TestFailedCommandEndsCapture(t *testing.T) {
 	t.Parallel()
-	t.Run("START fails", func(t *testing.T) {
-		t.Parallel()
-		d, p := newFakeDevice(t)
-		d.cmd = func(request uintptr) error {
-			if request == ioctlStart {
-				return unix.EIO
-			}
-			return nil
-		}
-		if err := waitDone(t, start(context.Background(), p)); !errors.Is(err, unix.EIO) {
-			t.Fatalf("Wait = %v, want EIO", err)
-		}
-	})
-	for _, frames := range []int{0, -1, 5} {
-		t.Run(fmt.Sprintf("%d frames", frames), func(t *testing.T) {
+	for name, request := range map[string]uintptr{"START": ioctlStart, "PREPARE after overrun": ioctlPrepare} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, p := newFakeDevice(t)
-			p.xfer = func(uintptr, []byte) (int, error) { return frames, nil }
-			if err := waitDone(t, start(context.Background(), p)); err == nil || !strings.Contains(err.Error(), "frames") {
-				t.Fatalf("Wait = %v, want a frame count error", err)
+			d, p := newFakeDevice(t)
+			d.cmd = func(r uintptr) error {
+				if r == request {
+					return unix.EBADFD
+				}
+				return nil
+			}
+			c := start(context.Background(), p)
+			d.fail(unix.EPIPE)
+			if err := within(t, c.Wait); !errors.Is(err, unix.EBADFD) {
+				t.Fatalf("Wait = %v, want the %s error", err, name)
 			}
 		})
 	}
 }
 
-func TestCancelledBeforeStart(t *testing.T) {
+func TestBadFrameCountEndsCapture(t *testing.T) {
 	t.Parallel()
-	_, p := newFakeDevice(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	c := start(ctx, p)
-	if err := waitDone(t, c); err != nil {
-		t.Fatalf("Wait = %v, want nil", err)
-	}
-	if _, err := c.Read(make([]byte, 4)); !errors.Is(err, io.EOF) {
-		t.Fatalf("Read = %v, want io.EOF", err)
+	for _, frames := range []int{0, -1, 5} {
+		t.Run(fmt.Sprintf("%d frames", frames), func(t *testing.T) {
+			t.Parallel()
+			_, p := newFakeDevice(t)
+			p.xfer = func(uintptr, []byte) (int, error) { return frames, nil }
+			if err := within(t, start(context.Background(), p).Wait); err == nil || !strings.Contains(err.Error(), "frames") {
+				t.Fatalf("Wait = %v, want a frame count error", err)
+			}
+		})
 	}
 }
 
@@ -295,10 +246,9 @@ func TestDisconnectEndsCapture(t *testing.T) {
 			d, p := newFakeDevice(t)
 			c := start(context.Background(), p)
 			d.fail(errno)
-			_, readErr := io.ReadAll(c)
-			err := waitDone(t, c)
-			if !errors.Is(err, errno) || !errors.Is(readErr, errno) {
-				t.Fatalf("Wait = %v, Read = %v; want both to carry %v", err, readErr, errno)
+			err := within(t, c.Wait)
+			if !errors.Is(err, errno) {
+				t.Fatalf("Wait = %v, want %v", err, errno)
 			}
 			unplugged := errors.Is(errno, unix.ENODEV) || errors.Is(errno, unix.ENXIO)
 			if strings.Contains(err.Error(), "disconnected") != unplugged {
@@ -308,36 +258,28 @@ func TestDisconnectEndsCapture(t *testing.T) {
 	}
 }
 
-func TestOverrunRestartsStream(t *testing.T) {
-	t.Parallel()
-	d, p := newFakeDevice(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	c := start(ctx, p)
-	d.fail(unix.EPIPE)
-	if got := readFull(t, c, 4); !bytes.Equal(got, []byte{0, 0, 0, 0}) {
-		t.Fatalf("audio after overrun = % x", got)
-	}
-	want := []uintptr{ioctlStart, ioctlPrepare, ioctlStart}
-	if got := d.commands(); !slices.Equal(got, want) {
-		t.Fatalf("commands %#x, want %#x", got, want)
-	}
-}
-
-func TestSuspendResumes(t *testing.T) {
+func TestRecoveryRestartsStream(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
+		fail    error
 		resumes []error
 		want    []uintptr
 	}{
 		{
-			name:    "resumed after EAGAIN",
+			name: "overrun",
+			fail: unix.EPIPE,
+			want: []uintptr{ioctlStart, ioctlPrepare, ioctlStart},
+		},
+		{
+			name:    "suspend resumed after EAGAIN",
+			fail:    unix.ESTRPIPE,
 			resumes: []error{unix.EAGAIN, nil},
 			want:    []uintptr{ioctlStart, ioctlResume, ioctlResume},
 		},
 		{
-			name:    "no resume support",
+			name:    "suspend without resume support",
+			fail:    unix.ESTRPIPE,
 			resumes: []error{unix.ENOSYS},
 			want:    []uintptr{ioctlStart, ioctlResume, ioctlPrepare, ioctlStart},
 		},
@@ -346,14 +288,11 @@ func TestSuspendResumes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			d, p := newFakeDevice(t)
-			var mu sync.Mutex
-			resumes := slices.Clone(tt.resumes)
-			d.cmd = func(request uintptr) error {
+			resumes := tt.resumes
+			d.cmd = func(request uintptr) error { // only the pump calls it
 				if request != ioctlResume {
 					return nil
 				}
-				mu.Lock()
-				defer mu.Unlock()
 				err := resumes[0]
 				resumes = resumes[1:]
 				return err
@@ -361,28 +300,14 @@ func TestSuspendResumes(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			c := start(ctx, p)
-			d.fail(unix.ESTRPIPE)
-			readFull(t, c, 4)
+			d.fail(tt.fail)
+			if err := within(t, func() error { _, err := io.ReadFull(c, make([]byte, 4)); return err }); err != nil {
+				t.Fatalf("Read after recovery = %v", err)
+			}
 			if got := d.commands(); !slices.Equal(got, tt.want) {
 				t.Fatalf("commands %#x, want %#x", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestFailedRecoveryEndsCapture(t *testing.T) {
-	t.Parallel()
-	d, p := newFakeDevice(t)
-	d.cmd = func(request uintptr) error {
-		if request == ioctlPrepare {
-			return unix.EBADFD
-		}
-		return nil
-	}
-	c := start(context.Background(), p)
-	d.fail(unix.EPIPE)
-	if err := waitDone(t, c); !errors.Is(err, unix.EBADFD) {
-		t.Fatalf("Wait = %v, want the PREPARE error", err)
 	}
 }
 
