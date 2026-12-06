@@ -32,7 +32,7 @@ On macOS the recording spool is `~/Library/Application Support/encoder/recording
 - Raspberry Pi 4 or 5
 - [HiFiBerry Digi+ I/O](https://www.hifiberry.com/shop/boards/hifiberry-digi-io/) or [HiFiBerry DAC+ ADC](https://www.hifiberry.com/shop/boards/dacplus-adc/) (not needed with a Dante-compatible input)
 - Raspberry Pi OS Trixie Lite (64-bit)
-- `ffmpeg` (for encoding; it needs no SRT support, because the encoder sends SRT itself)
+- `ffmpeg` (for MP3 and Opus encoding; SRT and PCM are built in)
 - `alsa-utils` (optional; provides `alsamixer` and restores mixer settings at boot)
 
 ## Installation

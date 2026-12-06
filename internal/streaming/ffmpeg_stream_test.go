@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -100,6 +104,49 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			}
 		})
 	}
+}
+
+// At most 3 s of audio: FFmpeg 7.1 and 8.0 read 4.3 s by default before their first output.
+func TestFFmpegListenerStreamServesLateSubscriber(t *testing.T) {
+	t.Parallel()
+	ffmpegPath, _ := requireFFmpegTools(t)
+	if !ffmpegHasEncoder(t, ffmpegPath, "libopus") && os.Getenv("REQUIRE_FFMPEG") == "" {
+		t.Skip("ffmpeg encoder libopus not available")
+	}
+	port := testnet.FreeUDPPort(t)
+	stream := &types.Stream{ID: "opus-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecOpus}
+	m, events := startStreamWith(t, ffmpegPath, stream)
+	received, fed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(fed)
+		block := testPCM(pcmts.BlockFrames)
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(pcmts.BlockDuration) {
+			select {
+			case <-received:
+				return
+			default:
+				m.WriteAudioFanOut(block)
+			}
+		}
+	}()
+	t.Cleanup(func() { _ = m.Stop(stream.ID); <-fed })
+	time.Sleep(500 * time.Millisecond)
+
+	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
+	n, err := conn.Read(make([]byte, 2048))
+	close(received)
+	_ = conn.Close()
+	if n == 0 {
+		t.Fatalf("late subscriber Read() = 0, %v; want encoded audio", err)
+	}
+	if err := m.Stop(stream.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) {
+		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
+	}
+	assertUDPPortAvailable(t, port)
 }
 
 func lastPAT(ts []byte) (int, bool) {

@@ -171,7 +171,7 @@ func (m *Manager) maybeEmitStable(id string, started *Stream) {
 	}
 }
 
-// runWriter is the per-stream goroutine that drains audioCh and writes to FFmpeg stdin.
+// runWriter is the per-stream goroutine that drains audioCh into the encoder's stdin.
 func (m *Manager) runWriter(streamID string, s *Stream) {
 	defer s.writerWg.Done()
 
@@ -207,7 +207,7 @@ func (m *Manager) runWriter(streamID string, s *Stream) {
 //
 // A ProcessStarting placeholder is inserted into the map while the lock is
 // released for old-writer cleanup and process startup. This prevents
-// concurrent Start calls from launching duplicate FFmpeg processes while
+// concurrent Start calls from launching duplicate encoders while
 // keeping the lock free for WriteAudio and Statuses on other streams.
 func (m *Manager) Start(stream *types.Stream) (bool, error) {
 	return m.StartIfActive(stream, nil)
@@ -671,33 +671,18 @@ func (m *Manager) Stop(streamID string) error {
 
 	slog.Info("stopping stream", "stream_id", streamID)
 
-	// 1. Close audio channel - no more data from distributor.
-	//    Writer's for-range will exit after draining remaining items.
 	stream.closeAudioCh()
-
-	// 2. Cancel the process. The stream's own cancel above already did, as
-	//    the parent of the process context; this keeps the cause explicit.
-	//    For stream processes (no cmd.Cancel set), exec.CommandContext sends
-	//    SIGKILL, breaking the pipe and unblocking a writer in stdin.Write().
+	// Stop's cancel above already canceled the run; this keeps the cause explicit.
 	result.Cancel(errStoppedByUser)
-
-	// 3. Wait for process exit with timeout escalation.
-	//    Must complete before writerWg.Wait - guarantees the process is
-	//    dead and the pipe is broken, so the writer can exit.
+	// The run must end before writerWg.Wait: that unblocks a writer stuck in WriteStdin.
 	_ = ffmpeg.WaitEscalating(result, 5*time.Second, 2*time.Second,
 		func() { slog.Warn("stream did not stop in time, sending signal", "stream_id", streamID) },
 		func() { slog.Error("stream force killed", "stream_id", streamID) })
-
-	// 4. Writer goroutine - process is dead, pipe is broken,
-	//    any blocked Write() has returned. This returns quickly.
 	stream.writerWg.Wait()
-
-	// 5. CloseStdin - best-effort cleanup. Writer released stdinMu,
-	//    so this won't block. May be a no-op if writer already closed it.
 	result.CloseStdin()
 
-	// 6. Stop owns the terminal event: the retry monitor exits on a
-	//    ProcessStopping entry without emitting anything.
+	// Stop owns the terminal event: the retry monitor exits on a
+	// ProcessStopping entry without emitting anything.
 	m.emitStopped(streamID, stream.mode)
 
 	m.mu.Lock()
@@ -714,7 +699,7 @@ func (m *Manager) emitStopped(streamID string, mode types.StreamMode) {
 }
 
 // StopAll terminates all streams and returns any errors joined together.
-// Streams stop concurrently so one hung FFmpeg process (up to 7s of
+// Streams stop concurrently so one hung encoder (up to 7s of
 // signal/kill escalation) cannot stall shutdown of the others.
 func (m *Manager) StopAll() error {
 	m.mu.RLock()

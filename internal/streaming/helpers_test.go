@@ -1,9 +1,11 @@
 package streaming
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 	"net"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -80,4 +82,26 @@ func startMonitor(t *testing.T, m *Manager, stream *types.Stream) <-chan struct{
 	go func() { defer close(done); m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stop) }()
 	t.Cleanup(func() { _ = m.Stop(stream.ID); close(stop); waitMonitorDone(t, done) })
 	return done
+}
+
+func dialTestSubscriber(t *testing.T, addr string) srt.Conn {
+	t.Helper()
+	cfg := srt.DefaultConfig()
+	cfg.ConnectionTimeout = time.Second
+	cfg.Latency = 50 * time.Millisecond
+	cfg.StreamId = "read:test"
+	conn, err := srt.Dial("srt", addr, cfg)
+	if err != nil {
+		t.Fatalf("Dial(%s) error = %v", addr, err)
+	}
+	return conn
+}
+
+func ffmpegHasEncoder(t *testing.T, ffmpegPath, encoder string) bool {
+	t.Helper()
+	out, err := exec.Command(ffmpegPath, "-hide_banner", "-encoders").Output()
+	if err != nil {
+		t.Fatalf("ffmpeg -encoders failed: %v", err)
+	}
+	return bytes.Contains(out, []byte(" "+encoder+" "))
 }

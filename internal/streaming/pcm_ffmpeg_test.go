@@ -9,8 +9,8 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
-	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 // Golden tests against a real FFmpeg. Their names match the 'FFmpeg|MPEGTS'
@@ -109,10 +109,9 @@ func TestPCMEncoderSamplesMatchFFmpegS302M(t *testing.T) {
 		t.Skip("ffmpeg encoder s302m not available")
 	}
 	pcm := testPCM(350*pcmts.BlockFrames + 100)
-	// The FFmpeg pipeline PCM streams used before, from the same builder; it
-	// logs at warning level.
+	// FFmpeg logs warnings for this pipeline, so stderr is allowed.
 	ffmpegTS := runTool(t, true, pcm, ffmpegPath,
-		BuildPipeArgs(&types.Stream{Mode: types.StreamModeListener, Codec: types.CodecPCM})...)
+		append(ffmpeg.BaseInputArgs(), "-c:a", "s302m", "-strict", "-2", "-f", "mpegts", "pipe:1")...)
 	ourTS := pcmts.NewMuxer().AppendBlock(nil, pcm)
 
 	// Both streams go through FFmpeg's own demuxer, not a parser of ours.

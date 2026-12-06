@@ -121,8 +121,6 @@ func TestBuildCodecArgs(t *testing.T) {
 		{name: "mp3 custom bitrate", codec: CodecMP3, bitrate: 192, want: []string{"libmp3lame", "-b:a", "192k"}},
 		{name: "opus default includes frame duration", codec: CodecOpus, bitrate: 0, want: []string{"libopus", "-b:a", "128k", "-frame_duration", "10"}},
 		{name: "opus custom bitrate includes frame duration", codec: CodecOpus, bitrate: 96, want: []string{"libopus", "-b:a", "96k", "-frame_duration", "10"}},
-		{name: "pcm", codec: CodecPCM, bitrate: 0, want: []string{"s302m", "-strict", "-2"}},
-		{name: "unknown falls back to pcm", codec: Codec("aac"), bitrate: 0, want: []string{"s302m", "-strict", "-2"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -30,13 +30,6 @@ func TestBuildPipeArgs(t *testing.T) {
 			wantFmt:   "mpegts",
 			wantPAT:   true,
 		},
-		{
-			name:      "pcm writes mpegts pipe with pat cadence",
-			codec:     types.CodecPCM,
-			wantCodec: "s302m",
-			wantFmt:   "mpegts",
-			wantPAT:   true,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

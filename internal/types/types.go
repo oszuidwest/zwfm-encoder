@@ -212,8 +212,7 @@ func (s *Stream) MaxRetriesOrDefault() int {
 	return s.MaxRetries
 }
 
-// codecPreset defines encoding parameters for a codec.
-// A zero defaultBitrate omits -b:a for uncompressed codecs.
+// codecPreset defines a codec's container and, for FFmpeg codecs, its encoder.
 type codecPreset struct {
 	encoder        string
 	format         string
@@ -223,13 +222,10 @@ type codecPreset struct {
 	extraArgs      []string
 }
 
-// codecPresets maps each codec to its FFmpeg encoding parameters.
 var codecPresets = map[Codec]codecPreset{
 	CodecMP3:  {encoder: "libmp3lame", format: "mp3", fileExt: "mp3", contentType: "audio/mpeg", defaultBitrate: 320},
 	CodecOpus: {encoder: "libopus", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", defaultBitrate: 128, extraArgs: []string{"-frame_duration", "10"}},
-	// SMPTE 302M is the only PCM-in-MPEG-TS encoder Liquidsoap can decode.
-	// FFmpeg marks s302m as experimental, so -strict -2 is required.
-	CodecPCM: {encoder: "s302m", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", extraArgs: []string{"-strict", "-2"}},
+	CodecPCM:  {format: "mpegts", fileExt: "ts", contentType: "audio/mp2t"},
 }
 
 // EncodesInProcess reports whether this codec streams and records without FFmpeg.
@@ -265,19 +261,15 @@ func (c Codec) ContentType() string {
 }
 
 // DefaultBitrate returns the codec's default bitrate in kbit/s.
-// It returns 0 for PCM and unknown codecs, meaning no -b:a flag.
+// It returns 0 for PCM and unknown codecs.
 func (c Codec) DefaultBitrate() int {
 	return codecPresets[c].defaultBitrate
 }
 
-// BuildCodecArgs returns FFmpeg encoder arguments for the given codec and bitrate.
+// BuildCodecArgs returns FFmpeg encoder arguments for MP3 or Opus at the given bitrate.
 // A bitrate of 0 uses the codec's default settings.
 func BuildCodecArgs(codec Codec, bitrate int) []string {
-	preset, ok := codecPresets[codec]
-	if !ok {
-		slog.Error("unknown codec arguments requested, falling back to PCM encoder", "codec", codec)
-		preset = codecPresets[CodecPCM]
-	}
+	preset := codecPresets[codec]
 	args := []string{preset.encoder}
 	if preset.defaultBitrate > 0 {
 		kbit := preset.defaultBitrate
