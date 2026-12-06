@@ -17,15 +17,20 @@ import (
 func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := NewManager("/nonexistent/ffmpeg-test")
-		var events []string
-		m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) { events = append(events, event) }, nil)
+		events := recordStreamEvents(m)
 		cfg := validStream()
-		old := &Stream{state: types.ProcessError, audioCh: make(chan []byte)}
+		old := &Stream{state: types.ProcessError, audioCh: make(chan []byte), backoff: util.NewBackoff(time.Millisecond, time.Millisecond)}
 		old.writerWg.Add(1)
 		m.streams[cfg.ID] = old
 		done := make(chan error, 1)
 		go func() { _, err := m.Start(cfg); done <- err }()
 		synctest.Wait()
+		// The replacement has claimed the ID before the old monitor starts.
+		claim := m.current(cfg.ID)
+		m.MonitorAndRetry(cfg.ID, old, staticStreamContext{stream: cfg}, nil)
+		if m.current(cfg.ID) != claim {
+			t.Error("the old monitor replaced or removed the new claim")
+		}
 		if err := m.Stop(cfg.ID); err != nil {
 			old.writerWg.Done()
 			t.Fatal(err)
@@ -34,8 +39,8 @@ func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatalf("resumed startup = %v, want a cancelled claim reported like a lost one", err)
 		}
-		if len(m.Statuses()) != 0 || !slices.Equal(events, []string{"stream_stopped"}) {
-			t.Fatalf("canceled startup published a late stream or events %q", events)
+		if names := events.names(); len(m.Statuses()) != 0 || !slices.Equal(names, []string{"stream_stopped"}) {
+			t.Fatalf("canceled startup published a late stream or events %q", names)
 		}
 	})
 }

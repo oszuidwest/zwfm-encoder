@@ -31,41 +31,42 @@ func validStream() *types.Stream {
 	}
 }
 
-func TestStartWithExistingEntry(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		state types.ProcessState
-		// shortcut: Start returns (false, nil) and keeps the entry; otherwise it
-		// relaunches, which fails on the missing ffmpeg binary.
-		shortcut bool
-	}{
-		{"running", types.ProcessRunning, true},
-		{"starting", types.ProcessStarting, true},
-		{"error", types.ProcessError, false},
-		{"stopped", types.ProcessStopped, false},
+func TestStartCallerWithMissingFFmpeg(t *testing.T) {
+	const absent = "absent"
+	for state, wantStart := range map[types.ProcessState]bool{
+		absent:                true,
+		types.ProcessRunning:  false,
+		types.ProcessStarting: false,
+		types.ProcessError:    true,
+		types.ProcessStopped:  true,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(string(state), func(t *testing.T) {
 			m := NewManager("/nonexistent/ffmpeg-binary-for-test")
+			events := recordStreamEvents(m)
 			stream := validStream()
-			existing := &Stream{state: tc.state}
-			m.streams[stream.ID] = existing
-			started, err := m.Start(stream)
-			if started == tc.shortcut {
-				t.Fatalf("Start reported started=%t for a %s entry; "+
-					"the caller would spawn a duplicate monitor or miss a failed relaunch", started, tc.name)
+			existing := &Stream{state: state}
+			if state != absent {
+				m.streams[stream.ID] = existing
 			}
-			if !tc.shortcut {
-				if err == nil {
-					t.Errorf("Start took the already-active shortcut for a %s entry; "+
-						"it must fall through to a relaunch", tc.name)
+			started, err := m.Start(stream)
+			if started != wantStart || (err != nil) != wantStart {
+				t.Fatalf("Start() = (%t, %v), want started=%t and error present=%t", started, err, wantStart, wantStart)
+			}
+			if !wantStart {
+				if m.current(stream.ID) != existing {
+					t.Fatal("Start replaced the active entry")
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("Start returned error: %v", err)
+
+			if got := m.Statuses()[stream.ID]; got.State != types.ProcessError || got.Error != err.Error() || got.RetryCount != 1 {
+				t.Fatalf("failed launch status = %+v, want first failure with %q", got, err)
 			}
-			if m.streams[stream.ID] != existing {
-				t.Errorf("Start replaced the existing stream entry")
+			if delay := m.current(stream.ID).backoff.Current(); delay < 2*types.InitialRetryDelay {
+				t.Fatalf("backoff after failed launch = %s", delay)
+			}
+			if names := events.names(); !slices.Equal(names, []string{"stream_error"}) || events.last("stream_error").err != err.Error() {
+				t.Fatalf("launch events = %+v, want one stream_error with %q", events.events, err)
 			}
 		})
 	}
@@ -206,61 +207,6 @@ func TestStartReportsNotStartedOnValidationError(t *testing.T) {
 	}
 	if started {
 		t.Error("Start reported started=true on validation failure")
-	}
-}
-
-func TestStartKeepsFailedCallerLaunchForRetry(t *testing.T) {
-	m := NewManager("/nonexistent/ffmpeg-binary-for-test")
-	var events []string
-	m.SetEventCallback(func(_, _, _, event, _, errMsg string, _ int) { events = append(events, event+": "+errMsg) }, nil)
-	stream := validStream()
-	started, err := m.Start(stream)
-	if err == nil || !started {
-		t.Fatalf("Start() = (%t, %v), want true and an error", started, err)
-	}
-	s := m.streams[stream.ID]
-	want := []string{"stream_error: " + err.Error()}
-	if s.state != types.ProcessError || s.lastError != err.Error() || s.retryCount != 1 ||
-		s.backoff.Current() < 2*types.InitialRetryDelay || !slices.Equal(events, want) {
-		t.Fatalf("entry = %s %q retry %d backoff %s, events %q; want a failed run with error %q",
-			s.state, s.lastError, s.retryCount, s.backoff.Current(), events, want)
-	}
-}
-
-func TestCallerRetriesEncoderThatFailsToStart(t *testing.T) {
-	path := fakeLongRunningExecutable(t)
-	m := NewManager(path)
-	cfg := validStream()
-	if ok, err := m.Start(cfg); err != nil || !ok {
-		t.Fatalf("Start() = %v, %v", ok, err)
-	}
-	entry := m.current(cfg.ID)
-	entry.backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
-	startMonitor(t, m, cfg)
-	// FFmpeg is missing for a while, as during an upgrade.
-	if err := os.Rename(path, path+".old"); err != nil {
-		t.Fatal(err)
-	}
-	if err := entry.result.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	status := func() types.ProcessStatus { return m.Statuses()[cfg.ID] }
-	waitUntil(t, "a failed restart in error", func() bool { return strings.HasPrefix(status().Error, "start ffmpeg") })
-	if err := os.Rename(path+".old", path); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "a retry once FFmpeg is back", func() bool { return status().State == types.ProcessRunning })
-}
-
-func TestMonitorLeavesAnotherStartAlone(t *testing.T) {
-	m := NewManager("")
-	cfg := validStream()
-	failed := &Stream{state: types.ProcessError, backoff: util.NewBackoff(time.Millisecond, time.Millisecond)}
-	starting := &Stream{state: types.ProcessStarting, backoff: util.NewBackoff(time.Millisecond, time.Millisecond)}
-	m.streams[cfg.ID] = starting
-	m.MonitorAndRetry(cfg.ID, failed, staticStreamContext{stream: cfg}, make(chan struct{}))
-	if m.current(cfg.ID) != starting {
-		t.Fatal("a late monitor removed another start's placeholder")
 	}
 }
 
@@ -506,18 +452,26 @@ func TestWriteAudioFanOutAllocationContract(t *testing.T) {
 }
 
 func TestCallerKeepsRetryingPastOldLimit(t *testing.T) {
-	m := NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n"))
+	path := writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n")
 	stream := validStream()
-	if started, err := m.Start(stream); err != nil || !started {
-		t.Fatalf("Start() = %v, %v; want started", started, err)
-	}
+	m, _ := startStreamWith(t, path, stream)
 	m.mu.Lock()
 	m.streams[stream.ID].retryCount = 99 // The limit retrying used to stop at.
 	m.streams[stream.ID].backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
 	m.mu.Unlock()
 	startMonitor(t, m, stream)
-
 	waitUntil(t, "a restart past the old limit", func() bool { return m.RetryCount(stream.ID) > 100 })
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, m, stream.ID, func(status types.ProcessStatus) bool {
+		return strings.HasPrefix(status.Error, "start ffmpeg")
+	}, "a restart while FFmpeg is missing")
+	if err := os.Rename(fakeLongRunningExecutable(t), path); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "recovery after FFmpeg returns", func() bool { return m.Statuses()[stream.ID].State == types.ProcessRunning })
 }
 
 func TestMonitorListenerEncoderRetriesWhileFanoutKeepsPort(t *testing.T) {

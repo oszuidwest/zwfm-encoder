@@ -14,9 +14,11 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	srt "github.com/datarhei/gosrt"
+	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/streaming"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -425,30 +427,23 @@ func fakeFFmpegProcess(t *testing.T, path, marker string) *os.Process {
 }
 
 func TestStreamThatFailsToStartIsRetried(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
-	e.streamManager = streaming.NewManager(filepath.Join(t.TempDir(), "missing-ffmpeg"))
-	retrying := make(chan struct{}, 1)
-	e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
-		if event == "stream_retry" {
-			select {
-			case retrying <- struct{}{}:
-			default:
-			}
+	synctest.Test(t, func(t *testing.T) {
+		e := &Encoder{
+			config:        config.New(""),
+			state:         types.StateRunning,
+			stopChan:      make(chan struct{}),
+			streamManager: streaming.NewManager(nonexistentFFmpeg),
 		}
-	}, nil)
-	e.config.Streaming.Streams = []types.Stream{{ID: "s1", Enabled: true, Host: "127.0.0.1", Port: 9000, Codec: types.CodecMP3, Bitrate: 192}}
-	e.mu.Lock()
-	e.state, e.sourceRunID = types.StateRunning, 1
-	e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
-	e.mu.Unlock()
-
-	if err := e.StartStream("s1"); err == nil {
-		t.Fatal("StartStream reported success without an FFmpeg binary")
-	}
-	select {
-	case <-retrying:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the stream that failed to start got no retry")
-	}
+		defer close(e.stopChan)
+		e.config.Streaming.Streams = []types.Stream{{ID: "s1", Enabled: true, Host: "localhost", Port: 9000, Codec: types.CodecMP3}}
+		var lastEvent string
+		e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _ int) { lastEvent = event }, nil)
+		if err := e.StartStream("s1"); err == nil {
+			t.Fatal("StartStream succeeded without FFmpeg")
+		}
+		synctest.Wait()
+		if lastEvent != "stream_retry" {
+			t.Fatalf("last event = %q, want stream_retry", lastEvent)
+		}
+	})
 }
