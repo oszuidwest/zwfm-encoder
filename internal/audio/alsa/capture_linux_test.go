@@ -91,7 +91,8 @@ func TestCaptureDeliversWholePeriods(t *testing.T) {
 	p.period = 4
 	read := p.xfer
 	p.xfer = func(fd uintptr, raw []byte) (int, error) { return read(fd, raw[:min(len(raw), 3*4)]) }
-	c := start(t.Context(), p)
+	ctx, cancel := context.WithCancel(t.Context())
+	c := start(ctx, p)
 	pcm := make([]byte, 2*4*4)
 	for i := range pcm {
 		pcm[i] = byte(i)
@@ -112,6 +113,10 @@ func TestCaptureDeliversWholePeriods(t *testing.T) {
 	}
 	if cmds := d.commands(); len(cmds) == 0 || cmds[0] != ioctlStart {
 		t.Fatalf("commands %#x, want START before reading", cmds)
+	}
+	cancel() // Wake must end the blocked read
+	if err := c.Wait(); err != nil {
+		t.Fatalf("Wait after cancel = %v, want nil", err)
 	}
 }
 

@@ -309,6 +309,8 @@ func (p *pcm) Next() ([]byte, error) {
 		}
 		if err == nil {
 			chunk = p.conv.convert(chunk, p.raw[:frames*frameBytes])
+		} else if p.ctx.Err() != nil {
+			return nil, err
 		} else if err := p.recover(err); err != nil {
 			return nil, err
 		}
@@ -340,8 +342,6 @@ func (p *pcm) read(raw []byte) (int, error) {
 	return frames, opErr
 }
 
-// recover restarts the stream after an overrun or suspend. After a Wake the
-// read fails with a deadline error, which ends capture like any other.
 func (p *pcm) recover(err error) error {
 	switch {
 	case errors.Is(err, unix.EPIPE):
