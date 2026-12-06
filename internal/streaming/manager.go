@@ -28,8 +28,8 @@ var errStoppedByUser = errors.New("stopped by user")
 // At ~100ms per chunk, 5 chunks provides ~500ms of buffer.
 const audioBufferSize = 5
 
-// encoderStdoutBufferSize is whole TS packets, so reads of the PCM encoder's
-// packet-aligned io.Pipe writes never end inside a packet.
+// encoderStdoutBufferSize is whole TS packets, so reads of the in-process
+// encoder's packet-aligned io.Pipe writes never end inside a packet.
 const encoderStdoutBufferSize = 22 * pcmts.PacketSize
 
 // Variables so lifecycle tests can shorten escalation without changing production defaults.
@@ -387,7 +387,7 @@ func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) 
 
 func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (ffmpeg.Process, error) {
 	if stream.Codec.EncodesInProcess() {
-		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil))
+		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil, stream.Codec, stream.Bitrate))
 	}
 	return ffmpeg.AsProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildPipeArgs(stream)))
 }

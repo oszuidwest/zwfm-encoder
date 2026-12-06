@@ -173,14 +173,14 @@ func (r *GenericRecorder) reserveOutput(job *prepareJob) (*recordingOutput, erro
 	return output, err
 }
 
-// pcmRecordingSink lets tests fail or hold PCM file writes.
-var pcmRecordingSink = func(f *os.File) io.Writer { return f }
+// inProcessRecordingSink lets tests fail or hold the in-process encoder's file writes.
+var inProcessRecordingSink = func(f *os.File) io.Writer { return f }
 
-// startEncoder writes PCM through the reserved descriptor, which
+// startEncoder writes PCM and Opus through the reserved descriptor, which
 // recordingOutput closes after Wait; FFmpeg reopens the path.
 func (r *GenericRecorder) startEncoder(cfg *types.Recorder, file *os.File) (ffmpeg.Process, error) {
 	if cfg.Codec.EncodesInProcess() {
-		return ffmpeg.AsProcess(pcmts.StartEncoder(context.Background(), pcmRecordingSink(file)))
+		return ffmpeg.AsProcess(pcmts.StartEncoder(context.Background(), inProcessRecordingSink(file), cfg.Codec, cfg.Bitrate))
 	}
 	return ffmpeg.AsProcess(ffmpeg.StartProcess(r.ffmpegPath, encoderArgs(cfg, file.Name())))
 }
@@ -239,7 +239,7 @@ func prepareRecordingDir(storageMode types.StorageMode, dir string) error {
 // recordingOutput keeps the exclusive reservation open through finalization,
 // so a removed/replaced path cannot be mistaken for this encoder's file.
 // Recording directories must be writable only by trusted operators: FFmpeg
-// (MP3, Opus) reopens the reserved path, so arbitrary hostile directory
+// (MP3) reopens the reserved path, so arbitrary hostile directory
 // mutation is unsupported.
 // Its ticket belongs to the recorder until the output is committed.
 type recordingOutput struct {

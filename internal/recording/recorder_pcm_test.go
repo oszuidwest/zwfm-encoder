@@ -22,11 +22,11 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// pcmRecorder has no FFmpeg, so only the in-process encoder can write.
-func pcmRecorder(t *testing.T, id string, mode types.RecordingMode) *GenericRecorder {
+// inProcessRecorder has no FFmpeg, so only the in-process encoder can write.
+func inProcessRecorder(t *testing.T, id string, codec types.Codec, mode types.RecordingMode) *GenericRecorder {
 	t.Helper()
 	cfg := localOnDemandRecorder(t, id)
-	cfg.Codec, cfg.RecordingMode = types.CodecPCM, mode
+	cfg.Codec, cfg.RecordingMode = codec, mode
 	return newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: filepath.Join(t.TempDir(), "no-ffmpeg")})
 }
 
@@ -54,14 +54,14 @@ func writeChunks(r *GenericRecorder, pcm []byte) {
 
 func replaceSink(t *testing.T, wrap func(*os.File) io.Writer) {
 	t.Helper()
-	previous := pcmRecordingSink
-	pcmRecordingSink = wrap
-	t.Cleanup(func() { pcmRecordingSink = previous })
+	previous := inProcessRecordingSink
+	inProcessRecordingSink = wrap
+	t.Cleanup(func() { inProcessRecordingSink = previous })
 }
 
 func TestPCMRecordingMuxesEachSegment(t *testing.T) {
 	neverRotate(t)
-	r := pcmRecorder(t, "pcm-rotate", types.RecordingHourly)
+	r := inProcessRecorder(t, "pcm-rotate", types.CodecPCM, types.RecordingHourly)
 	first := startCaptureTestRecorder(t, r)
 	before, after := testPCM(12*pcmts.BlockFrames, 1), testPCM(8*pcmts.BlockFrames+7, 2) // and a tail at stop
 	writeChunks(r, before)
@@ -74,7 +74,7 @@ func TestPCMRecordingMuxesEachSegment(t *testing.T) {
 }
 
 func TestPCMRecordingWritesEachBlockBeforeTheNext(t *testing.T) {
-	r := pcmRecorder(t, "pcm-sync", types.RecordingOnDemand)
+	r := inProcessRecorder(t, "pcm-sync", types.CodecPCM, types.RecordingOnDemand)
 	file := startCaptureTestRecorder(t, r)
 	block := testPCM(pcmts.BlockFrames, 1)
 	want := muxed(block)
@@ -98,12 +98,15 @@ func TestPCMRecordingWritesEachBlockBeforeTheNext(t *testing.T) {
 	assertRecordedCapture(t, file, want)
 }
 
-func TestPCMRecordingWithoutInputAudioIsDiscarded(t *testing.T) {
-	for _, silenceFilled := range []bool{false, true} {
-		t.Run("silenceFilled="+strconv.FormatBool(silenceFilled), func(t *testing.T) {
-			r := pcmRecorder(t, "pcm-empty", types.RecordingOnDemand)
+func TestInProcessRecordingWithoutInputAudioIsDiscarded(t *testing.T) {
+	for _, tc := range []struct {
+		codec         types.Codec
+		silenceFilled bool
+	}{{types.CodecPCM, false}, {types.CodecPCM, true}, {types.CodecOpus, false}, {types.CodecOpus, true}} {
+		t.Run(string(tc.codec)+"/silenceFilled="+strconv.FormatBool(tc.silenceFilled), func(t *testing.T) {
+			r := inProcessRecorder(t, "empty", tc.codec, types.RecordingOnDemand)
 			file := startCaptureTestRecorder(t, r)
-			if silenceFilled && !WaitFor(5*time.Second, func() bool {
+			if tc.silenceFilled && !WaitFor(5*time.Second, func() bool {
 				info, err := os.Stat(file)
 				return err == nil && info.Size() > 0
 			}) {
@@ -342,7 +345,7 @@ func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.
 		t.Skip("ffmpeg not available")
 	}
-	r := pcmRecorder(t, "pcm-golden", types.RecordingOnDemand)
+	r := inProcessRecorder(t, "pcm-golden", types.CodecPCM, types.RecordingOnDemand)
 	file := startCaptureTestRecorder(t, r)
 	pcm := testPCM(150*pcmts.BlockFrames+100, 7)
 	blocks := pcm[:150*pcmts.BlockBytes]

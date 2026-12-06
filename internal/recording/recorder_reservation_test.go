@@ -77,7 +77,7 @@ func TestReservationCollisionKeepsConcurrentForeignFile(t *testing.T) {
 			pcm := []byte{1, 2, 3, 4}
 			r.WriteAudio(pcm)
 			r.Stop()
-			if path == foreign || !strings.HasSuffix(path, "-2.ts") {
+			if path == foreign || !strings.HasSuffix(path, "-2.mp3") {
 				t.Fatalf("collision was not retried: output=%s, foreign=%s", path, foreign)
 			}
 			assertRecordedCapture(t, path, pcm)

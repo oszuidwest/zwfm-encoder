@@ -19,6 +19,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
+//nolint:gocyclo // One table for an FFmpeg and an in-process codec.
 func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)
@@ -29,11 +30,11 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 		transportPackets bool
 	}{
 		{types.CodecMP3, "libmp3lame", "mp3", "mp3", false},
-		{types.CodecOpus, "libopus", "mpegts", "opus", true},
+		{types.CodecOpus, "", "mpegts", "opus", true}, // encoded in process
 	} {
 		t.Run(string(tc.codec), func(t *testing.T) {
 			t.Parallel()
-			if !ffmpegHasEncoder(t, ffmpegPath, tc.encoder) && os.Getenv("REQUIRE_FFMPEG") == "" {
+			if tc.encoder != "" && !ffmpegHasEncoder(t, ffmpegPath, tc.encoder) && os.Getenv("REQUIRE_FFMPEG") == "" {
 				t.Skipf("ffmpeg encoder %s not available", tc.encoder)
 			}
 			var (
@@ -75,7 +76,7 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 				if !bytes.HasPrefix(received, []byte{0x47, 0x40, 0x00}) {
 					t.Fatalf("transport stream starts with % x, want a PAT", received[:min(4, len(received))])
 				}
-				// Stop can cut the last PES short; FFmpeg writes a PAT before each PES.
+				// Stop can cut the last PES short; a PAT comes before each PES.
 				if last, ok := lastPAT(received); ok {
 					received = received[:last]
 				}
@@ -111,11 +112,11 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 func TestFFmpegListenerStreamServesLateSubscriber(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, _ := requireFFmpegTools(t)
-	if !ffmpegHasEncoder(t, ffmpegPath, "libopus") && os.Getenv("REQUIRE_FFMPEG") == "" {
-		t.Skip("ffmpeg encoder libopus not available")
+	if !ffmpegHasEncoder(t, ffmpegPath, "libmp3lame") && os.Getenv("REQUIRE_FFMPEG") == "" {
+		t.Skip("ffmpeg encoder libmp3lame not available")
 	}
 	port := testnet.FreeUDPPort(t)
-	stream := &types.Stream{ID: "opus-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecOpus}
+	stream := &types.Stream{ID: "mp3-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3}
 	m, events := startStreamWith(t, ffmpegPath, stream)
 	received, fed := make(chan struct{}), make(chan struct{})
 	go func() {

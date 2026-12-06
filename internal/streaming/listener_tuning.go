@@ -17,6 +17,10 @@ const (
 	maxListenerQueueChunks = 256
 	// listenerLatencyPCM gives PCM retransmission time for its larger queue.
 	listenerLatencyPCM = time.Second
+	// opusChunkDuration is below the audio a stdout read holds at 256 kbit/s,
+	// the highest Opus bitrate (83 ms on average, measured), leaving room for
+	// shorter reads during VBR peaks.
+	opusChunkDuration = 60 * time.Millisecond
 )
 
 // listenerFanoutConfig returns an SRT fan-out config tuned for a listener stream.
@@ -31,10 +35,14 @@ func listenerFanoutConfig(stream *types.Stream) srtfanout.Config {
 	}
 }
 
-// PCM sizes the queue by blocks (a read holds at most about 1.4 blocks); FFmpeg sizing uses the codec byte rate.
+// PCM sizes the queue by blocks (a read holds at most about 1.4 blocks) and
+// Opus by the audio a read holds; FFmpeg sizing uses the codec byte rate.
 func listenerQueueChunks(stream *types.Stream) int {
-	if stream.Codec == types.CodecPCM {
+	switch stream.Codec {
+	case types.CodecPCM:
 		return min(int(listenerBufferDuration/pcmts.BlockDuration), maxListenerQueueChunks)
+	case types.CodecOpus:
+		return int((listenerBufferDuration + opusChunkDuration - 1) / opusChunkDuration)
 	}
 	bytesPerSec := listenerBytesPerSecond(stream)
 	targetBytes := bytesPerSec * int(listenerBufferDuration.Milliseconds()) / 1000

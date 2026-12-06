@@ -138,7 +138,7 @@ func TestTicketReservesNameWithoutAnAudioFile(t *testing.T) {
 		}
 	}
 	file := startCaptureTestRecorder(t, r)
-	if !strings.HasSuffix(file, "-2.ts") {
+	if !strings.HasSuffix(file, "-2.mp3") {
 		t.Fatalf("reused a ticket's filename: %s", file)
 	}
 	r.Stop()

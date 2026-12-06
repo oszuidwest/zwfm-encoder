@@ -11,6 +11,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/datarhei/gosrt v0.13.0
 	github.com/oszuidwest/zw-graphmail v0.0.3
+	github.com/thesyncim/gopus v0.2.11
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0

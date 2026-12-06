@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -657,6 +658,7 @@ func TestInvariantConfigApplies(t *testing.T) {
 		change   func(t *testing.T, cfg *types.Recorder)
 		afterExt string
 	}{
+		// Opus is encoded in process: its file holds a transport stream, not the payload.
 		{"CodecAndPath", types.StorageLocal, func(t *testing.T, cfg *types.Recorder) {
 			cfg.Codec, cfg.LocalPath = types.CodecOpus, t.TempDir()
 		}, ".ts"},
@@ -696,6 +698,11 @@ func TestInvariantConfigApplies(t *testing.T) {
 				{cfg.LocalPath, ".mp3", payload("before")},
 				{updated.LocalPath, tc.afterExt, payload("after")},
 			} {
+				if want.ext == ".ts" {
+					m, _ := pcmts.NewOpusMuxer(types.CodecOpus.DefaultBitrate())
+					ts, _ := m.AppendPCM(nil, []byte(want.data), true)
+					want.data = string(ts)
+				}
 				if !slices.ContainsFunc(files, func(file string) bool {
 					data, _ := os.ReadFile(file) //nolint:gosec // Test temp dir.
 					return filepath.Dir(file) == want.dir && filepath.Ext(file) == want.ext && string(data) == want.data
