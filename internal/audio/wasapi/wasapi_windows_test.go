@@ -3,11 +3,9 @@
 package wasapi
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
-	"time"
 	"unsafe"
 )
 
@@ -28,6 +26,7 @@ func TestABILayouts(t *testing.T) {
 		{"WAVEFORMATEXTENSIBLE.nBlockAlign", unsafe.Offsetof(f.blockAlign), 12},
 		{"WAVEFORMATEXTENSIBLE.wBitsPerSample", unsafe.Offsetof(f.bitsPerSample), 14},
 		{"WAVEFORMATEXTENSIBLE.cbSize", unsafe.Offsetof(f.cbSize), 16},
+		{"pcm16Stereo.cbSize", uintptr(pcm16Stereo.cbSize), 22},
 		{"WAVEFORMATEXTENSIBLE.Samples", unsafe.Offsetof(f.validBits), 18},
 		{"WAVEFORMATEXTENSIBLE.dwChannelMask", unsafe.Offsetof(f.channelMask), 20},
 		{"WAVEFORMATEXTENSIBLE.SubFormat", unsafe.Offsetof(f.subFormat), 24},
@@ -64,19 +63,6 @@ func TestGUIDsMatchHeaders(t *testing.T) {
 	}
 }
 
-func TestPCM16Format(t *testing.T) {
-	t.Parallel()
-	f := pcm16Format(48000, 2)
-	want := waveFormatExt{
-		formatTag: 0xFFFE, channels: 2, samplesPerSec: 48000, avgBytesPerSec: 192000,
-		blockAlign: 4, bitsPerSample: 16, cbSize: 22, validBits: 16, channelMask: 3,
-		subFormat: ksDataFormatSubtypePCM,
-	}
-	if f != want {
-		t.Fatalf("pcm16Format(48000, 2) = %+v, want %+v", f, want)
-	}
-}
-
 // skipWithoutAudioService skips where the Windows Audio service is stopped.
 func skipWithoutAudioService(t *testing.T, err error) {
 	t.Helper()
@@ -101,11 +87,8 @@ func TestDevicesListsCaptureEndpoints(t *testing.T) {
 }
 
 func TestOpenUnknownEndpointFails(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	c, err := Open(ctx, "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}", 48000, 2)
+	_, err := Open(t.Context(), "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}")
 	if err == nil {
-		_ = c.Close()
 		t.Fatal("Open() of an unknown endpoint succeeded")
 	}
 	skipWithoutAudioService(t, err)

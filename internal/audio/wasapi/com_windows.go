@@ -128,27 +128,18 @@ type waveFormatExt struct {
 	subFormat      windows.GUID
 }
 
-func pcm16Format(rate, channels int) waveFormatExt {
-	blockAlign := channels * 2
-	return waveFormatExt{
-		formatTag:      waveFormatExtensible,
-		channels:       uint16(channels),
-		samplesPerSec:  uint32(rate),
-		avgBytesPerSec: uint32(rate * blockAlign),
-		blockAlign:     uint16(blockAlign),
-		bitsPerSample:  16,
-		cbSize:         uint16(unsafe.Sizeof(waveFormatExt{}) - 18), // bytes after WAVEFORMATEX
-		validBits:      16,
-		channelMask:    channelMask(channels),
-		subFormat:      ksDataFormatSubtypePCM,
-	}
-}
-
-func channelMask(channels int) uint32 {
-	if channels == 1 {
-		return 0x4 // SPEAKER_FRONT_CENTER
-	}
-	return speakerFrontLeft | speakerFrontRight
+// pcm16Stereo is the format capture.Source promises: 48 kHz s16le stereo.
+var pcm16Stereo = waveFormatExt{
+	formatTag:      waveFormatExtensible,
+	channels:       2,
+	samplesPerSec:  48000,
+	avgBytesPerSec: 48000 * 4,
+	blockAlign:     4,
+	bitsPerSample:  16,
+	cbSize:         uint16(unsafe.Sizeof(waveFormatExt{}) - 18), // bytes after WAVEFORMATEX
+	validBits:      16,
+	channelMask:    speakerFrontLeft | speakerFrontRight,
+	subFormat:      ksDataFormatSubtypePCM,
 }
 
 // comObject is a COM interface: its first word points to the vtable.

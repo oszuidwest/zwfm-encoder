@@ -4,7 +4,6 @@ package wasapi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -12,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 	"golang.org/x/sys/windows"
 )
 
@@ -20,16 +20,12 @@ const (
 	// event may never fire again.
 	packetWait      = 500 * time.Millisecond
 	maxDrainPackets = 10
-	listTimeout     = 5 * time.Second
 )
 
-// Open starts shared-mode capture of 16-bit PCM from an endpoint ID,
+// Open starts shared-mode capture of 48 kHz s16le stereo from an endpoint ID,
 // [DefaultDevice] or a [LegacyPrefix] name, with Windows converting the format.
-func Open(ctx context.Context, device string, rate, channels int) (*Capture, error) {
-	format := pcm16Format(rate, channels)
-	return start(ctx, func() (session, error) {
-		return openSession(device, &format)
-	})
+func Open(ctx context.Context, device string) (capture.Source, error) {
+	return start(ctx, func() (session, error) { return openSession(device) })
 }
 
 type wasapiSession struct {
@@ -41,23 +37,20 @@ type wasapiSession struct {
 	started    bool
 	ready      windows.Handle // auto-reset
 	stop       windows.Handle // manual-reset, so a wake is never lost
-	blockAlign int
 	buf        []byte
-
-	discontinuities int
-	lastGlitchLog   time.Time
+	glitches   int
 }
 
-func openSession(device string, format *waveFormatExt) (session, error) {
-	s := &wasapiSession{blockAlign: int(format.blockAlign)}
-	if err := s.open(device, format); err != nil {
+func openSession(device string) (session, error) {
+	s := &wasapiSession{}
+	if err := s.open(device); err != nil {
 		s.close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *wasapiSession) open(device string, format *waveFormatExt) error {
+func (s *wasapiSession) open(device string) error {
 	if err := coInitialize(); err != nil {
 		return err
 	}
@@ -75,7 +68,7 @@ func (s *wasapiSession) open(device string, format *waveFormatExt) error {
 	// Zero lets the engine size the buffer from its period; run does not
 	// block on the reader.
 	flags := uint32(audclntStreamFlagsEventCallback | audclntStreamFlagsAutoConvertPCM | audclntStreamFlagsSRCDefaultQual)
-	if err := initializeShared(s.client, flags, 0, format); err != nil {
+	if err := initializeShared(s.client, flags, 0, &pcm16Stereo); err != nil {
 		return err
 	}
 	if s.ready, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
@@ -144,17 +137,16 @@ func (s *wasapiSession) next() ([]byte, error) {
 		if !ok {
 			break
 		}
-		size := int(frames) * s.blockAlign
+		size := int(frames) * int(pcm16Stereo.blockAlign)
 		if flags&audclntBufferFlagsSilent != 0 || data == nil {
 			s.buf = append(s.buf, make([]byte, size)...)
 		} else {
 			s.buf = append(s.buf, unsafe.Slice(data, size)...) //nolint:gosec // G103: the engine's packet, copied before ReleaseBuffer
 		}
 		if flags&audclntBufferFlagsDataDiscontinuity != 0 {
-			s.discontinuities++
-			if now := time.Now(); now.Sub(s.lastGlitchLog) >= dropLogInterval {
-				s.lastGlitchLog = now
-				slog.Warn("audio capture glitch: WASAPI reported a discontinuity", "total", s.discontinuities)
+			s.glitches++
+			if s.glitches == 1 || s.glitches%100 == 0 {
+				slog.Warn("audio capture glitch: WASAPI reported a discontinuity", "total", s.glitches)
 			}
 		}
 		if err := releaseBuffer(s.capture, frames); err != nil {
@@ -196,36 +188,10 @@ func (s *wasapiSession) close() {
 	}
 }
 
-// listSlot limits a COM device list that never returns to one locked thread.
-var listSlot = make(chan struct{}, 1)
-
 // Devices lists the active capture endpoints, the default one first when known.
 func Devices() ([]Device, error) {
-	select {
-	case listSlot <- struct{}{}:
-	default:
-		return nil, errors.New("an earlier audio device list has not returned")
-	}
-	type result struct {
-		devices []Device
-		err     error
-	}
-	done := make(chan result, 1)
-	go func() {
-		defer func() { <-listSlot }()
-		runtime.LockOSThread() // never unlocked: the thread exits with its COM state
-		devices, err := listDevices()
-		done <- result{devices, err}
-	}()
-	select {
-	case r := <-done:
-		return r.devices, r.err
-	case <-time.After(listTimeout):
-		return nil, fmt.Errorf("listing audio devices did not finish within %s", listTimeout)
-	}
-}
-
-func listDevices() ([]Device, error) {
+	runtime.LockOSThread() // COM stays on this thread until CoUninitialize
+	defer runtime.UnlockOSThread()
 	if err := coInitialize(); err != nil {
 		return nil, err
 	}

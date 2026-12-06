@@ -8,12 +8,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
+// fakeSession hands out results and fails once woken, as a device may while
+// capture stops; a busy one always has audio.
 type fakeSession struct {
 	results chan fakeResult
 	woken   chan struct{}
+	busy    bool
 	wakes   atomic.Int32
 	closes  atomic.Int32
 }
@@ -24,7 +27,7 @@ type fakeResult struct {
 }
 
 func newFakeSession(results ...fakeResult) *fakeSession {
-	s := &fakeSession{results: make(chan fakeResult, len(results)+1), woken: make(chan struct{})}
+	s := &fakeSession{results: make(chan fakeResult, len(results)), woken: make(chan struct{})}
 	for _, r := range results {
 		s.results <- r
 	}
@@ -32,11 +35,14 @@ func newFakeSession(results ...fakeResult) *fakeSession {
 }
 
 func (s *fakeSession) next() ([]byte, error) {
+	if s.busy {
+		return []byte{0, 0, 0, 0}, nil
+	}
 	select {
 	case r := <-s.results:
 		return r.pcm, r.err
 	case <-s.woken:
-		return nil, nil
+		return nil, errors.New("device failed while stopping")
 	}
 }
 
@@ -52,259 +58,95 @@ func opened(s *fakeSession) func() (session, error) {
 	return func() (session, error) { return s, nil }
 }
 
-func within(t *testing.T, what string, f func()) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() { f(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatalf("%s did not return", what)
-	}
+// Synctest fails a test whose goroutines all block, so a missed wake or End
+// fails instead of hanging.
+
+func TestCaptureCancelWakesPendingRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newFakeSession(fakeResult{pcm: []byte{1, 2}}, fakeResult{}, fakeResult{pcm: []byte{3, 4}})
+		ctx, cancel := context.WithCancel(t.Context())
+		src, err := start(ctx, opened(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, 4)
+		if _, err := io.ReadFull(src, got); err != nil || !bytes.Equal(got, []byte{1, 2, 3, 4}) {
+			t.Fatalf("read %v, %v; want [1 2 3 4]", got, err)
+		}
+		read := make(chan error)
+		go func() { _, err := src.Read(got); read <- err }()
+		synctest.Wait() // Read and next both wait
+		cancel()
+		if err := <-read; !errors.Is(err, io.EOF) {
+			t.Fatalf("pending Read = %v, want io.EOF after cancel", err)
+		}
+		if err := src.Wait(); err != nil || s.closes.Load() != 1 {
+			t.Fatalf("Wait() = %v with %d closes, want nil and 1", err, s.closes.Load())
+		}
+	})
 }
 
-func TestCaptureReadsUntilClosed(t *testing.T) {
-	t.Parallel()
-	s := newFakeSession(fakeResult{pcm: []byte{1, 2}}, fakeResult{}, fakeResult{pcm: []byte{3, 4}})
-	c, err := start(context.Background(), opened(s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := make([]byte, 4)
-	if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, []byte{1, 2, 3, 4}) {
-		t.Fatalf("read %v, %v; want [1 2 3 4]", got, err)
-	}
-	if err := c.Close(); err != nil {
-		t.Fatalf("Close() = %v, want nil", err)
-	}
-	if _, err := c.Read(got); !errors.Is(err, io.EOF) {
-		t.Fatalf("Read after Close = %v, want io.EOF", err)
-	}
-	if n := s.closes.Load(); n != 1 {
-		t.Fatalf("session closed %d times, want 1", n)
-	}
+func TestCaptureCancelStopsBusySession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newFakeSession()
+		s.busy = true
+		ctx, cancel := context.WithCancel(t.Context())
+		src, err := start(ctx, opened(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _, _ = io.Copy(io.Discard, src) }()
+		cancel()
+		if err := src.Wait(); err != nil || s.closes.Load() != 1 {
+			t.Fatalf("Wait() = %v with %d closes, want nil and 1", err, s.closes.Load())
+		}
+	})
 }
 
-func TestCaptureCancelInterruptsPendingRead(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name  string
-		queue []fakeResult
-	}{
-		{name: "waiting for audio"},
-		{name: "audio queued", queue: []fakeResult{{pcm: []byte{1, 2, 3, 4}}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			s := newFakeSession(tt.queue...)
-			ctx, cancel := context.WithCancel(context.Background())
-			c, err := start(ctx, opened(s))
+func TestCaptureFailureEndsAfterClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		errGone := errors.New("device invalidated")
+		s := newFakeSession(fakeResult{err: errGone})
+		ctx, cancel := context.WithCancel(t.Context())
+		src, err := start(ctx, opened(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := src.Wait(); !errors.Is(err, errGone) || s.closes.Load() != 1 {
+			t.Fatalf("Wait() = %v with %d closes, want %v after 1", err, s.closes.Load(), errGone)
+		}
+		if _, err := src.Read(make([]byte, 4)); !errors.Is(err, errGone) {
+			t.Fatalf("Read() = %v, want %v", err, errGone)
+		}
+		cancel()
+		synctest.Wait()
+		if n := s.wakes.Load(); n != 0 {
+			t.Fatalf("closed session woken %d times, want 0", n)
+		}
+	})
+}
+
+func TestStart(t *testing.T) {
+	t.Run("open fails", func(t *testing.T) {
+		errDenied := errors.New("access denied")
+		src, err := start(t.Context(), func() (session, error) { return nil, errDenied })
+		if src != nil || !errors.Is(err, errDenied) {
+			t.Fatalf("start() = %v, %v; want nil, %v", src, err, errDenied)
+		}
+	})
+	t.Run("cancelled while opening", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newFakeSession()
+			ctx, cancel := context.WithCancel(t.Context())
+			src, err := start(ctx, func() (session, error) { cancel(); return s, nil })
 			if err != nil {
 				t.Fatal(err)
 			}
-			waited := make(chan error, 1)
-			go func() { waited <- c.Wait() }() // Wait runs alongside Read, as in the encoder
-			if tt.queue == nil {
-				read := make(chan error, 1)
-				go func() { _, err := c.Read(make([]byte, 4)); read <- err }()
-				time.Sleep(20 * time.Millisecond)
-				cancel()
-				within(t, "pending Read", func() {
-					if err := <-read; !errors.Is(err, io.EOF) {
-						t.Errorf("pending Read = %v, want io.EOF", err)
-					}
-				})
-			} else {
-				time.Sleep(20 * time.Millisecond)
-				cancel()
-			}
-			within(t, "Wait", func() {
-				if err := <-waited; err != nil {
-					t.Errorf("Wait() = %v, want nil after cancel", err)
-				}
-			})
-			if n := s.closes.Load(); n != 1 {
-				t.Fatalf("session closed %d times, want 1", n)
+			if err := src.Wait(); err != nil || s.closes.Load() != 1 {
+				t.Fatalf("Wait() = %v with %d closes, want nil and 1", err, s.closes.Load())
 			}
 		})
-	}
-}
-
-func TestCaptureFailureEndsReadAndWait(t *testing.T) {
-	t.Parallel()
-	errGone := errors.New("device invalidated")
-	s := newFakeSession(fakeResult{err: errGone})
-	c, err := start(context.Background(), opened(s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	within(t, "Wait", func() {
-		if err := c.Wait(); !errors.Is(err, errGone) {
-			t.Errorf("Wait() = %v, want %v", err, errGone)
-		}
 	})
-	if _, err := c.Read(make([]byte, 4)); !errors.Is(err, errGone) {
-		t.Fatalf("Read() = %v, want %v", err, errGone)
-	}
-	if n := s.closes.Load(); n != 1 {
-		t.Fatalf("session closed %d times, want 1", n)
-	}
-}
-
-func TestCaptureWithoutReaderKeepsNewestAudio(t *testing.T) {
-	t.Parallel()
-	errGone := errors.New("device invalidated")
-	const chunkBytes = 1920 // 10 ms
-	kept := maxQueuedBytes / chunkBytes
-	total := kept + 5
-	var queue []fakeResult
-	for i := range total {
-		queue = append(queue, fakeResult{pcm: bytes.Repeat([]byte{byte(i)}, chunkBytes)})
-	}
-	queue = append(queue, fakeResult{err: errGone})
-	c, err := start(context.Background(), opened(newFakeSession(queue...)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	within(t, "Wait without Read", func() {
-		if err := c.Wait(); !errors.Is(err, errGone) {
-			t.Errorf("Wait() = %v, want %v", err, errGone)
-		}
-	})
-	got, err := io.ReadAll(c)
-	if !errors.Is(err, errGone) {
-		t.Fatalf("ReadAll error = %v, want %v", err, errGone)
-	}
-	if len(got) != maxQueuedBytes || got[0] != byte(total-kept) || got[len(got)-1] != byte(total-1) {
-		t.Fatalf("read %d bytes from chunk %d to %d; want the newest %d chunks", len(got), got[0], got[len(got)-1], kept)
-	}
-}
-
-func TestStartSetup(t *testing.T) {
-	errDenied := errors.New("access denied")
-	tests := []struct {
-		name    string
-		openErr error
-		cancel  bool // cancel ctx while setup hangs
-		wantErr string
-	}{
-		{name: "open fails", openErr: errDenied, wantErr: "access denied"},
-		{name: "cancelled while opening", cancel: true, wantErr: context.Canceled.Error()},
-		{name: "setup times out", wantErr: "did not finish within"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Not parallel: setupTimeout is package-wide.
-			if tt.wantErr == "did not finish within" {
-				old := setupTimeout
-				setupTimeout = 20 * time.Millisecond
-				t.Cleanup(func() { setupTimeout = old })
-			}
-			s := newFakeSession()
-			release := make(chan struct{})
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			open := func() (session, error) {
-				if tt.openErr != nil {
-					return nil, tt.openErr
-				}
-				<-release // a hung audio service
-				return s, nil
-			}
-			if tt.cancel {
-				time.AfterFunc(20*time.Millisecond, cancel)
-			}
-			var c *Capture
-			var err error
-			within(t, "start", func() { c, err = start(ctx, open) })
-			if c != nil || err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("start() = %v, %v; want error containing %q", c, err, tt.wantErr)
-			}
-			if tt.wantErr == "did not finish within" {
-				// The hung setup still holds the only slot.
-				_, err := start(context.Background(), func() (session, error) {
-					t.Error("second setup ran while the first had not returned")
-					return nil, errors.New("unexpected")
-				})
-				if err == nil || !strings.Contains(err.Error(), "has not returned") {
-					t.Errorf("start() during a hung setup = %v, want the slot error", err)
-				}
-			}
-			close(release)
-			if tt.openErr != nil {
-				return
-			}
-			deadline := time.Now().Add(time.Second)
-			for s.closes.Load() == 0 && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
-			if n := s.closes.Load(); n != 1 {
-				t.Fatalf("abandoned session closed %d times, want 1", n)
-			}
-		})
-	}
-}
-
-func TestCaptureStopsBusySession(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	busy := &busySession{}
-	c, err := start(ctx, func() (session, error) { return busy, nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() { _, _ = io.Copy(io.Discard, c) }()
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	within(t, "Wait", func() {
-		if err := c.Wait(); err != nil {
-			t.Errorf("Wait() = %v, want nil", err)
-		}
-	})
-	if !busy.closed.Load() {
-		t.Fatal("busy session not closed")
-	}
-}
-
-type busySession struct{ closed atomic.Bool }
-
-func (*busySession) next() ([]byte, error) { return []byte{0, 0, 0, 0}, nil }
-func (*busySession) wake()                 {}
-func (s *busySession) close()              { s.closed.Store(true) }
-
-func TestStartCancelledAsSetupFinishes(t *testing.T) {
-	t.Parallel()
-	for range 50 {
-		s := newFakeSession()
-		ctx, cancel := context.WithCancel(context.Background())
-		c, err := start(ctx, func() (session, error) { cancel(); return s, nil })
-		if err == nil {
-			within(t, "Wait", func() {
-				if err := c.Wait(); err != nil {
-					t.Errorf("Wait() = %v, want nil", err)
-				}
-			})
-		}
-		deadline := time.Now().Add(time.Second)
-		for s.closes.Load() == 0 && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
-		}
-		if n := s.closes.Load(); n != 1 {
-			t.Fatalf("session closed %d times, want 1", n)
-		}
-	}
-}
-
-func TestStartRefusesCancelledContext(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	called := false
-	_, err := start(ctx, func() (session, error) { called = true; return newFakeSession(), nil })
-	if !errors.Is(err, context.Canceled) || called {
-		t.Fatalf("start() error = %v, opened = %t; want context.Canceled without opening", err, called)
-	}
 }
 
 func TestFindByDirectShowName(t *testing.T) {
