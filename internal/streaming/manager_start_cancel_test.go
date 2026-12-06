@@ -108,6 +108,7 @@ func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
 
 func TestCallerRetryLosingSourceRemovesItsEntry(t *testing.T) {
 	m := NewManager(fakeLongRunningExecutable(t))
+	events := recordStreamEvents(m)
 	cfg := validStream()
 	if ok, err := m.Start(cfg); err != nil || !ok {
 		t.Fatalf("Start() = %v, %v", ok, err)
@@ -129,6 +130,9 @@ func TestCallerRetryLosingSourceRemovesItsEntry(t *testing.T) {
 	}
 	if m.current(cfg.ID) != nil {
 		t.Fatal("a rejected retry left the failed entry and its blocked writer behind")
+	}
+	if names := events.names(); names[len(names)-1] != "stream_stopped" || events.last("stream_stopped").message != "Stream stopped" {
+		t.Fatalf("events = %q, want the removal to end with stream_stopped", names)
 	}
 	entry.writerWg.Wait()
 }
