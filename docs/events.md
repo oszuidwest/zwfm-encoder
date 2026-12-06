@@ -167,7 +167,7 @@ confirmed remote output.
 
 - **Severity:** `info`
 - **UI Label:** Stopped
-- **Triggered:** When a stream is intentionally stopped (user action, stream update or deletion, or encoder shutdown), once per stop; a pending retry is cancelled. A caller that exits cleanly on its own also writes this event with the message `Stream ended normally` and is then retried.
+- **Triggered:** When a stream is intentionally stopped (user action, stream update or deletion, or encoder shutdown), once per stop; a pending retry is cancelled. A caller that exits cleanly on its own also writes this event with the message `Stream ended normally` and is then retried. A stream whose retries end because the encoder stopped, or the stream was disabled or removed, writes it with the message `Stream stopped`.
 
 ```json
 {
@@ -842,6 +842,10 @@ under `attention` with status `Ongoing` until it ends:
 - An ongoing incident for a stream ID that is no longer configured is also shown
   as `Stopped`. This covers logs written before deletions emitted
   `stream_stopped`.
+
+During a concurrent stop or restart, an event already in flight can be written
+after the stop, so the incident view can show a stopped stream as ongoing until
+the stream runs or stops again.
 
 A silence or channel imbalance incident ends the same way: a normal end shows it
 as `Resolved`, and an end with `"reason": "stopped"` shows it as `Stopped` with

@@ -880,6 +880,7 @@ func (m *Manager) removeIfOwned(streamID string, stream *Stream) {
 	// The writer's error path acquires m.mu - waiting while holding
 	// the lock would deadlock.
 	if removed {
+		m.emitEventWithMode(streamID, stream.mode, "stream_stopped", "Stream stopped", "", 0)
 		m.stopStreamResources(streamID, stream)
 	}
 }
