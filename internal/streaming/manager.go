@@ -70,6 +70,7 @@ type Stream struct {
 	lastError  string
 	startTime  time.Time
 	retryCount int
+	exited     bool // the process exit was handled; a second monitor must skip it
 	backoff    *util.Backoff
 	audioCh    chan []byte
 	closeOnce  sync.Once
@@ -908,14 +909,15 @@ func (m *Manager) ResetRetry(streamID string) {
 
 // markExited records that the owned caller process exited. It returns false
 // when the entry was stopped or replaced, in which case Stop or the new owner
-// handles the lifecycle and the monitor must not act on the exit.
+// handles the lifecycle and the monitor must not act on the exit. It also
+// returns false for an exit another monitor of the same entry already handled.
 func (m *Manager) markExited(streamID string, owned *Stream) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.ownsLocked(streamID, owned) {
+	if !m.ownsLocked(streamID, owned) || owned.exited {
 		return false
 	}
-	owned.state = types.ProcessStopped
+	owned.state, owned.exited = types.ProcessStopped, true
 	return true
 }
 

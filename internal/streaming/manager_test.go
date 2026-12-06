@@ -252,6 +252,15 @@ func TestCallerRetriesEncoderThatFailsToStart(t *testing.T) {
 	waitUntil(t, "a retry once FFmpeg is back", func() bool { return status().State == types.ProcessRunning })
 }
 
+func TestMarkExitedHandlesAnExitOnce(t *testing.T) {
+	m := NewManager("")
+	s := &Stream{state: types.ProcessRunning}
+	m.streams["s"] = s
+	if !m.markExited("s", s) || m.markExited("s", s) {
+		t.Fatal("two monitors of one entry must not both handle its exit")
+	}
+}
+
 func TestListenerStartFailureRemovesPlaceholder(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
