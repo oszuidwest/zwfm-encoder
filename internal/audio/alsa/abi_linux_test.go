@@ -7,7 +7,8 @@ import (
 	"unsafe"
 )
 
-// Layouts match asound.h (v6.12): LP64 on amd64 and arm64, ILP32 on arm EABI.
+// TestABILayout checks layouts against asound.h (v6.12): LP64 on amd64 and
+// arm64, ILP32 on arm EABI.
 func TestABILayout(t *testing.T) {
 	t.Parallel()
 	is64 := unsafe.Sizeof(uintptr(0)) == 8
