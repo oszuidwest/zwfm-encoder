@@ -6,14 +6,11 @@ import (
 	"fmt"
 	"io"
 	"sync"
-	"time"
 
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
-
-var _ encoderProcess = (*srtCaller)(nil)
 
 // errCallerEnded marks the end of the encoder's output, which releases the connection.
 var errCallerEnded = errors.New("srt caller ended")
@@ -21,7 +18,7 @@ var errCallerEnded = errors.New("srt caller ended")
 // srtCaller sends a pipe encoder's stdout to an SRT listener. The connection
 // opens after start returns, and losing it fails the run.
 type srtCaller struct {
-	enc encoderProcess
+	encoderProcess // its WriteStdin, CloseStdin, EscalateUntil and Kill serve the caller
 
 	ctx    context.Context
 	cancel context.CancelCauseFunc
@@ -30,7 +27,6 @@ type srtCaller struct {
 	fail   context.CancelCauseFunc
 
 	dialing        sync.WaitGroup
-	connected      chan struct{}
 	done           chan struct{}
 	err            error
 	stderrExplains bool
@@ -57,8 +53,7 @@ func startSRTCaller(
 		return nil, err
 	}
 	failed, fail := context.WithCancelCause(ctx)
-	c := &srtCaller{enc: enc, ctx: ctx, cancel: cancel, failed: failed, fail: fail,
-		connected: make(chan struct{}), done: make(chan struct{})}
+	c := &srtCaller{encoderProcess: enc, ctx: ctx, cancel: cancel, failed: failed, fail: fail, done: make(chan struct{})}
 	// Killing a launcher such as a Chocolatey shim leaves FFmpeg running with
 	// the pipes; stdin EOF ends it.
 	context.AfterFunc(failed, enc.CloseStdin)
@@ -75,7 +70,7 @@ func (c *srtCaller) abort(err error) {
 		return
 	}
 	c.fail(err)
-	_ = c.enc.Kill()
+	_ = c.Kill()
 }
 
 func (c *srtCaller) connect(endpoint string, dial dialFunc, sinks chan<- io.Writer) {
@@ -86,7 +81,6 @@ func (c *srtCaller) connect(endpoint string, dial dialFunc, sinks chan<- io.Writ
 	}
 	defer func() { _ = conn.Close() }()
 	sinks <- payloadSink{Conn: conn, size: callerSRTPayloadSize}
-	close(c.connected)
 	// Read only detects the end of the connection; anything the peer sends is ignored.
 	go func() {
 		buf := make([]byte, srt.MAX_PAYLOAD_SIZE)
@@ -104,7 +98,7 @@ func (c *srtCaller) run(endpoint string, sinks <-chan io.Writer, mpegts bool) {
 	c.send(endpoint, sinks, mpegts)
 	// From here on, a connection error must not replace the encoder's exit error.
 	c.fail(errCallerEnded)
-	encErr := c.enc.Wait() // exec requires Wait after all stdout reads
+	encErr := c.encoderProcess.Wait() // exec requires Wait after all stdout reads
 	c.dialing.Wait()
 	if cause := context.Cause(c.failed); errors.Is(cause, errCallerEnded) || errors.Is(cause, context.Cause(c.ctx)) {
 		c.err, c.stderrExplains = encErr, encErr != nil
@@ -124,19 +118,18 @@ func (c *srtCaller) send(endpoint string, sinks <-chan io.Writer, mpegts bool) {
 	}
 	var (
 		sink    io.Writer
-		pending []byte // starts at a packet boundary of the stream
-		buf     = make([]byte, encoderStdoutBufferSize)
-		stdout  = c.enc.Stdout()
+		pending = make([]byte, 0, encoderStdoutBufferSize+pcmts.PacketSize) // starts at a packet boundary of the stream
+		stdout  = c.encoderProcess.Stdout()
 	)
 	for {
-		n, readErr := stdout.Read(buf)
+		n, readErr := stdout.Read(pending[len(pending) : len(pending)+encoderStdoutBufferSize])
+		pending = pending[:len(pending)+n]
 		if sink == nil {
 			select {
 			case sink = <-sinks:
 			default:
 			}
 		}
-		pending = append(pending, buf[:n]...)
 		whole := len(pending) - len(pending)%unit
 		if out := pending[:whole]; sink != nil {
 			if !started {
@@ -186,28 +179,13 @@ func (s payloadSink) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-func (c *srtCaller) WriteStdin(data []byte) (int, error) { return c.enc.WriteStdin(data) }
-
-func (c *srtCaller) CloseStdin() { c.enc.CloseStdin() }
-
 // Wait returns the run's failure, or the encoder's exit error when its output ended first.
 func (c *srtCaller) Wait() error {
 	<-c.done
 	return c.err
 }
 
-func (c *srtCaller) EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func()) {
-	c.enc.EscalateUntil(done, signalTimeout, killTimeout, onSignal, onKill)
-}
-
-func (c *srtCaller) WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error {
-	c.EscalateUntil(c.done, signalTimeout, killTimeout, onSignal, onKill)
-	return c.Wait()
-}
-
 func (c *srtCaller) Cancel(cause error) { c.cancel(cause) }
-
-func (c *srtCaller) Kill() error { return c.enc.Kill() }
 
 func (c *srtCaller) Context() context.Context { return c.ctx }
 
@@ -216,7 +194,7 @@ func (c *srtCaller) Stderr() string {
 	if !c.stderrExplains {
 		return ""
 	}
-	return c.enc.Stderr()
+	return c.encoderProcess.Stderr()
 }
 
 // Stdout is nil: the caller consumes the encoder's output itself.

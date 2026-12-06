@@ -72,11 +72,6 @@ func (e *fakeEncoder) EscalateUntil(done <-chan struct{}, signalTimeout, killTim
 	ffmpeg.Escalate(done, signalTimeout, killTimeout, func() { onSignal(); e.CloseStdin() }, func() { onKill(); _ = e.Kill() })
 }
 
-func (e *fakeEncoder) WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error {
-	e.EscalateUntil(e.done, signalTimeout, killTimeout, onSignal, onKill)
-	return e.Wait()
-}
-
 // write ends with an empty write, which returns only once the caller has handled the chunks.
 func (e *fakeEncoder) write(t *testing.T, chunks ...[]byte) {
 	t.Helper()
@@ -92,6 +87,7 @@ type fakeConn struct {
 	writeErr error
 	hangup   chan struct{}
 	closed   chan struct{}
+	reading  chan struct{}
 	once     sync.Once
 
 	mu   sync.Mutex
@@ -99,7 +95,22 @@ type fakeConn struct {
 }
 
 func newFakeConn() *fakeConn {
-	return &fakeConn{hangup: make(chan struct{}), closed: make(chan struct{})}
+	return &fakeConn{hangup: make(chan struct{}), closed: make(chan struct{}), reading: make(chan struct{})}
+}
+
+// readingConn closes reading at the run's first Read, which follows the hand-over of the connection.
+type readingConn struct {
+	srt.Conn
+	reading chan struct{}
+}
+
+func (c readingConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.reading:
+	default:
+		close(c.reading) // only one goroutine reads
+	}
+	return c.Conn.Read(p)
 }
 
 func (c *fakeConn) Write(p []byte) (int, error) {
@@ -132,19 +143,19 @@ func (c *fakeConn) messages() [][]byte {
 	return slices.Clone(c.msgs)
 }
 
-func gatedDial(conn srt.Conn, release <-chan struct{}) dialFunc {
+func gatedDial(conn *fakeConn, release <-chan struct{}) dialFunc {
 	return func(ctx context.Context) (srt.Conn, error) {
 		select {
 		case <-release:
-			return conn, nil
+			return readingConn{conn, conn.reading}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
 }
 
-func connectedDial(conn srt.Conn) dialFunc {
-	return func(context.Context) (srt.Conn, error) { return conn, nil }
+func connectedDial(conn *fakeConn) dialFunc {
+	return func(context.Context) (srt.Conn, error) { return readingConn{conn, conn.reading}, nil }
 }
 
 func startFakeCaller(t *testing.T, codec types.Codec, dial dialFunc) (*srtCaller, *fakeEncoder) {
@@ -194,7 +205,7 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 			c, enc := startFakeCaller(t, tc.codec, gatedDial(conn, release))
 			enc.write(t, tc.out[:tc.before])
 			close(release)
-			waitDone(t, c.connected, "the connection")
+			waitDone(t, conn.reading, "the connection")
 			enc.write(t, chunked(tc.out[tc.before:], 1000)...)
 			enc.CloseStdin()
 			if err := c.Wait(); err != nil {
@@ -293,7 +304,7 @@ func TestSRTCallerEnds(t *testing.T) {
 			c, enc := startFakeCaller(t, types.CodecMP3, dial)
 			if tc.end != nil {
 				if tc.dial == nil {
-					waitDone(t, c.connected, "the connection")
+					waitDone(t, conn.reading, "the connection")
 				}
 				tc.end(conn, enc, c)
 			}
@@ -337,7 +348,7 @@ func TestSRTCallerReleasesConnectionWhenOutputEnds(t *testing.T) {
 			}
 			c, enc := startFakeCaller(t, types.CodecMP3, dial)
 			if connected {
-				waitDone(t, c.connected, "the connection")
+				waitDone(t, conn.reading, "the connection")
 				released = conn.closed
 			}
 			enc.endOutput()
@@ -383,14 +394,19 @@ func TestSRTCallerLoopback(t *testing.T) {
 	cfg := callerSRTConfig(stream)
 	// Simulate the payload size gosrt sets for a peer MSS between 1361 and 1499.
 	cfg.Latency, cfg.PayloadSize = 100*time.Millisecond, 1456
-	c, err := startSRTCaller(context.Background(), stream, dialSRT(stream, cfg), func(ctx context.Context) (encoderProcess, error) {
-		return asProcess(startPCMEncoder(ctx))
+	reading := make(chan struct{})
+	dial := func(ctx context.Context) (srt.Conn, error) {
+		conn, err := dialSRT(stream, cfg)(ctx)
+		return readingConn{conn, reading}, err
+	}
+	c, err := startSRTCaller(context.Background(), stream, dial, func(ctx context.Context) (encoderProcess, error) {
+		return asProcess(pcmts.StartEncoder(ctx, nil))
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { c.Cancel(errStoppedByUser); _ = c.Wait() }()
-	waitDone(t, c.connected, "the caller to connect")
+	waitDone(t, reading, "the caller to connect")
 	if id := <-gotStreamID; id != "studio" {
 		t.Fatalf("stream id = %q, want studio", id)
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
@@ -41,7 +42,6 @@ type encoderProcess interface {
 	WriteStdin(data []byte) (int, error)
 	CloseStdin()
 	Wait() error
-	WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error
 	EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func())
 	Cancel(cause error)
 	Context() context.Context
@@ -49,8 +49,6 @@ type encoderProcess interface {
 	Stdout() io.Reader
 	Kill() error
 }
-
-var _ encoderProcess = (*ffmpeg.StartResult)(nil)
 
 // StreamContext provides encoder state for monitoring and retry decisions.
 type StreamContext interface {
@@ -391,7 +389,7 @@ func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) 
 
 func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
 	if stream.Codec.StreamsInProcess() {
-		return asProcess(startPCMEncoder(ctx))
+		return asProcess(pcmts.StartEncoder(ctx, nil))
 	}
 	return asProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildPipeArgs(stream)))
 }
@@ -703,7 +701,7 @@ func (m *Manager) Stop(streamID string) error {
 	// 3. Wait for process exit with timeout escalation.
 	//    Must complete before writerWg.Wait - guarantees the process is
 	//    dead and the pipe is broken, so the writer can exit.
-	_ = result.WaitEscalating(5*time.Second, 2*time.Second,
+	_ = ffmpeg.WaitEscalating(result, 5*time.Second, 2*time.Second,
 		func() { slog.Warn("stream did not stop in time, sending signal", "stream_id", streamID) },
 		func() { slog.Error("stream force killed", "stream_id", streamID) })
 

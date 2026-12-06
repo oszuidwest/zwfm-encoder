@@ -33,9 +33,13 @@ type Encoder struct {
 	err  error
 }
 
-// StartEncoder starts a run that ends with ctx. It never closes out; with a
-// nil out, the run writes to [Encoder.Stdout] instead.
-func StartEncoder(ctx context.Context, out io.Writer) *Encoder {
+// StartEncoder starts a run that ends with ctx, unless ctx has already ended,
+// like exec.CommandContext. It never closes out; with a nil out, the run
+// writes to [Encoder.Stdout] instead.
+func StartEncoder(ctx context.Context, out io.Writer) (*Encoder, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("start pcm encoder: %w", err)
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	e := &Encoder{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	e.stdinR, e.stdinW = io.Pipe()
@@ -53,7 +57,7 @@ func StartEncoder(ctx context.Context, out io.Writer) *Encoder {
 		end(e.err) // reject later writes
 		close(e.done)
 	}()
-	return e
+	return e, nil
 }
 
 // encode writes whole blocks as they arrive and the tail as a short block at EOF.
@@ -115,12 +119,6 @@ func (e *Encoder) EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout
 	ffmpeg.Escalate(done, signalTimeout, killTimeout,
 		func() { onSignal(); e.CloseStdin() },
 		func() { onKill(); _ = e.Kill() })
-}
-
-// WaitEscalating waits for the run with [Encoder.EscalateUntil].
-func (e *Encoder) WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error {
-	e.EscalateUntil(e.done, signalTimeout, killTimeout, onSignal, onKill)
-	return e.Wait()
 }
 
 // Cancel ends the run; Context reports the first cause.

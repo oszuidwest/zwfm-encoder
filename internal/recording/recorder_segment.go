@@ -527,7 +527,7 @@ func (r *GenericRecorder) finishOutput(seg *segment, cause error) error {
 
 // drainProcess waits for FFmpeg, escalating through SIGTERM and SIGKILL.
 func (r *GenericRecorder) drainProcess(result *ffmpeg.StartResult) error {
-	err := result.WaitEscalating(processStopTimeout, processKillTimeout,
+	err := ffmpeg.WaitEscalating(result, processStopTimeout, processKillTimeout,
 		func() {
 			slog.Warn("recorder ffmpeg did not stop in time, sending signal", "id", r.id)
 		},

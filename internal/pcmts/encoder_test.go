@@ -89,7 +89,7 @@ func TestEncoderLifecycle(t *testing.T) {
 			if tt.stdout {
 				w = nil
 			}
-			e := StartEncoder(context.Background(), w)
+			e, _ := StartEncoder(context.Background(), w)
 			tt.run(t, e, out)
 			if err := e.Wait(); !errors.Is(err, tt.wantErr) || !errors.Is(context.Cause(e.Context()), tt.cause) {
 				t.Fatalf("Wait() = %v, Context cause %v; want %v, %v", err, context.Cause(e.Context()), tt.wantErr, tt.cause)
