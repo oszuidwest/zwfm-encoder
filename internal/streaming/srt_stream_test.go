@@ -262,7 +262,11 @@ func TestOpusStreamEncoderUsesStreamBitrate(t *testing.T) {
 	}
 	got := make(chan []byte, 1)
 	go func() { b, _ := io.ReadAll(p.Stdout()); got <- b }()
-	_, _ = p.WriteStdin(pcm)
+	for chunk := range slices.Chunk(pcm, 3001) {
+		if _, err := p.WriteStdin(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
 	p.CloseStdin()
 	if err := p.Wait(); err != nil {
 		t.Fatal(err)

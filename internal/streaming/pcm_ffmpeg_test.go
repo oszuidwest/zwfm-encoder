@@ -5,12 +5,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 // Golden tests against a real FFmpeg. Their names match the 'FFmpeg|MPEGTS'
@@ -126,5 +128,67 @@ func TestPCMEncoderSamplesMatchFFmpegS302M(t *testing.T) {
 			at++
 		}
 		t.Fatalf("%d sample bytes differ from FFmpeg's %d (want %d) at byte %d", len(ourSamples), len(ffmpegSamples), len(pcm)/4*5, at)
+	}
+}
+
+// Two tones and a varying noise floor exercise VBR across the three bitrates.
+func testMusic(frames int) []byte {
+	pcm := testPCM(frames)
+	for i := range frames {
+		t := float64(i) / pcmts.SampleRate
+		noise := float64(int16(binary.LittleEndian.Uint16(pcm[4*i+2:]))) / 32768 //nolint:gosec // G115: s16le sample
+		right := 0.30*math.Sin(2*math.Pi*330*t) + 0.08*noise*math.Exp(-12*math.Mod(t, 0.25))
+		binary.LittleEndian.PutUint16(pcm[4*i+2:], uint16(int16(32767*right))) //nolint:gosec // G115: bounded PCM
+	}
+	return pcm
+}
+
+// snr returns the SNR in dB of decoded against the source, after skipping
+// the encoder delay that FFmpeg's TS demuxer leaves in.
+func snr(src, decoded []byte) float64 {
+	decoded = decoded[312*4:]
+	var sig, noise float64
+	for i := 0; i+1 < len(src) && i+1 < len(decoded); i += 2 {
+		s := float64(int16(binary.LittleEndian.Uint16(src[i:])))     //nolint:gosec // G115: s16le
+		d := float64(int16(binary.LittleEndian.Uint16(decoded[i:]))) //nolint:gosec // G115: s16le
+		sig += s * s
+		noise += (s - d) * (s - d)
+	}
+	return 10 * math.Log10(sig/noise)
+}
+
+func TestOpusQualityWithFFmpeg(t *testing.T) {
+	t.Parallel()
+	ff, _ := requireFFmpegTools(t)
+	if !ffmpegHasEncoder(t, ff, "libopus") && os.Getenv("REQUIRE_FFMPEG") == "" {
+		t.Skip("libopus unavailable")
+	}
+	pcm := testMusic(300*pcmts.BlockFrames + 100)
+	for _, kbit := range []int{64, 128, 256} {
+		m, err := pcmts.NewOpusMuxer(kbit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ours, err := m.AppendPCM(nil, pcm, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := append(ffmpeg.BaseInputArgs(), "-v", "error", "-c:a")
+		args = append(args, types.BuildCodecArgs(types.CodecOpus, kbit)...)
+		ref := runTool(t, false, pcm, ff, append(args, "-f", "mpegts", "pipe:1")...)
+		read := func(ts []byte, codec, format string) []byte {
+			return runTool(t, false, ts, ff, "-v", "error", "-f", "mpegts", "-i", "pipe:0", "-map", "0:a", "-c:a", codec, "-f", format, "pipe:1")
+		}
+		ourPCM, refPCM := read(ours, "pcm_s16le", "s16le"), read(ref, "pcm_s16le", "s16le")
+		if len(ourPCM) != 301*pcmts.BlockBytes || len(refPCM) != len(ourPCM) {
+			t.Fatalf("%d kbit/s: decoded lengths %d/%d", kbit, len(ourPCM), len(refPCM))
+		}
+		if a, b := snr(pcm, ourPCM), snr(pcm, refPCM); b < 10 || a < b-1 {
+			t.Fatalf("%d kbit/s: SNR %f, reference %f", kbit, a, b)
+		}
+		a, b := len(read(ours, "copy", "data")), len(read(ref, "copy", "data"))
+		if math.Abs(float64(a-b)) > 0.03*float64(b) {
+			t.Fatalf("%d kbit/s: payload %d, reference %d", kbit, a, b)
+		}
 	}
 }

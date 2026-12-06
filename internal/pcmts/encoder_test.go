@@ -120,7 +120,10 @@ type failingMuxer struct{ panics bool }
 
 var errCodec = errors.New("codec failed")
 
-func (m *failingMuxer) AppendPCM(dst, _ []byte, _ bool) ([]byte, error) {
+func (m *failingMuxer) AppendPCM(dst, _ []byte, end bool) ([]byte, error) {
+	if !end {
+		return append(dst, "first"...), nil
+	}
 	if m.panics {
 		panic(errCodec)
 	}
@@ -133,13 +136,13 @@ func TestEncoderCodecFailureFailsTheRun(t *testing.T) {
 	t.Parallel()
 	for _, panics := range []bool{false, true} {
 		e := start(context.Background(), nil, &failingMuxer{panics: panics})
-		got := make(chan []byte, 1)
-		go func() { b, _ := io.ReadAll(e.Stdout()); got <- b }()
 		_, _ = e.WriteStdin(make([]byte, BlockBytes))
-		if err := e.Wait(); err == nil || !strings.Contains(err.Error(), errCodec.Error()) {
+		e.CloseStdin()
+		got, readErr := io.ReadAll(e.Stdout())
+		if err := e.Wait(); err == nil || !errors.Is(readErr, err) || !strings.Contains(err.Error(), errCodec.Error()) {
 			t.Fatalf("panics=%t: Wait() = %v, want the codec failure", panics, err)
 		}
-		if want := map[bool]string{false: "done", true: ""}[panics]; string(<-got) != want {
+		if want := map[bool]string{false: "firstdone", true: "first"}[panics]; string(got) != want {
 			t.Fatalf("panics=%t: stdout lacks the finished output %q", panics, want)
 		}
 	}

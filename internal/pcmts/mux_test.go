@@ -10,6 +10,7 @@ import (
 )
 
 type pes struct {
+	at       int
 	pts, pcr uint64
 	payload  []byte
 }
@@ -50,7 +51,7 @@ func demux(t *testing.T, ts []byte) (pesList []pes, patAt []int) {
 		default:
 			stuffed = len(af) > 7
 			pcr := uint64(af[1])<<25 | uint64(af[2])<<17 | uint64(af[3])<<9 | uint64(af[4])<<1 | uint64(af[5]>>7)
-			pesList = append(pesList, pes{pcr: pcr, payload: bytes.Clone(body)})
+			pesList = append(pesList, pes{at: i, pcr: pcr, payload: bytes.Clone(body)})
 		}
 	}
 	parsePESHeaders(t, pesList)

@@ -56,11 +56,14 @@ func (m *OpusMuxer) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
 	if err != nil || !end || m.aus == 0 && len(pcm) < inputFrameBytes {
 		return dst, err
 	}
-	for left := len(pcm)/inputFrameBytes + m.enc.Lookahead(); left > 0 && err == nil; left -= BlockFrames {
+	for left := len(pcm)/inputFrameBytes + m.enc.Lookahead(); left > 0; left -= BlockFrames {
 		dst, err = m.appendFrame(dst, pcm, max(BlockFrames-left, 0))
+		if err != nil {
+			return dst, err
+		}
 		pcm = nil
 	}
-	return m.flush(dst), err
+	return m.flush(dst), nil
 }
 
 func (m *OpusMuxer) appendFrame(dst, pcm []byte, trimEnd int) ([]byte, error) {
