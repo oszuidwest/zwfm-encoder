@@ -29,7 +29,6 @@ const (
 	hwParamChannels      = 10
 	hwParamRate          = 11
 	hwParamPeriodSize    = 13
-	hwParamPeriods       = 15
 	hwParamBufferSize    = 17
 )
 
