@@ -12,10 +12,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The COM bindings below follow mmdeviceapi.idl, audioclient.idl and
-// propsys.idl. Each method calls syscall.SyscallN itself, so the pointers it
-// converts to uintptr stay valid for the call. REFERENCE_TIME (int64) fits
-// one argument register on the 64-bit targets this file is built for.
+// The bindings follow mmdeviceapi.idl, audioclient.idl and propsys.idl. Each
+// calls syscall.SyscallN directly, which keeps converted pointers valid for
+// the call; REFERENCE_TIME fits one argument on the 64-bit targets.
 
 var (
 	ole32                = windows.NewLazySystemDLL("ole32.dll")
@@ -37,9 +36,9 @@ var (
 )
 
 const (
-	clsctxAll         = 0x17 // CLSCTX_INPROC_SERVER | INPROC_HANDLER | LOCAL_SERVER | REMOTE_SERVER
-	eCapture          = 1    // EDataFlow
-	eConsole          = 0    // ERole
+	clsctxAll         = 0x17
+	eCapture          = 1
+	eConsole          = 0
 	deviceStateActive = 0x1
 	stgmRead          = 0
 	vtLPWSTR          = 31
@@ -60,7 +59,6 @@ const (
 	audclntSBufferEmpty = 0x08890001
 )
 
-// HRESULTs this package names in errors (FACILITY_AUDCLNT is 0x889).
 var hresultNames = map[uint32]string{
 	0x88890001: "AUDCLNT_E_NOT_INITIALIZED",
 	0x88890003: "AUDCLNT_E_WRONG_ENDPOINT_TYPE",
@@ -78,11 +76,8 @@ var hresultNames = map[uint32]string{
 	0x8007000E: "E_OUTOFMEMORY",
 }
 
-// errDeviceInvalidated reports that the endpoint went away, for example when
-// a USB interface was unplugged.
 var errDeviceInvalidated = errors.New("audio device removed or disabled")
 
-// hresultError is a failed COM call.
 type hresultError struct {
 	op string
 	hr uint32
@@ -99,7 +94,6 @@ func (e *hresultError) Is(target error) bool {
 	return target == errDeviceInvalidated && (e.hr == 0x88890004 || e.hr == 0x88890026)
 }
 
-// check turns a failure HRESULT into an error; success codes are nil.
 func check(op string, r uintptr) error {
 	if hr := uint32(r); int32(hr) < 0 {
 		return &hresultError{op: op, hr: hr}
@@ -107,23 +101,20 @@ func check(op string, r uintptr) error {
 	return nil
 }
 
-// propertyKey is PROPERTYKEY: a GUID and a DWORD, 20 bytes.
 type propertyKey struct {
 	fmtid windows.GUID
 	pid   uint32
 }
 
-// propVariant is PROPVARIANT on 64-bit Windows: the type tag, three reserved
-// WORDs and a 16-byte union, 24 bytes in all.
+// propVariant matches the 24-byte PROPVARIANT on 64-bit Windows (propidl.h).
 type propVariant struct {
 	vt       uint16
 	reserved [3]uint16
 	val      [2]uintptr
 }
 
-// waveFormatExtensible is WAVEFORMATEXTENSIBLE. mmreg.h packs it to 1 byte;
-// flattened, every field already sits at its natural alignment, so this
-// layout is identical: 40 bytes.
+// waveFormatExt is WAVEFORMATEXTENSIBLE flattened: mmreg.h packs it to one
+// byte, and flat every field already sits at its natural alignment.
 type waveFormatExt struct {
 	formatTag      uint16
 	channels       uint16
@@ -131,13 +122,12 @@ type waveFormatExt struct {
 	avgBytesPerSec uint32
 	blockAlign     uint16
 	bitsPerSample  uint16
-	cbSize         uint16 // bytes after the WAVEFORMATEX part: 22
+	cbSize         uint16
 	validBits      uint16
 	channelMask    uint32
 	subFormat      windows.GUID
 }
 
-// pcm16Format is s16le PCM at rate with channels front-left/front-right.
 func pcm16Format(rate, channels int) waveFormatExt {
 	blockAlign := channels * 2
 	return waveFormatExt{
@@ -147,7 +137,7 @@ func pcm16Format(rate, channels int) waveFormatExt {
 		avgBytesPerSec: uint32(rate * blockAlign),
 		blockAlign:     uint16(blockAlign),
 		bitsPerSample:  16,
-		cbSize:         uint16(unsafe.Sizeof(waveFormatExt{}) - 18), // after the 18-byte WAVEFORMATEX
+		cbSize:         uint16(unsafe.Sizeof(waveFormatExt{}) - 18), // bytes after WAVEFORMATEX
 		validBits:      16,
 		channelMask:    channelMask(channels),
 		subFormat:      ksDataFormatSubtypePCM,
@@ -161,22 +151,18 @@ func channelMask(channels int) uint32 {
 	return speakerFrontLeft | speakerFrontRight
 }
 
-// comObject is any COM interface pointer: a pointer to its vtable.
+// comObject is a COM interface: its first word points to the vtable.
 type comObject struct {
 	vtbl *[32]uintptr
 }
 
-// release calls IUnknown::Release on a non-nil object.
 func (o *comObject) release() {
 	if o != nil {
 		_, _, _ = syscall.SyscallN(o.vtbl[2], uintptr(unsafe.Pointer(o)))
 	}
 }
 
-// coInitialize joins the calling, locked thread to the multithreaded
-// apartment. On success, CoUninitialize must balance it; S_FALSE (already in
-// the MTA) counts as success. A thread in another apartment
-// (RPC_E_CHANGED_MODE) is an error.
+// coInitialize must be balanced by CoUninitialize, also after S_FALSE.
 func coInitialize() error {
 	err := windows.CoInitializeEx(0, windows.COINIT_MULTITHREADED)
 	if err == nil || errors.Is(err, syscall.Errno(sFalse)) {
@@ -185,7 +171,6 @@ func coInitialize() error {
 	return fmt.Errorf("CoInitializeEx(COINIT_MULTITHREADED): %w", err)
 }
 
-// newDeviceEnumerator creates an IMMDeviceEnumerator.
 func newDeviceEnumerator() (*comObject, error) {
 	var e *comObject
 	r, _, _ := syscall.SyscallN(procCoCreateInstance.Addr(),
@@ -269,7 +254,7 @@ func deviceID(d *comObject) (string, error) {
 	return windows.UTF16PtrToString(p), nil
 }
 
-// friendlyName reads PKEY_Device_FriendlyName, or "" when it is not a string.
+// friendlyName returns "" when the property is not a string.
 func friendlyName(d *comObject) (string, error) {
 	var store *comObject
 	r, _, _ := syscall.SyscallN(d.vtbl[4], uintptr(unsafe.Pointer(d)), stgmRead, uintptr(unsafe.Pointer(&store)))
@@ -298,12 +283,6 @@ func initializeShared(a *comObject, flags uint32, bufferDuration int64, format *
 		audclntShareModeShared, uintptr(flags), uintptr(bufferDuration), 0,
 		uintptr(unsafe.Pointer(format)), 0)
 	return check("IAudioClient::Initialize", r)
-}
-
-func bufferSize(a *comObject) (uint32, error) {
-	var n uint32
-	r, _, _ := syscall.SyscallN(a.vtbl[4], uintptr(unsafe.Pointer(a)), uintptr(unsafe.Pointer(&n)))
-	return n, check("IAudioClient::GetBufferSize", r)
 }
 
 func startClient(a *comObject) error {

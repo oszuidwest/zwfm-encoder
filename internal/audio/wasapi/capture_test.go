@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// fakeSession hands out queued results, then blocks until woken.
 type fakeSession struct {
 	results chan fakeResult
 	woken   chan struct{}
@@ -53,7 +52,6 @@ func opened(s *fakeSession) func() (session, error) {
 	return func() (session, error) { return s, nil }
 }
 
-// within fails the test when f does not return within a second.
 func within(t *testing.T, what string, f func()) {
 	t.Helper()
 	done := make(chan struct{})
@@ -93,10 +91,8 @@ func TestCaptureCancelInterruptsPendingRead(t *testing.T) {
 		name  string
 		queue []fakeResult
 	}{
-		// next blocks: nothing captured yet.
 		{name: "waiting for audio"},
-		// Write blocks: audio captured, nobody reading yet.
-		{name: "audio unread", queue: []fakeResult{{pcm: []byte{1, 2, 3, 4}}}},
+		{name: "audio queued", queue: []fakeResult{{pcm: []byte{1, 2, 3, 4}}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -112,7 +108,7 @@ func TestCaptureCancelInterruptsPendingRead(t *testing.T) {
 			if tt.queue == nil {
 				read := make(chan error, 1)
 				go func() { _, err := c.Read(make([]byte, 4)); read <- err }()
-				time.Sleep(20 * time.Millisecond) // let Read block
+				time.Sleep(20 * time.Millisecond)
 				cancel()
 				within(t, "pending Read", func() {
 					if err := <-read; !errors.Is(err, io.EOF) {
@@ -120,7 +116,7 @@ func TestCaptureCancelInterruptsPendingRead(t *testing.T) {
 					}
 				})
 			} else {
-				time.Sleep(20 * time.Millisecond) // let the Write block
+				time.Sleep(20 * time.Millisecond)
 				cancel()
 			}
 			within(t, "Wait", func() {
@@ -143,7 +139,6 @@ func TestCaptureFailureEndsReadAndWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Wait returns without any Read.
 	within(t, "Wait", func() {
 		if err := c.Wait(); !errors.Is(err, errGone) {
 			t.Errorf("Wait() = %v, want %v", err, errGone)
@@ -198,10 +193,9 @@ func TestStartSetup(t *testing.T) {
 		{name: "cancelled while opening", cancel: true, wantErr: context.Canceled.Error()},
 		{name: "setup times out", wantErr: "did not finish within"},
 	}
-	// The cases run in order, holding no setup slot between them.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Not parallel: the timeout case shortens the package-wide setupTimeout.
+			// Not parallel: setupTimeout is package-wide.
 			if tt.wantErr == "did not finish within" {
 				old := setupTimeout
 				setupTimeout = 20 * time.Millisecond
@@ -228,7 +222,7 @@ func TestStartSetup(t *testing.T) {
 				t.Fatalf("start() = %v, %v; want error containing %q", c, err, tt.wantErr)
 			}
 			if tt.wantErr == "did not finish within" {
-				// The hung setup keeps the only slot: the next start does not open.
+				// The hung setup still holds the only slot.
 				_, err := start(context.Background(), func() (session, error) {
 					t.Error("second setup ran while the first had not returned")
 					return nil, errors.New("unexpected")
@@ -241,7 +235,6 @@ func TestStartSetup(t *testing.T) {
 			if tt.openErr != nil {
 				return
 			}
-			// The stream that opens after start gave up is closed, not run.
 			deadline := time.Now().Add(time.Second)
 			for s.closes.Load() == 0 && time.Now().Before(deadline) {
 				time.Sleep(time.Millisecond)
@@ -253,8 +246,6 @@ func TestStartSetup(t *testing.T) {
 	}
 }
 
-// A session that always has audio must still stop: run checks ctx between
-// calls to next.
 func TestCaptureStopsBusySession(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -276,15 +267,12 @@ func TestCaptureStopsBusySession(t *testing.T) {
 	}
 }
 
-// busySession returns audio on every call and never waits.
 type busySession struct{ closed atomic.Bool }
 
 func (*busySession) next() ([]byte, error) { return []byte{0, 0, 0, 0}, nil }
 func (*busySession) wake()                 {}
 func (s *busySession) close()              { s.closed.Store(true) }
 
-// Cancellation that races the end of setup either returns no capture or one
-// that ends at once; the stream is closed exactly once either way.
 func TestStartCancelledAsSetupFinishes(t *testing.T) {
 	t.Parallel()
 	for range 50 {

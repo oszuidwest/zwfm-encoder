@@ -11,8 +11,7 @@ import (
 	"unsafe"
 )
 
-// The ABI checks pin the layouts the COM calls depend on to the header
-// definitions (mmreg.h packs WAVEFORMATEXTENSIBLE to 1 byte).
+// mmreg.h packs WAVEFORMATEXTENSIBLE to one byte.
 func TestABILayouts(t *testing.T) {
 	t.Parallel()
 	var f waveFormatExt
@@ -77,8 +76,7 @@ func TestPCM16Format(t *testing.T) {
 	}
 }
 
-// skipWithoutAudioService skips on a machine whose Windows Audio service is
-// stopped, as on some CI images: the COM calls cannot work there.
+// skipWithoutAudioService skips where the Windows Audio service is stopped.
 func skipWithoutAudioService(t *testing.T, err error) {
 	t.Helper()
 	var hr *hresultError
@@ -87,7 +85,6 @@ func skipWithoutAudioService(t *testing.T, err error) {
 	}
 }
 
-// Runners may have no audio endpoints; listing must still work.
 func TestDevicesListsCaptureEndpoints(t *testing.T) {
 	devices, err := Devices()
 	skipWithoutAudioService(t, err)

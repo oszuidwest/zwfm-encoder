@@ -1,6 +1,4 @@
-// Package wasapi captures audio from Windows Core Audio (WASAPI) endpoints
-// without cgo. The capture lifecycle is platform-neutral so it can be tested
-// anywhere; the COM bindings are Windows-only.
+// Package wasapi captures audio from Windows WASAPI endpoints without cgo.
 package wasapi
 
 import (
@@ -21,22 +19,19 @@ type Device struct {
 	Name string
 }
 
-// setupTimeout bounds Open; a variable so tests can shorten it.
+// setupTimeout is a variable so tests can shorten it.
 var setupTimeout = 10 * time.Second
 
-// setupSlot allows one setup at a time. A COM call that never returns keeps
-// its slot, so a wedged audio service costs one thread, not one per retry.
+// setupSlot limits a COM setup that never returns to one locked thread.
 var setupSlot = make(chan struct{}, 1)
 
-// maxQueuedBytes is one second of 48 kHz stereo s16le: the audio held for a
-// reader that falls behind before the oldest is dropped.
+// maxQueuedBytes is one second of 48 kHz stereo s16le.
 const maxQueuedBytes = 48000 * 4
 
-// dropLogInterval rate-limits the warnings about dropped audio.
 const dropLogInterval = 10 * time.Second
 
-// session is one capture stream. All methods but wake run on the goroutine
-// that opened it, which keeps its OS thread locked.
+// session is one capture stream. All methods but wake run on the locked
+// thread that opened it.
 type session interface {
 	// next returns captured PCM, or nothing after a timeout or wake. The
 	// slice is valid until the next call.
@@ -46,8 +41,7 @@ type session interface {
 	close()
 }
 
-// Capture is a running capture. Read must not be called concurrently with
-// itself.
+// Capture is a running capture. Read must not be called concurrently.
 type Capture struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -57,8 +51,8 @@ type Capture struct {
 	queue   [][]byte
 	queued  int
 	ended   bool
-	ready   chan struct{} // signalled when queue or ended changes
-	pending []byte        // owned by Read
+	ready   chan struct{}
+	pending []byte // owned by Read
 
 	wakeMu sync.Mutex
 	closed bool
@@ -67,10 +61,8 @@ type Capture struct {
 	lastDropLog time.Time
 }
 
-// start opens a session with open on a new, locked OS thread and runs it
-// until ctx ends or capture fails. It returns once the session runs, or when
-// ctx ends or setupTimeout passes first; a session that opens later is
-// closed on its own thread.
+// start runs open on a new locked thread. A session that opens after start
+// gave up is closed on that thread.
 func start(ctx context.Context, open func() (session, error)) (*Capture, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -163,7 +155,7 @@ func (c *Capture) run(ctx context.Context, s session) {
 	c.cancel()
 }
 
-// push queues chunk, dropping the oldest audio beyond maxQueuedBytes.
+// push drops the oldest chunks beyond maxQueuedBytes but keeps the newest.
 func (c *Capture) push(chunk []byte) {
 	c.mu.Lock()
 	c.queue = append(c.queue, chunk)
@@ -201,8 +193,8 @@ func (c *Capture) signal() {
 	}
 }
 
-// Read reads interleaved s16le PCM. After capture ends and the queue is
-// read, it returns io.EOF after a stop and the failure otherwise.
+// Read returns interleaved s16le PCM, then io.EOF after a stop or the error
+// that ended capture.
 func (c *Capture) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -233,8 +225,8 @@ func (c *Capture) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// Wait blocks until capture has ended and released the device; it does not
-// need Read. It returns nil after ctx ended, and the failure otherwise.
+// Wait returns once capture has released the device, with the error that
+// ended it; nil after a stop.
 func (c *Capture) Wait() error {
 	<-c.done
 	return c.err

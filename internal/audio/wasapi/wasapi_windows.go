@@ -16,22 +16,15 @@ import (
 )
 
 const (
-	// packetWait bounds each wait for the next packet. After a device
-	// removal the event may never fire again, and only a call such as
-	// GetNextPacketSize reports AUDCLNT_E_DEVICE_INVALIDATED.
-	packetWait = 500 * time.Millisecond
-	// maxDrainPackets bounds the packets one next call reads: about 100 ms at
-	// the usual 10 ms engine period.
+	// packetWait polls for AUDCLNT_E_DEVICE_INVALIDATED: after a removal the
+	// event may never fire again.
+	packetWait      = 500 * time.Millisecond
 	maxDrainPackets = 10
-	// listTimeout bounds a device list, which runs on the HTTP path.
-	listTimeout = 5 * time.Second
+	listTimeout     = 5 * time.Second
 )
 
-// Open starts shared-mode capture of 16-bit PCM at rate and channels. device
-// is an endpoint ID, [DefaultDevice], or a legacy [LegacyPrefix] DirectShow
-// name; it is resolved during setup, on the capture thread. Windows converts
-// from the device format. ctx ends the capture; Open itself returns when the
-// stream runs, ctx ends, or setup takes longer than setupTimeout.
+// Open starts shared-mode capture of 16-bit PCM from an endpoint ID,
+// [DefaultDevice] or a [LegacyPrefix] name, with Windows converting the format.
 func Open(ctx context.Context, device string, rate, channels int) (*Capture, error) {
 	format := pcm16Format(rate, channels)
 	return start(ctx, func() (session, error) {
@@ -39,7 +32,6 @@ func Open(ctx context.Context, device string, rate, channels int) (*Capture, err
 	})
 }
 
-// wasapiSession is one IAudioClient capture stream and its COM apartment.
 type wasapiSession struct {
 	uninit     bool
 	enumerator *comObject
@@ -47,8 +39,8 @@ type wasapiSession struct {
 	client     *comObject
 	capture    *comObject
 	started    bool
-	ready      windows.Handle // auto-reset, signalled by the audio engine
-	stop       windows.Handle // manual-reset, signalled by wake
+	ready      windows.Handle // auto-reset
+	stop       windows.Handle // manual-reset, so a wake is never lost
 	blockAlign int
 	buf        []byte
 
@@ -65,7 +57,6 @@ func openSession(device string, format *waveFormatExt) (session, error) {
 	return s, nil
 }
 
-// open sets the stream up; close releases whatever it got to.
 func (s *wasapiSession) open(device string, format *waveFormatExt) error {
 	if err := coInitialize(); err != nil {
 		return err
@@ -81,18 +72,12 @@ func (s *wasapiSession) open(device string, format *waveFormatExt) error {
 	if s.client, err = activateAudioClient(s.device); err != nil {
 		return err
 	}
-	// An event-driven shared stream takes no buffer duration or period: the
-	// engine sizes its buffer from its own period. Capture keeps up because
-	// run never blocks on the reader.
+	// Zero lets the engine size the buffer from its period; run never blocks
+	// on the reader, so it keeps up.
 	flags := uint32(audclntStreamFlagsEventCallback | audclntStreamFlagsAutoConvertPCM | audclntStreamFlagsSRCDefaultQual)
 	if err := initializeShared(s.client, flags, 0, format); err != nil {
 		return err
 	}
-	frames, err := bufferSize(s.client)
-	if err != nil {
-		return err
-	}
-	slog.Debug("WASAPI capture buffer", "frames", frames)
 	if s.ready, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
 		return fmt.Errorf("CreateEvent: %w", err)
 	}
@@ -112,7 +97,6 @@ func (s *wasapiSession) open(device string, format *waveFormatExt) error {
 	return nil
 }
 
-// findDevice resolves device (see Open) to an IMMDevice.
 func findDevice(enumerator *comObject, device string) (*comObject, error) {
 	if device == DefaultDevice {
 		d, err := defaultCaptureEndpoint(enumerator)
@@ -144,8 +128,7 @@ func findDevice(enumerator *comObject, device string) (*comObject, error) {
 
 func (s *wasapiSession) next() ([]byte, error) {
 	s.buf = s.buf[:0]
-	// Bounded, so a device that keeps delivering cannot keep run from
-	// noticing that capture should stop.
+	// Bounded, so run checks for cancellation while packets keep arriving.
 	for range maxDrainPackets {
 		n, err := nextPacketSize(s.capture)
 		if err != nil {
@@ -181,7 +164,6 @@ func (s *wasapiSession) next() ([]byte, error) {
 	if len(s.buf) > 0 {
 		return s.buf, nil
 	}
-	// Nothing captured: wait for the engine, a wake, or the poll timeout.
 	event, err := windows.WaitForMultipleObjects([]windows.Handle{s.ready, s.stop}, false, uint32(packetWait/time.Millisecond))
 	if err != nil {
 		return nil, fmt.Errorf("WaitForMultipleObjects: %w", err)
@@ -214,8 +196,7 @@ func (s *wasapiSession) close() {
 	}
 }
 
-// listSlot allows one device list at a time, so a list stuck in COM is not
-// joined by a new thread on every config fetch.
+// listSlot limits a COM device list that never returns to one locked thread.
 var listSlot = make(chan struct{}, 1)
 
 // Devices lists the active capture endpoints, the default one first.
@@ -257,7 +238,6 @@ func listDevices() ([]Device, error) {
 	return listEndpoints(enumerator)
 }
 
-// listEndpoints lists the active capture endpoints, the default one first.
 func listEndpoints(enumerator *comObject) ([]Device, error) {
 	collection, err := enumCaptureEndpoints(enumerator)
 	if err != nil {
@@ -273,7 +253,7 @@ func listEndpoints(enumerator *comObject) ([]Device, error) {
 	if d, err := defaultCaptureEndpoint(enumerator); err == nil {
 		defaultID, _ = deviceID(d)
 		d.release()
-	} // E_NOTFOUND when there is no capture endpoint at all
+	}
 
 	devices := make([]Device, 0, count)
 	for i := range count {

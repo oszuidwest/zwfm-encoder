@@ -16,8 +16,6 @@ func getPlatformConfig() CaptureConfig {
 	}
 }
 
-// openWASAPI captures from a WASAPI endpoint ID, the default input, or the
-// endpoint a legacy "audio=<name>" DirectShow device refers to.
 func openWASAPI(ctx context.Context, device string) (Source, error) {
 	c, err := wasapi.Open(ctx, device, SampleRate, Channels)
 	if err != nil {

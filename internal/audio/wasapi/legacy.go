@@ -9,20 +9,15 @@ import (
 // when capture opens; a running capture keeps its endpoint.
 const DefaultDevice = "default"
 
-// LegacyPrefix marks a device stored by the FFmpeg DirectShow capture this
-// package replaced: "audio=<DirectShow device name>".
+// LegacyPrefix marks a DirectShow device name stored as audio=<name>.
 const LegacyPrefix = "audio="
 
-// directShowNameUnits is the longest name of a waveIn-based DirectShow audio
-// capture device in UTF-16 units: WAVEINCAPS.szPname holds MAXPNAMELEN (32)
-// units including the NUL, so longer endpoint names arrive truncated.
+// directShowNameUnits is MAXPNAMELEN minus the NUL: waveIn-based DirectShow
+// devices take their name from WAVEINCAPS.szPname (mmsystem.h).
 const directShowNameUnits = 31
 
-// FindByDirectShowName returns the device a stored DirectShow device name
-// refers to: the device whose name, truncated to the waveIn length and
-// trimmed like the old FFmpeg device list did, equals name, or whose full
-// name does. It fails when no device or several devices match, for example a
-// DirectShow filter that wraps no endpoint, so the input gets selected again.
+// FindByDirectShowName returns the one device whose name, or its waveIn
+// truncation with spaces trimmed, equals name. No match or several fail.
 func FindByDirectShowName(devices []Device, name string) (_ Device, truncated bool, _ error) {
 	var found []Device
 	for _, d := range devices {
@@ -40,8 +35,7 @@ func FindByDirectShowName(devices []Device, name string) (_ Device, truncated bo
 	}
 }
 
-// truncateUTF16 returns the longest prefix of s of at most n UTF-16 units
-// that does not split a character.
+// truncateUTF16 cuts s to at most n UTF-16 units without splitting a surrogate pair.
 func truncateUTF16(s string, n int) string {
 	units := 0
 	for i, r := range s {

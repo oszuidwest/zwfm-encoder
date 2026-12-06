@@ -9,8 +9,8 @@ import (
 
 var errUnsupportedArch = errors.New("WASAPI capture needs a 64-bit (amd64 or arm64) Windows build")
 
-// Open is unavailable: the COM bindings pass 64-bit arguments in one register.
+// Open fails: the COM bindings pass REFERENCE_TIME in one 64-bit register.
 func Open(context.Context, string, int, int) (*Capture, error) { return nil, errUnsupportedArch }
 
-// Devices is unavailable on this architecture.
+// Devices fails on this architecture.
 func Devices() ([]Device, error) { return nil, errUnsupportedArch }
