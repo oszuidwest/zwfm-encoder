@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+import { loadApp } from './appHarness.js';
 
 // appState runs app.js and returns the Alpine data of the dashboard, the
 // sockets it opens, and the waveforms it creates and draws.
@@ -11,9 +9,7 @@ function appState(stored) {
     const sockets = [];
     const waves = [];
     const drawn = [];
-    let init;
-    const context = {
-        URL,
+    const { app } = loadApp({
         location: { protocol: 'https:', host: 'encoder.example' },
         WebSocket: class {
             constructor() {
@@ -24,30 +20,18 @@ function appState(stored) {
         fetch: async () => ({ status: 200 }), // The session check before a reconnect.
         AbortSignal: { timeout: () => undefined },
         window: {
-            location: { href: 'https://encoder.example/', origin: 'https://encoder.example' },
             liveWaveform: {
                 create: () => waves[waves.push({ id: waves.length }) - 1],
                 merge() {},
                 draw: (wave, _canvas, channel) => drawn.push([wave, channel]),
             },
         },
-        document: {
-            documentElement: {},
-            addEventListener(type, listener) {
-                if (type === 'alpine:init') init = listener;
-            },
-        },
-        getComputedStyle: () => ({ getPropertyValue: () => '' }),
         localStorage: {
             getItem: (key) => storage.get(key) ?? null,
             setItem: (key, value) => storage.set(key, value),
         },
-    };
-    runInNewContext(source, context);
-    let factory;
-    context.Alpine = { data: (_name, fn) => { factory = fn; } };
-    init();
-    return { state: factory(), storage, sockets, waves, drawn };
+    });
+    return { state: app, storage, sockets, waves, drawn };
 }
 
 test('the mode button cycles peak, RMS and the waveform, and remembers the mode', () => {

@@ -1,29 +1,22 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+import { loadApp } from './appHarness.js';
 
 function requestHarness(token = 'session-bound-token', response = { ok: true, json: async () => ({ saved: true }) }) {
     const calls = [];
-    const context = {
-        URL,
-        window: { location: { href: 'https://encoder.example/', origin: 'https://encoder.example' } },
+    const { requestJSON: request } = loadApp({
         document: {
-            documentElement: {},
-            addEventListener() {},
             querySelector(selector) {
                 expect(selector).toBe('meta[name="csrf-token"]');
                 return token ? { content: token } : null;
             },
         },
-        getComputedStyle: () => ({ getPropertyValue: () => '' }),
         fetch: async (url, options) => {
             calls.push({ url, options });
             return response;
         },
-    };
-    return { calls, request: runInNewContext(`${source}\nrequestJSON;`, context) };
+    });
+    return { calls, request };
 }
 
 test('every mutating request sends the session CSRF header, even without JSON', async () => {
