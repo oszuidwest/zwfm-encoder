@@ -3,6 +3,7 @@
 package audio
 
 import (
+	"context"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -39,7 +40,7 @@ func parseDeviceList(cfg DeviceListConfig) []Device {
 		return cfg.FallbackDevices
 	}
 
-	cmd := util.Command(cfg.Command[0], cfg.Command[1:]...)
+	cmd := util.CommandContext(context.Background(), cfg.Command[0], cfg.Command[1:]...)
 	output, err := cmd.CombinedOutput()
 	if err != nil && len(output) == 0 {
 		slog.Error("failed to list audio devices", "error", err)
