@@ -22,8 +22,8 @@ const recorderCloseTimeout = 10 * time.Second
 
 // GenericRecorder saves audio to files with optional S3 upload. One loop
 // goroutine owns the run: the methods send it commands, and blocking work
-// (preparing a file, starting FFmpeg, finalizing) runs in helpers that report
-// back to the loop. Status and Config read snapshots the loop publishes.
+// (preparing a file, starting its encoder, finalizing) runs in helpers that
+// report back to the loop. Status and Config read snapshots the loop publishes.
 type GenericRecorder struct {
 	id         string
 	ffmpegPath string
@@ -252,7 +252,7 @@ func closedChannel() <-chan struct{} {
 	return c
 }
 
-// WriteAudio queues pcm for non-blocking FFmpeg stdin writes.
+// WriteAudio queues pcm for the encoder without blocking.
 // The caller must not mutate pcm after the call. Full buffers drop the newest
 // chunk and increment AudioDrops.
 func (r *GenericRecorder) WriteAudio(pcm []byte) {

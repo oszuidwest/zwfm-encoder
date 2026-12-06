@@ -658,7 +658,7 @@ func TestInvariantConfigApplies(t *testing.T) {
 		afterExt string
 	}{
 		{"CodecAndPath", types.StorageLocal, func(t *testing.T, cfg *types.Recorder) {
-			cfg.Codec, cfg.LocalPath = types.CodecPCM, t.TempDir()
+			cfg.Codec, cfg.LocalPath = types.CodecOpus, t.TempDir()
 		}, ".ts"},
 		{"Bitrate", types.StorageLocal, func(_ *testing.T, cfg *types.Recorder) { cfg.Bitrate = 192 }, ".mp3"},
 		// S3 rows keep a local copy (both), so the split shows on disk.

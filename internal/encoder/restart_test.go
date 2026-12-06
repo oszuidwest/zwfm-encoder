@@ -306,7 +306,7 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
 		probe := &types.Recorder{
-			ID: "probe", Name: "probe", Enabled: true, Codec: types.CodecPCM,
+			ID: "probe", Name: "probe", Enabled: true, Codec: types.CodecMP3, // MP3 needs FFmpeg; PCM does not.
 			RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
 		}
 		if err := e.recordingManager.AddRecorder(probe); err != nil {
@@ -370,7 +370,7 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &types.Recorder{
-		ID: "live", Name: "live", Enabled: true, Codec: types.CodecPCM,
+		ID: "live", Name: "live", Enabled: true, Codec: types.CodecMP3, // Encoded by the FFmpeg stand-in.
 		RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
 	}
 	if err := e.recordingManager.AddRecorder(cfg); err != nil {

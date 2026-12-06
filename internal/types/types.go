@@ -232,8 +232,13 @@ var codecPresets = map[Codec]codecPreset{
 	CodecPCM: {encoder: "s302m", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", extraArgs: []string{"-strict", "-2"}},
 }
 
-// StreamsInProcess reports whether this codec streams without FFmpeg; recordings may still use it.
+// StreamsInProcess reports whether this codec streams without FFmpeg.
 func (c Codec) StreamsInProcess() bool {
+	return c == CodecPCM
+}
+
+// RecordsInProcess reports whether this codec records without FFmpeg.
+func (c Codec) RecordsInProcess() bool {
 	return c == CodecPCM
 }
 
