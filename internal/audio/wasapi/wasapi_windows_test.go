@@ -11,7 +11,8 @@ import (
 	"unsafe"
 )
 
-// mmreg.h packs WAVEFORMATEXTENSIBLE to one byte.
+// TestABILayouts checks the layouts against the Windows headers; mmreg.h packs
+// WAVEFORMATEXTENSIBLE to one byte.
 func TestABILayouts(t *testing.T) {
 	t.Parallel()
 	var f waveFormatExt
