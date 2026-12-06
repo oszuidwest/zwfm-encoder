@@ -70,7 +70,6 @@ type Stream struct {
 	lastError  string
 	startTime  time.Time
 	retryCount int
-	exited     bool // the process exit was handled; a second monitor must skip it
 	backoff    *util.Backoff
 	audioCh    chan []byte
 	closeOnce  sync.Once
@@ -213,15 +212,16 @@ func (m *Manager) runWriter(streamID string, s *Stream) {
 // concurrent Start calls from launching duplicate encoders while
 // keeping the lock free for WriteAudio and Statuses on other streams.
 func (m *Manager) Start(stream *types.Stream) (bool, error) {
-	return m.StartIfActive(stream, nil)
+	started, err := m.StartIfActive(stream, nil)
+	return started != nil, err
 }
 
 // StartIfActive checks source ownership under the same map lock used by Stop.
 // The predicate runs under that lock, so it must not take a lock that is held
-// while calling into this manager.
-func (m *Manager) StartIfActive(stream *types.Stream, active func() bool) (bool, error) {
-	started, err := m.start(stream, nil, active)
-	return started != nil, err
+// while calling into this manager. It returns the entry to pass to
+// MonitorAndRetry, or nil as Start reports false.
+func (m *Manager) StartIfActive(stream *types.Stream, active func() bool) (*Stream, error) {
+	return m.start(stream, nil, active)
 }
 
 // start launches stream and returns the running entry, or the caller entry kept
@@ -909,15 +909,14 @@ func (m *Manager) ResetRetry(streamID string) {
 
 // markExited records that the owned caller process exited. It returns false
 // when the entry was stopped or replaced, in which case Stop or the new owner
-// handles the lifecycle and the monitor must not act on the exit. It also
-// returns false for an exit another monitor of the same entry already handled.
+// handles the lifecycle and the monitor must not act on the exit.
 func (m *Manager) markExited(streamID string, owned *Stream) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.ownsLocked(streamID, owned) || owned.exited {
+	if !m.ownsLocked(streamID, owned) {
 		return false
 	}
-	owned.state, owned.exited = types.ProcessStopped, true
+	owned.state = types.ProcessStopped
 	return true
 }
 
@@ -1049,11 +1048,10 @@ func (m *Manager) shouldContinueRetry(
 // MonitorAndRetry watches a stream and restarts it on failure. This method
 // blocks until the stream is stopped or retry limits are exceeded.
 //
-// The monitor owns the entry that was current when it started, and each entry
-// it restarts. Once Stop removes or begins stopping that entry, the monitor
-// exits without emitting events or restarting the stream.
-func (m *Manager) MonitorAndRetry(streamID string, ctx StreamContext, stopChan <-chan struct{}) {
-	owned := m.current(streamID)
+// The monitor owns the entry its start returned, and each entry it restarts.
+// Once Stop removes, replaces or begins stopping that entry, the monitor exits
+// without emitting events or restarting the stream.
+func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamContext, stopChan <-chan struct{}) {
 	for owned != nil {
 		select {
 		case <-stopChan:

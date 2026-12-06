@@ -252,12 +252,15 @@ func TestCallerRetriesEncoderThatFailsToStart(t *testing.T) {
 	waitUntil(t, "a retry once FFmpeg is back", func() bool { return status().State == types.ProcessRunning })
 }
 
-func TestMarkExitedHandlesAnExitOnce(t *testing.T) {
+func TestMonitorLeavesAnotherStartAlone(t *testing.T) {
 	m := NewManager("")
-	s := &Stream{state: types.ProcessRunning}
-	m.streams["s"] = s
-	if !m.markExited("s", s) || m.markExited("s", s) {
-		t.Fatal("two monitors of one entry must not both handle its exit")
+	cfg := validStream()
+	failed := &Stream{state: types.ProcessError, backoff: util.NewBackoff(time.Millisecond, time.Millisecond)}
+	starting := &Stream{state: types.ProcessStarting, backoff: util.NewBackoff(time.Millisecond, time.Millisecond)}
+	m.streams[cfg.ID] = starting
+	m.MonitorAndRetry(cfg.ID, failed, staticStreamContext{stream: cfg}, make(chan struct{}))
+	if m.current(cfg.ID) != starting {
+		t.Fatal("a late monitor removed another start's placeholder")
 	}
 }
 
@@ -540,7 +543,7 @@ func TestMonitorListenerEncoderRetriesAndStopsFanoutOnExhaustion(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		m.MonitorAndRetry(stream.ID, ctx, stopChan)
+		m.MonitorAndRetry(stream.ID, m.current(stream.ID), ctx, stopChan)
 	}()
 	firstRun := waitListenerRun(t, m, stream.ID, nil)
 	if err := firstRun.result.Kill(); err != nil {
@@ -619,7 +622,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		m.MonitorAndRetry(stream.ID, ctx, stopChan)
+		m.MonitorAndRetry(stream.ID, m.current(stream.ID), ctx, stopChan)
 	}()
 	run := waitListenerRun(t, m, stream.ID, nil)
 	m.WriteAudioFanOut(bytes.Repeat([]byte{1}, 8*1024*1024))

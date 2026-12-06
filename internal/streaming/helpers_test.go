@@ -79,7 +79,10 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 func startMonitor(t *testing.T, m *Manager, stream *types.Stream) <-chan struct{} {
 	t.Helper()
 	stop, done := make(chan struct{}), make(chan struct{})
-	go func() { defer close(done); m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stop) }()
+	go func() {
+		defer close(done)
+		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stop)
+	}()
 	t.Cleanup(func() { _ = m.Stop(stream.ID); close(stop); waitMonitorDone(t, done) })
 	return done
 }

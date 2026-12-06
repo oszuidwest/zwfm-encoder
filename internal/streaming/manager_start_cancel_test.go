@@ -45,8 +45,8 @@ func TestStartIfActiveRejectsEndedSource(t *testing.T) {
 	cfg := validStream()
 	started, err := m.StartIfActive(cfg, func() bool { return false })
 	statuses := m.Statuses(func(string) *types.Stream { return cfg })
-	if err != nil || started || len(statuses) != 0 {
-		t.Fatalf("ended source started a stream: started=%t, err=%v, status=%v", started, err, statuses)
+	if err != nil || started != nil || len(statuses) != 0 {
+		t.Fatalf("ended source started a stream: started=%v, err=%v, status=%v", started != nil, err, statuses)
 	}
 }
 
@@ -90,7 +90,7 @@ func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
 	entry.backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
 	ctx := &sourceEndingOnRetryConfig{cfg: cfg}
 	ctx.running.Store(true)
-	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, ctx, stop) }()
+	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, m.current(cfg.ID), ctx, stop) }()
 	run := waitListenerRun(t, m, cfg.ID, nil)
 	if err := run.result.Kill(); err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestCallerRetryLosingSourceRemovesItsEntry(t *testing.T) {
 	ctx.running.Store(true)
 	stop, done := make(chan struct{}), make(chan struct{})
 	defer close(stop)
-	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, ctx, stop) }()
+	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, m.current(cfg.ID), ctx, stop) }()
 	if err := entry.result.Kill(); err != nil {
 		t.Fatal(err)
 	}

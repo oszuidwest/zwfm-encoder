@@ -132,7 +132,7 @@ func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
 	go func() {
 		defer close(done)
 		// The config stays present, as it does while a delete stops the stream.
-		m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stopChan)
+		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stopChan)
 	}()
 
 	if err := m.Stop(stream.ID); err != nil {
