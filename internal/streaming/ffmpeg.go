@@ -1,5 +1,4 @@
-// Package streaming manages SRT streams. gosrt sends every stream; FFmpeg or
-// the in-process PCM encoder only encodes.
+// Package streaming manages SRT streams.
 package streaming
 
 import (
@@ -17,8 +16,7 @@ import (
 // this value to benefit.
 const callerSRTLatency = 2 * time.Second
 
-// BuildPipeArgs returns FFmpeg arguments that encode stdin to stdout, for
-// callers and listeners alike.
+// BuildPipeArgs returns FFmpeg arguments that encode stdin to stdout.
 func BuildPipeArgs(stream *types.Stream) []string {
 	args := ffmpeg.BaseInputArgs()
 	args = append(args, "-hide_banner", "-loglevel", "warning", "-codec:a")
@@ -30,14 +28,12 @@ func BuildPipeArgs(stream *types.Stream) []string {
 	return append(args, "-f", format, "pipe:1")
 }
 
-// Caller-mode SRT options, as FFmpeg's libsrt caller used them.
 const (
 	callerSRTPayloadSize = 1316 // pkt_size: 7 TS packets
 	srtPBKeyLen          = 16   // pbkeylen when a password is set
 )
 
-// callerSRTConfig sets latency in both directions, like libsrt. FFmpeg also
-// set oheadbw and maxbw, which gosrt v0.13 ignores.
+// callerSRTConfig sets the latency for both directions; gosrt v0.13 ignores OverheadBW and MaxBW.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
 	cfg.PayloadSize = callerSRTPayloadSize

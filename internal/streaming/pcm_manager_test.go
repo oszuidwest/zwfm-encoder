@@ -22,8 +22,6 @@ func pcmCallerStream(port int) *types.Stream {
 
 const callerPassword = "caller-secret"
 
-// callerCodecs covers both encoders behind a caller: the in-process PCM
-// encoder, and an FFmpeg process, here a stand-in that copies stdin to stdout.
 var callerCodecs = []struct {
 	name   string
 	codec  types.Codec
@@ -33,7 +31,6 @@ var callerCodecs = []struct {
 	{"mp3", types.CodecMP3, func(t *testing.T) string { return writeFakeFFmpeg(t, "#!/bin/sh\nexec cat\n") }},
 }
 
-// acceptEncrypted accepts publishers of stream id studio with callerPassword.
 func acceptEncrypted(req srt.ConnRequest) srt.ConnType {
 	if req.StreamId() != "studio" || !req.IsEncrypted() || req.SetPassphrase(callerPassword) != nil {
 		return srt.REJECT

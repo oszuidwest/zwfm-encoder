@@ -16,9 +16,7 @@ var _ encoderProcess = (*pcmProcess)(nil)
 
 var errPCMKilled = errors.New("pcm encoder killed")
 
-// pcmProcess muxes stdin into SMPTE 302M in MPEG-TS on Stdout, like FFmpeg
-// writing to pipe:1. Failures stay out of Context so the manager can
-// distinguish Stop, even after a failure.
+// pcmProcess keeps its own failures out of Context, so a later Stop still sets the cause.
 type pcmProcess struct {
 	ctx, failed        context.Context
 	cancel, failCancel context.CancelCauseFunc
@@ -48,7 +46,7 @@ func startPCMEncoder(ctx context.Context) (*pcmProcess, error) {
 	return p, nil
 }
 
-// Close stdout first: closing stdin wakes pump, whose stdout.Close could mask the failure with EOF.
+// closePipes closes stdout first: closing stdin wakes pump, whose stdout.Close would mask the failure with EOF.
 func (p *pcmProcess) closePipes() {
 	cause := context.Cause(p.failed)
 	_ = p.stdoutW.CloseWithError(cause)
@@ -57,7 +55,7 @@ func (p *pcmProcess) closePipes() {
 
 func (p *pcmProcess) run() {
 	err := p.pump()
-	// Even after a clean end: later writes fail as on an exited process.
+	// Reject later writes, also after a clean end.
 	p.failCancel(ffmpeg.ErrStdinClosed)
 	p.closePipes()
 	p.err = err
@@ -65,7 +63,7 @@ func (p *pcmProcess) run() {
 }
 
 func (p *pcmProcess) pump() error {
-	defer func() { _ = p.stdoutW.Close() }() // EOF after a clean end; a failure closed it first
+	defer func() { _ = p.stdoutW.Close() }()
 	var (
 		mux = pcmts.NewMuxer()
 		out []byte
@@ -75,7 +73,7 @@ func (p *pcmProcess) pump() error {
 		n, readErr := io.ReadFull(p.stdinR, buf)
 		if out = mux.AppendBlock(out[:0], buf[:n]); len(out) > 0 {
 			if _, err := p.stdoutW.Write(out); err != nil {
-				return context.Cause(p.failed) // only a failure closes stdout
+				return context.Cause(p.failed)
 			}
 		}
 		switch {
@@ -134,5 +132,4 @@ func (p *pcmProcess) Context() context.Context { return p.ctx }
 // Stderr is empty: the run's error describes a failure.
 func (p *pcmProcess) Stderr() string { return "" }
 
-// Stdout returns the transport stream.
 func (p *pcmProcess) Stdout() io.Reader { return p.stdoutR }

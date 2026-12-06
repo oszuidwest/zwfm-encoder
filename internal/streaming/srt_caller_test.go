@@ -19,12 +19,11 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-// fakeEncoder is an encoder whose output and exit the test controls.
 type fakeEncoder struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	stdout *io.PipeReader
-	out    *io.PipeWriter // the encoder's output; each Write returns once the caller read it
+	out    *io.PipeWriter
 	stderr string
 	killed atomic.Bool
 
@@ -39,11 +38,10 @@ func startFakeEncoder(ctx context.Context, stderr string) *fakeEncoder {
 	ctx, cancel := context.WithCancelCause(ctx)
 	e := &fakeEncoder{ctx: ctx, cancel: cancel, stderr: stderr, done: make(chan struct{})}
 	e.stdout, e.out = io.Pipe()
-	context.AfterFunc(ctx, func() { e.exit(context.Cause(ctx)) }) // like exec.CommandContext
+	context.AfterFunc(ctx, func() { e.exit(context.Cause(ctx)) })
 	return e
 }
 
-// exit ends the encoder with err and closes its output, as a process exit does.
 func (e *fakeEncoder) exit(err error) {
 	e.once.Do(func() {
 		e.err = err
@@ -70,8 +68,7 @@ func (e *fakeEncoder) WaitEscalating(signalTimeout, killTimeout time.Duration, o
 	return e.Wait()
 }
 
-// write hands output to the caller and waits until the caller has handled all
-// earlier output: an empty write returns only once the caller reads again.
+// write ends with an empty write, which returns only once the caller has handled the chunks.
 func (e *fakeEncoder) write(t *testing.T, chunks ...[]byte) {
 	t.Helper()
 	for _, chunk := range append(chunks, nil) {
@@ -81,11 +78,10 @@ func (e *fakeEncoder) write(t *testing.T, chunks ...[]byte) {
 	}
 }
 
-// fakeConn records every SRT message the caller sends.
 type fakeConn struct {
-	srt.Conn // the caller uses only Write, Read and Close
+	srt.Conn
 	writeErr error
-	hangup   chan struct{} // closing it makes Read fail, like a peer hanging up
+	hangup   chan struct{}
 	closed   chan struct{}
 	once     sync.Once
 
@@ -127,7 +123,6 @@ func (c *fakeConn) messages() [][]byte {
 	return slices.Clone(c.msgs)
 }
 
-// gatedDial returns conn once release closes; the run abandoning the dial ends it first.
 func gatedDial(conn srt.Conn, release <-chan struct{}) dialFunc {
 	return func(ctx context.Context) (srt.Conn, error) {
 		select {
@@ -169,23 +164,18 @@ func chunked(b []byte, size int) [][]byte {
 
 func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 	t.Parallel()
-	// 50 PCM blocks: tables at blocks 0, 10, 20... The PAT of block 10 follows
-	// one 16-packet and nine 14-packet blocks.
+	// The second PAT follows one 16-packet block and nine 14-packet blocks.
 	ts := pcmts.NewMuxer().AppendBlock(nil, testPCM(50*pcmts.BlockFrames))
 	secondPAT := (16 + 9*14) * pcmts.PacketSize
-	mp3 := testPCM(2000) // the caller treats MP3 as plain bytes
+	mp3 := testPCM(2000)
 
 	for _, tc := range []struct {
-		name  string
-		codec types.Codec
-		out   []byte
-		// before goes out before the connection, after it the rest, in
-		// chunks that split TS packets.
+		name   string
+		codec  types.Codec
+		out    []byte
 		before int
 		want   []byte
 	}{
-		// The first PAT is gone with the discarded output, and output resumes
-		// at the next one even though the connection came mid-packet.
 		{"transport stream starts at a PAT", types.CodecOpus, ts, 5000, ts[secondPAT:]},
 		{"mp3 is sent from the connection on", types.CodecMP3, mp3, 1234, mp3[1234:]},
 	} {
@@ -223,15 +213,14 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 func TestSRTCallerEnds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		conn func() *fakeConn
-		dial func(*fakeConn) dialFunc
-		end  func(*fakeConn, *fakeEncoder, *srtCaller)
-		// wantErr is text Wait's error must contain; empty for a clean end.
+		name       string
+		conn       func() *fakeConn
+		dial       func(*fakeConn) dialFunc
+		end        func(*fakeConn, *fakeEncoder, *srtCaller)
 		wantErr    string
 		wantCause  error
-		wantKill   bool // the encoder is killed instead of ending on its own
-		wantStderr bool // Stderr explains the error
+		wantKill   bool
+		wantStderr bool
 	}{
 		{
 			name: "dial fails",
@@ -249,7 +238,7 @@ func TestSRTCallerEnds(t *testing.T) {
 			name: "send fails",
 			conn: func() *fakeConn { conn := newFakeConn(); conn.writeErr = errors.New("queue full"); return conn },
 			end: func(_ *fakeConn, enc *fakeEncoder, _ *srtCaller) {
-				_, _ = enc.out.Write(make([]byte, 2000)) // the caller kills the encoder, which may refuse later output
+				_, _ = enc.out.Write(make([]byte, 2000))
 			},
 			wantErr: "send to 127.0.0.1:9000: queue full", wantKill: true,
 		},
@@ -271,10 +260,9 @@ func TestSRTCallerEnds(t *testing.T) {
 			wantErr: errStoppedByUser.Error(), wantCause: errStoppedByUser, wantStderr: true,
 		},
 		{
-			name: "stop while connecting",
-			dial: func(conn *fakeConn) dialFunc { return gatedDial(conn, nil) },
-			end:  func(_ *fakeConn, _ *fakeEncoder, c *srtCaller) { c.Cancel(errStoppedByUser) },
-			// The run abandons the dial instead of waiting for it.
+			name:    "stop while connecting",
+			dial:    func(conn *fakeConn) dialFunc { return gatedDial(conn, nil) },
+			end:     func(_ *fakeConn, _ *fakeEncoder, c *srtCaller) { c.Cancel(errStoppedByUser) },
 			wantErr: errStoppedByUser.Error(), wantCause: errStoppedByUser, wantStderr: true,
 		},
 		{
@@ -324,8 +312,6 @@ func TestSRTCallerEnds(t *testing.T) {
 	}
 }
 
-// Once the encoder's output ends, a connection error must not replace the
-// encoder's exit error, which explains the end.
 func TestSRTCallerReleasesConnectionWhenOutputEnds(t *testing.T) {
 	t.Parallel()
 	for _, connected := range []bool{true, false} {
@@ -335,7 +321,7 @@ func TestSRTCallerReleasesConnectionWhenOutputEnds(t *testing.T) {
 			dial := connectedDial(conn)
 			if !connected {
 				dial = func(ctx context.Context) (srt.Conn, error) {
-					<-ctx.Done() // a dial that would time out later
+					<-ctx.Done()
 					close(released)
 					return nil, errors.New("connection timeout")
 				}
@@ -345,7 +331,7 @@ func TestSRTCallerReleasesConnectionWhenOutputEnds(t *testing.T) {
 				waitDone(t, c.connected, "the connection")
 				released = conn.closed
 			}
-			_ = enc.out.Close() // the output ends while the encoder still runs
+			_ = enc.out.Close()
 			waitDone(t, released, "the run to let go of the connection")
 			enc.exit(errors.New("exit status 1"))
 			if err := c.Wait(); err == nil || err.Error() != "exit status 1" || c.Stderr() == "" || enc.killed.Load() {
@@ -375,7 +361,7 @@ func TestSRTCallerLoopback(t *testing.T) {
 		},
 		func(conn srt.Conn) {
 			for buf := make([]byte, 2048); ; {
-				n, err := conn.Read(buf) // one SRT message per read
+				n, err := conn.Read(buf)
 				mu.Lock()
 				received, largest = append(received, buf[:n]...), max(largest, n)
 				mu.Unlock()
@@ -386,8 +372,7 @@ func TestSRTCallerLoopback(t *testing.T) {
 		})
 	stream := &types.Stream{Host: "127.0.0.1", Port: port, StreamID: "studio", Password: password, Codec: types.CodecPCM}
 	cfg := callerSRTConfig(stream)
-	// 100 ms keeps the test fast; 1456 simulates gosrt's payload increase for a smaller peer MSS.
-	// A gosrt listener never advertises that MSS, so verify payloadSink's pkt_size limit here.
+	// Simulate the payload size gosrt sets for a peer MSS between 1361 and 1499.
 	cfg.Latency, cfg.PayloadSize = 100*time.Millisecond, 1456
 	c, err := startSRTCaller(context.Background(), stream, dialSRT(stream, cfg), func(ctx context.Context) (encoderProcess, error) {
 		return asProcess(startPCMEncoder(ctx))
