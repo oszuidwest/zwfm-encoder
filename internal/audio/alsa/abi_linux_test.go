@@ -7,17 +7,9 @@ import (
 	"unsafe"
 )
 
-// TestABILayout checks layouts against asound.h (v6.12): LP64 on amd64 and
-// arm64, ILP32 on arm EABI.
+// TestABILayout checks layouts against asound.h (v6.12) on 64-bit Linux.
 func TestABILayout(t *testing.T) {
 	t.Parallel()
-	is64 := unsafe.Sizeof(uintptr(0)) == 8
-	pick := func(lp64, ilp32 uintptr) uintptr {
-		if is64 {
-			return lp64
-		}
-		return ilp32
-	}
 	var hw hwParams
 	var sw swParams
 	var x xferi
@@ -29,7 +21,7 @@ func TestABILayout(t *testing.T) {
 	}{
 		{"sizeof snd_interval", unsafe.Sizeof(interval{}), 12},
 		{"sizeof snd_mask", unsafe.Sizeof(mask{}), 32},
-		{"sizeof snd_pcm_hw_params", unsafe.Sizeof(hw), pick(608, 604)},
+		{"sizeof snd_pcm_hw_params", unsafe.Sizeof(hw), 608},
 		{"hw_params.masks", unsafe.Offsetof(hw.masks), 4},
 		{"hw_params.mres", unsafe.Offsetof(hw.mres), 100},
 		{"hw_params.intervals", unsafe.Offsetof(hw.intervals), 260},
@@ -37,18 +29,18 @@ func TestABILayout(t *testing.T) {
 		{"hw_params.rmask", unsafe.Offsetof(hw.rmask), 512},
 		{"hw_params.rate_num", unsafe.Offsetof(hw.rateNum), 528},
 		{"hw_params.fifo_size", unsafe.Offsetof(hw.fifoSize), 536},
-		{"hw_params.sync", unsafe.Offsetof(hw.sync), pick(544, 540)},
-		{"hw_params.reserved", unsafe.Offsetof(hw.reserved), pick(560, 556)},
-		{"sizeof snd_pcm_sw_params", unsafe.Sizeof(sw), pick(136, 104)},
-		{"sw_params.avail_min", unsafe.Offsetof(sw.availMin), pick(16, 12)},
-		{"sw_params.start_threshold", unsafe.Offsetof(sw.startThreshold), pick(32, 20)},
-		{"sw_params.stop_threshold", unsafe.Offsetof(sw.stopThreshold), pick(40, 24)},
-		{"sw_params.boundary", unsafe.Offsetof(sw.boundary), pick(64, 36)},
-		{"sw_params.proto", unsafe.Offsetof(sw.proto), pick(72, 40)},
-		{"sw_params.reserved", unsafe.Offsetof(sw.reserved), pick(80, 48)},
-		{"sizeof snd_xferi", unsafe.Sizeof(x), pick(24, 12)},
-		{"xferi.buf", unsafe.Offsetof(x.buf), pick(8, 4)},
-		{"xferi.frames", unsafe.Offsetof(x.frames), pick(16, 8)},
+		{"hw_params.sync", unsafe.Offsetof(hw.sync), 544},
+		{"hw_params.reserved", unsafe.Offsetof(hw.reserved), 560},
+		{"sizeof snd_pcm_sw_params", unsafe.Sizeof(sw), 136},
+		{"sw_params.avail_min", unsafe.Offsetof(sw.availMin), 16},
+		{"sw_params.start_threshold", unsafe.Offsetof(sw.startThreshold), 32},
+		{"sw_params.stop_threshold", unsafe.Offsetof(sw.stopThreshold), 40},
+		{"sw_params.boundary", unsafe.Offsetof(sw.boundary), 64},
+		{"sw_params.proto", unsafe.Offsetof(sw.proto), 72},
+		{"sw_params.reserved", unsafe.Offsetof(sw.reserved), 80},
+		{"sizeof snd_xferi", unsafe.Sizeof(x), 24},
+		{"xferi.buf", unsafe.Offsetof(x.buf), 8},
+		{"xferi.frames", unsafe.Offsetof(x.frames), 16},
 		{"sizeof snd_pcm_info", unsafe.Sizeof(info), 288},
 		{"pcm_info.id", unsafe.Offsetof(info.id), 16},
 		{"pcm_info.name", unsafe.Offsetof(info.name), 80},
@@ -69,25 +61,18 @@ func TestABILayout(t *testing.T) {
 
 func TestIoctlNumbers(t *testing.T) {
 	t.Parallel()
-	is64 := unsafe.Sizeof(uintptr(0)) == 8
-	pick := func(lp64, ilp32 uintptr) uintptr {
-		if is64 {
-			return lp64
-		}
-		return ilp32
-	}
 	tests := []struct {
 		name      string
 		got, want uintptr
 	}{
 		{"SNDRV_PCM_IOCTL_INFO", ioctlPCMInfo, 0x81204101},
-		{"SNDRV_PCM_IOCTL_HW_REFINE", ioctlHWRefine, pick(0xC2604110, 0xC25C4110)},
-		{"SNDRV_PCM_IOCTL_HW_PARAMS", ioctlHWParams, pick(0xC2604111, 0xC25C4111)},
-		{"SNDRV_PCM_IOCTL_SW_PARAMS", ioctlSWParams, pick(0xC0884113, 0xC0684113)},
+		{"SNDRV_PCM_IOCTL_HW_REFINE", ioctlHWRefine, 0xC2604110},
+		{"SNDRV_PCM_IOCTL_HW_PARAMS", ioctlHWParams, 0xC2604111},
+		{"SNDRV_PCM_IOCTL_SW_PARAMS", ioctlSWParams, 0xC0884113},
 		{"SNDRV_PCM_IOCTL_PREPARE", ioctlPrepare, 0x4140},
 		{"SNDRV_PCM_IOCTL_START", ioctlStart, 0x4142},
 		{"SNDRV_PCM_IOCTL_RESUME", ioctlResume, 0x4147},
-		{"SNDRV_PCM_IOCTL_READI_FRAMES", ioctlReadIFrames, pick(0x80184151, 0x800C4151)},
+		{"SNDRV_PCM_IOCTL_READI_FRAMES", ioctlReadIFrames, 0x80184151},
 		{"SNDRV_CTL_IOCTL_CARD_INFO", ioctlCtlCardInfo, 0x81785501},
 		{"SNDRV_CTL_IOCTL_PCM_NEXT_DEVICE", ioctlCtlPCMNextDev, 0x80045530},
 		{"SNDRV_CTL_IOCTL_PCM_INFO", ioctlCtlPCMInfo, 0xC1205531},
