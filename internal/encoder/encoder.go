@@ -75,6 +75,7 @@ type Encoder struct {
 	ffmpegPath          string
 	buildCaptureCommand func(device, ffmpegPath string) (string, []string, error)
 	openDanteSource     func(context.Context, string) (source, error)
+	openNativeCapture   func(context.Context, string) (audio.Source, error) // nil: capture with buildCaptureCommand
 	streamRestartDelay  time.Duration
 	inputStableDelay    time.Duration
 	inputStartupTimeout time.Duration
@@ -189,6 +190,7 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 		config:              cfg,
 		ffmpegPath:          ffmpegPath,
 		buildCaptureCommand: audio.BuildCaptureCommand,
+		openNativeCapture:   audio.NativeCapture(),
 		openDanteSource: func(ctx context.Context, input string) (source, error) {
 			return dante.Open(ctx, input)
 		},
@@ -1010,11 +1012,20 @@ func (e *Encoder) superviseSource(runID uint64, src source, cancel context.Cance
 	}
 }
 
-// openSource selects native Dante or platform capture from the input URI.
+// openSource selects native Dante, in-process platform capture or a capture
+// command from the input URI and platform.
 func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, error) {
 	if dante.IsInput(audioInput) {
 		slog.Info("starting native Dante audio capture", "input", audioInput)
 		return e.openDanteSource(ctx, audioInput)
+	}
+	if e.openNativeCapture != nil {
+		slog.Info("starting native audio capture", "input", audioInput)
+		src, err := e.openNativeCapture(ctx, audioInput)
+		if err != nil {
+			return nil, err // not a typed nil in the interface
+		}
+		return src, nil
 	}
 
 	cmdName, args, err := e.buildCaptureCommand(audioInput, e.ffmpegPath)

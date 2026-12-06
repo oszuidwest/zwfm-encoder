@@ -1,6 +1,10 @@
 package audio
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"io"
+)
 
 // Audio format constants for PCM capture and encoding.
 const (
@@ -29,23 +33,57 @@ type CaptureConfig struct {
 	// BuildArgs returns the command arguments for audio capture.
 	// The device parameter is the audio input device identifier.
 	BuildArgs func(device string) []string
+
+	// Open, when set, captures in-process instead of running Command. The
+	// capture ends when ctx does.
+	Open func(ctx context.Context, device string) (Source, error)
+}
+
+// Source is in-process capture: s16le stereo PCM at SampleRate. Read fails
+// once capture ends; Wait then returns why it ended.
+type Source interface {
+	io.Reader
+	Wait() error
+}
+
+// NativeCapture returns the platform's in-process capture, or nil when the
+// platform captures with a command (see [BuildCaptureCommand]).
+func NativeCapture() func(ctx context.Context, device string) (Source, error) {
+	cfg := getPlatformConfig()
+	if cfg.Open == nil {
+		return nil
+	}
+	return func(ctx context.Context, device string) (Source, error) {
+		device, err := resolveDevice(&cfg, device)
+		if err != nil {
+			return nil, err
+		}
+		return cfg.Open(ctx, device)
+	}
+}
+
+// resolveDevice applies the platform default, then the first listed device.
+func resolveDevice(cfg *CaptureConfig, device string) (string, error) {
+	if device == "" {
+		device = cfg.DefaultDevice
+	}
+	// Auto-detect if still empty (Windows has no safe default).
+	if device == "" {
+		devices := Devices()
+		if len(devices) == 0 {
+			return "", ErrNoAudioDevice
+		}
+		device = devices[0].ID
+	}
+	return device, nil
 }
 
 // BuildCaptureCommand returns the command and arguments for audio capture.
 func BuildCaptureCommand(device, ffmpegPath string) (cmd string, args []string, err error) {
 	cfg := getPlatformConfig()
-
-	if device == "" {
-		device = cfg.DefaultDevice
-	}
-
-	// Auto-detect if still empty (Windows has no safe default).
-	if device == "" {
-		devices := Devices()
-		if len(devices) == 0 {
-			return "", nil, ErrNoAudioDevice
-		}
-		device = devices[0].ID
+	device, err = resolveDevice(&cfg, device)
+	if err != nil {
+		return "", nil, err
 	}
 
 	// Use provided ffmpegPath on platforms that use FFmpeg for capture
