@@ -161,7 +161,7 @@ func CrashAtSync(k int, image string) (end func()) {
 		point()
 		data, err := os.ReadFile(f.Name()) //nolint:gosec // A file this process syncs.
 		if err == nil {
-			err = fileSync(f) // What FFmpeg appends meanwhile is not covered.
+			err = fileSync(f) // What the encoder appends meanwhile is not covered.
 		}
 		if err == nil {
 			img.Files[f.Name()] = data
