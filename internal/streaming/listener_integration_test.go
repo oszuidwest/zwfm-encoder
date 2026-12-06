@@ -62,14 +62,14 @@ func TestListenerPipeFanoutLateSubscriberReceivesMPEGTSBytes(t *testing.T) {
 				Port:  port,
 				Codec: tt.codec,
 			}
-			result, err := ffmpegproc.StartProcessWithStdoutContext(context.Background(), ffmpegPath, BuildListenerPipeArgs(stream))
+			result, err := ffmpegproc.StartProcessWithStdoutContext(context.Background(), ffmpegPath, BuildPipeArgs(stream))
 			if err != nil {
 				t.Fatalf("StartProcessWithStdoutContext() error = %v", err)
 			}
 			stdoutDone := make(chan struct{})
 			go func() {
 				defer close(stdoutDone)
-				buf := make([]byte, listenerStdoutBufferSize)
+				buf := make([]byte, encoderStdoutBufferSize)
 				stdout := result.Stdout()
 				for {
 					n, err := stdout.Read(buf)

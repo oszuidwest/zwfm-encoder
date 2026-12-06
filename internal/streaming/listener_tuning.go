@@ -31,14 +31,14 @@ func listenerFanoutConfig(stream *types.Stream) srtfanout.Config {
 	}
 }
 
-// PCM pipe reads hold one block, short only at EOF; FFmpeg queue sizing uses the codec byte rate.
+// PCM sizes the queue by blocks (a read holds at most about 1.4 blocks); FFmpeg sizing uses the codec byte rate.
 func listenerQueueChunks(stream *types.Stream) int {
 	if stream.Codec == types.CodecPCM {
 		return min(int(listenerBufferDuration/pcmts.BlockDuration), maxListenerQueueChunks)
 	}
 	bytesPerSec := listenerBytesPerSecond(stream)
 	targetBytes := bytesPerSec * int(listenerBufferDuration.Milliseconds()) / 1000
-	chunks := (targetBytes + listenerStdoutBufferSize - 1) / listenerStdoutBufferSize
+	chunks := (targetBytes + encoderStdoutBufferSize - 1) / encoderStdoutBufferSize
 	return min(max(chunks, minListenerQueueChunks), maxListenerQueueChunks)
 }
 

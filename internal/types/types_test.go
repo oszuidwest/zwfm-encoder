@@ -183,21 +183,13 @@ func TestStreamTransportBehaviorByMode(t *testing.T) {
 	tests := []struct {
 		name         string
 		stream       *Stream
-		wantSRT      bool
 		wantEndpoint string
 		wantRetries  int
 	}{
 		{
 			name:         "legacy caller uses remote endpoint and retry default",
 			stream:       &Stream{Host: "stream.example.com"},
-			wantSRT:      true,
 			wantEndpoint: "stream.example.com:0",
-			wantRetries:  DefaultMaxRetries,
-		},
-		{
-			name:         "pcm caller sends through gosrt, not FFmpeg",
-			stream:       &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecPCM},
-			wantEndpoint: "stream.example.com:9000",
 			wantRetries:  DefaultMaxRetries,
 		},
 		{
@@ -210,9 +202,6 @@ func TestStreamTransportBehaviorByMode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := tt.stream.RequiresFFmpegSRT(); got != tt.wantSRT {
-				t.Errorf("RequiresFFmpegSRT() = %v, want %v", got, tt.wantSRT)
-			}
 			if got := tt.stream.Endpoint(); got != tt.wantEndpoint {
 				t.Errorf("Endpoint() = %q, want %q", got, tt.wantEndpoint)
 			}

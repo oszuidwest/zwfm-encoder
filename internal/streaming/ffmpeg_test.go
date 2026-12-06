@@ -1,84 +1,13 @@
 package streaming
 
 import (
-	"github.com/oszuidwest/zwfm-encoder/internal/types"
-	"net/url"
 	"slices"
-	"strings"
 	"testing"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-func TestBuildSRTURLCaller(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name       string
-		stream     types.Stream
-		wantHost   string
-		wantParams map[string]string
-		absent     []string
-	}{
-		{
-			name: "caller sets 2s latency and stream id",
-			stream: types.Stream{
-				Host:     "stream.example.com",
-				Port:     9000,
-				StreamID: "studio",
-				Codec:    types.CodecMP3,
-			},
-			wantHost: "stream.example.com:9000",
-			wantParams: map[string]string{
-				"latency":   "2000000",
-				"mode":      "caller",
-				"streamid":  "studio",
-				"transtype": "live",
-			},
-			absent: []string{"listen_timeout", "passphrase", "pbkeylen"},
-		},
-		{
-			name: "caller with password sets pbkeylen",
-			stream: types.Stream{
-				Host:     "stream.example.com",
-				Port:     9000,
-				Password: "1234567890",
-				StreamID: "studio",
-				Codec:    types.CodecMP3,
-			},
-			wantHost: "stream.example.com:9000",
-			wantParams: map[string]string{
-				"mode":       "caller",
-				"passphrase": "1234567890",
-				"pbkeylen":   "16",
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			u, err := url.Parse(BuildSRTURL(&tt.stream))
-			if err != nil {
-				t.Fatalf("Parse(BuildSRTURL()) error = %v", err)
-			}
-			if u.Scheme != "srt" {
-				t.Fatalf("scheme = %q, want srt", u.Scheme)
-			}
-			if u.Host != tt.wantHost {
-				t.Fatalf("host = %q, want %q", u.Host, tt.wantHost)
-			}
-			params := u.Query()
-			for key, want := range tt.wantParams {
-				if got := params.Get(key); got != want {
-					t.Fatalf("query %q = %q, want %q; url=%s", key, got, want, u.String())
-				}
-			}
-			for _, key := range tt.absent {
-				if _, exists := params[key]; exists {
-					t.Fatalf("query %q present in %s, want absent", key, u.String())
-				}
-			}
-		})
-	}
-}
-func TestBuildListenerPipeArgs(t *testing.T) {
+func TestBuildPipeArgs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
@@ -112,25 +41,18 @@ func TestBuildListenerPipeArgs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			args := BuildListenerPipeArgs(&types.Stream{
-				Mode:  types.StreamModeListener,
-				Port:  9000,
-				Codec: tt.codec,
-			})
+			args := BuildPipeArgs(&types.Stream{Codec: tt.codec})
 			if !slices.Contains(args, tt.wantCodec) {
 				t.Fatalf("args %v do not contain codec %q", args, tt.wantCodec)
 			}
 			if got := args[len(args)-1]; got != "pipe:1" {
-				t.Fatalf("listener output = %q, want pipe:1; args=%v", got, args)
+				t.Fatalf("output = %q, want pipe:1; args=%v", got, args)
 			}
 			if !containsFlagValue(args, "-f", tt.wantFmt) {
 				t.Fatalf("args %v do not contain -f %s", args, tt.wantFmt)
 			}
 			if got := containsFlagValue(args, "-pat_period", "0.1"); got != tt.wantPAT {
 				t.Fatalf("contains -pat_period 0.1 = %v, want %v; args=%v", got, tt.wantPAT, args)
-			}
-			if slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "srt://") }) {
-				t.Fatalf("listener pipe args contain SRT URL: %v", args)
 			}
 		})
 	}

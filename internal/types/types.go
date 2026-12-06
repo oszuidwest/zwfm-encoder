@@ -185,12 +185,6 @@ func (s *Stream) ModeOrDefault() StreamMode {
 	return s.Mode.OrDefault()
 }
 
-// RequiresFFmpegSRT reports whether the stream depends on FFmpeg's SRT output.
-// In-process and listener streams use gosrt for SRT.
-func (s *Stream) RequiresFFmpegSRT() bool {
-	return s.ModeOrDefault() != StreamModeListener && !s.Codec.StreamsInProcess()
-}
-
 // ListenerBindHost returns the bind host for listener streams.
 func (s *Stream) ListenerBindHost() string {
 	host := strings.TrimSpace(s.Host)
@@ -519,8 +513,6 @@ type EncoderStatus struct {
 type WSRuntimeStatus struct {
 	Type               string                   `json:"type"` // Always "status"
 	FFmpegAvailable    bool                     `json:"ffmpeg_available"`
-	SRTAvailable       bool                     `json:"srt_available"`
-	SRTError           string                   `json:"srt_error,omitempty"`
 	RecordingAvailable bool                     `json:"recording_available"`
 	Encoder            EncoderStatus            `json:"encoder"`
 	StreamStatus       map[string]ProcessStatus `json:"stream_status"`
@@ -564,10 +556,8 @@ type APIConfigResponse struct {
 	GraphHasSecret   bool               `json:"graph_has_secret"`
 	EmailEvents      EventSubscriptions `json:"email_events"`
 
-	RecordingHasAPIKey          bool   `json:"recording_has_api_key"`
-	RecordingMaxDurationMinutes int    `json:"recording_max_duration_minutes"`
-	SRTAvailable                bool   `json:"srt_available"`
-	SRTError                    string `json:"srt_error,omitempty"`
+	RecordingHasAPIKey          bool `json:"recording_has_api_key"`
+	RecordingMaxDurationMinutes int  `json:"recording_max_duration_minutes"`
 
 	Streams   []StreamResponse   `json:"streams"`
 	Recorders []RecorderResponse `json:"recorders"`

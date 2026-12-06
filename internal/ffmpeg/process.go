@@ -52,15 +52,11 @@ func BaseInputArgs() []string {
 
 // StartProcess launches an FFmpeg subprocess.
 func StartProcess(ffmpegPath string, args []string) (*StartResult, error) {
-	return StartProcessContext(context.Background(), ffmpegPath, args)
+	return startProcess(context.Background(), ffmpegPath, args, false)
 }
 
-// StartProcessContext ties process startup and lifetime to ctx.
-func StartProcessContext(ctx context.Context, ffmpegPath string, args []string) (*StartResult, error) {
-	return startProcess(ctx, ffmpegPath, args, false)
-}
-
-// StartProcessWithStdoutContext is StartProcessContext with a readable stdout pipe.
+// StartProcessWithStdoutContext ties process startup and lifetime to ctx and
+// gives the process a readable stdout pipe.
 func StartProcessWithStdoutContext(ctx context.Context, ffmpegPath string, args []string) (*StartResult, error) {
 	return startProcess(ctx, ffmpegPath, args, true)
 }
@@ -188,16 +184,15 @@ func Escalate(done <-chan struct{}, signalTimeout, killTimeout time.Duration, si
 	<-done
 }
 
-// WaitEscalating waits for the process to exit with Signal/Kill escalation and
-// returns the process exit error. See [StartResult.EscalateUntil].
-func (r *StartResult) WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error {
+// WaitEscalating returns p's Wait error, escalating with p.EscalateUntil while p runs.
+func WaitEscalating(p interface {
+	Wait() error
+	EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func())
+}, signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error {
 	done := make(chan struct{})
-	go func() {
-		_ = r.Wait()
-		close(done)
-	}()
-	r.EscalateUntil(done, signalTimeout, killTimeout, onSignal, onKill)
-	return r.Wait() // returns the cached result immediately
+	go func() { _ = p.Wait(); close(done) }()
+	p.EscalateUntil(done, signalTimeout, killTimeout, onSignal, onKill)
+	return p.Wait()
 }
 
 // Signal requests graceful shutdown where supported. On Windows it returns

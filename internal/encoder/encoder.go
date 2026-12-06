@@ -63,9 +63,6 @@ var ErrStreamDisabled = errors.New("stream is disabled")
 // ErrStreamNotFound is returned when the stream was not found.
 var ErrStreamNotFound = errors.New("stream not found")
 
-// ErrSRTUnsupported is returned when the FFmpeg build lacks SRT protocol support.
-var ErrSRTUnsupported = errors.New("ffmpeg does not support srt protocol")
-
 // ErrRecordingNotAvailable is returned when the recording manager is not initialized.
 var ErrRecordingNotAvailable = errors.New("recording not available")
 
@@ -79,7 +76,6 @@ type Encoder struct {
 	inputStableDelay    time.Duration
 	inputStartupTimeout time.Duration
 	inputStallTimeout   time.Duration
-	srtAvailable        bool
 	streamManager       *streaming.Manager
 	recordingManager    *recording.Manager
 	silenceDumpManager  *silencedump.Manager
@@ -176,14 +172,6 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 	orchestrator.SetEventLogger(logger)
 
 	streamMgr := streaming.NewManager(ffmpegPath)
-	srtAvailable, srtProbeErr := util.ProbeFFmpegProtocol(ffmpegPath, "srt")
-	switch {
-	case srtProbeErr != nil:
-		slog.Warn("could not verify FFmpeg SRT protocol support; SRT streams will still be attempted",
-			"path", ffmpegPath, "error", srtProbeErr)
-	case ffmpegPath != "" && !srtAvailable:
-		slog.Warn("FFmpeg found but SRT protocol is not available", "path", ffmpegPath)
-	}
 
 	e := &Encoder{
 		config:              cfg,
@@ -196,7 +184,6 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 		inputStableDelay:    types.StableThreshold,
 		inputStartupTimeout: inputStartupTimeout,
 		inputStallTimeout:   inputStallTimeout,
-		srtAvailable:        srtUsable(srtAvailable, srtProbeErr),
 		streamManager:       streamMgr,
 		silenceDumpManager:  dumpManager,
 		eventLogger:         logger,
@@ -213,32 +200,6 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 	streamMgr.SetEventCallback(e.onStreamEvent, e.getStreamName)
 
 	return e, nil
-}
-
-// srtUsable treats probe failures as inconclusive so FFmpeg can report the error.
-func srtUsable(supported bool, probeErr error) bool {
-	return supported || probeErr != nil
-}
-
-// SRTAvailable reports whether SRT streams may be attempted.
-func (e *Encoder) SRTAvailable() bool {
-	return e != nil && e.srtAvailable
-}
-
-// srtCapabilityError ignores SRT capability in degraded mode without FFmpeg.
-func (e *Encoder) srtCapabilityError() error {
-	if e == nil || e.ffmpegPath == "" || e.SRTAvailable() {
-		return nil
-	}
-	return ErrSRTUnsupported
-}
-
-// SRTErrorMessage returns the user-facing SRT capability error, if any.
-func (e *Encoder) SRTErrorMessage() string {
-	if err := e.srtCapabilityError(); err != nil {
-		return err.Error()
-	}
-	return ""
 }
 
 func (e *Encoder) onStreamEvent(
@@ -435,12 +396,6 @@ func (e *Encoder) StreamStatuses(streams []types.Stream) map[string]types.Proces
 			result[stream.ID] = types.ProcessStatus{
 				State:      types.ProcessDisabled,
 				MaxRetries: stream.MaxRetriesOrDefault(),
-			}
-		case stream.RequiresFFmpegSRT() && e.srtCapabilityError() != nil:
-			result[stream.ID] = types.ProcessStatus{
-				State:      types.ProcessError,
-				MaxRetries: stream.MaxRetriesOrDefault(),
-				Error:      e.SRTErrorMessage(),
 			}
 		default:
 			result[stream.ID] = types.ProcessStatus{
@@ -810,11 +765,6 @@ func (e *Encoder) startStream(streamID string, runID uint64) error {
 	}
 	if !stream.Enabled {
 		return ErrStreamDisabled
-	}
-	if stream.RequiresFFmpegSRT() {
-		if err := e.srtCapabilityError(); err != nil {
-			return err
-		}
 	}
 
 	started, err := e.streamManager.StartIfActive(stream, active)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/signal"
@@ -459,157 +460,25 @@ func TestApplySettingsEffectsKeepsOpenIncidents(t *testing.T) {
 		})
 	}
 }
-func TestStreamStatusesSRTCapability(t *testing.T) {
-	caller := types.Stream{
-		ID:      "stream-1",
-		Enabled: true,
-		Host:    "stream.example.com",
-		Port:    9000,
-		Codec:   types.CodecMP3,
-	}
-	listener := types.Stream{
-		ID:      "listener-1",
-		Enabled: true,
-		Mode:    types.StreamModeListener,
-		Host:    "127.0.0.1",
-		Port:    9000,
-		Codec:   types.CodecMP3,
-	}
-	tests := []struct {
-		name             string
-		stream           types.Stream
-		srtAvailable     bool
-		wantState        types.ProcessState
-		wantError        string
-		wantSRTAvailable bool
-		wantSRTMessage   string
-	}{
-		{
-			name:           "caller without SRT is unsupported",
-			stream:         caller,
-			srtAvailable:   false,
-			wantState:      types.ProcessError,
-			wantError:      ErrSRTUnsupported.Error(),
-			wantSRTMessage: ErrSRTUnsupported.Error(),
-		},
-		{
-			// An inconclusive probe must not block SRT streams.
-			name:             "caller with unverified SRT",
-			stream:           caller,
-			srtAvailable:     srtUsable(false, errors.New("probe timed out")),
-			wantState:        types.ProcessStopped,
-			wantSRTAvailable: true,
-		},
-		{
-			// Listeners use the in-process SRT fanout, not FFmpeg's SRT protocol.
-			name:           "listener without SRT",
-			stream:         listener,
-			srtAvailable:   false,
-			wantState:      types.ProcessStopped,
-			wantSRTMessage: ErrSRTUnsupported.Error(),
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := &Encoder{
-				config:        config.New(filepath.Join(t.TempDir(), "config.json")),
-				ffmpegPath:    "ffmpeg",
-				srtAvailable:  tt.srtAvailable,
-				streamManager: streaming.NewManager("ffmpeg"),
-			}
-			status := e.StreamStatuses([]types.Stream{tt.stream})[tt.stream.ID]
-			if status.State != tt.wantState {
-				t.Fatalf("status state = %q, want %q", status.State, tt.wantState)
-			}
-			if status.Error != tt.wantError {
-				t.Fatalf("status error = %q, want %q", status.Error, tt.wantError)
-			}
-			if got := e.SRTAvailable(); got != tt.wantSRTAvailable {
-				t.Fatalf("SRTAvailable() = %t, want %t", got, tt.wantSRTAvailable)
-			}
-			if got := e.SRTErrorMessage(); got != tt.wantSRTMessage {
-				t.Fatalf("SRTErrorMessage() = %q, want %q", got, tt.wantSRTMessage)
-			}
-		})
-	}
-}
 
-func TestStartStreamSRTCapability(t *testing.T) {
-	tests := []struct {
-		name         string
-		stream       types.Stream
-		srtAvailable bool
-		// wantSRTRefusal: StartStream must return ErrSRTUnsupported. Otherwise
-		// it must attempt the start and fail on the missing ffmpeg binary.
-		wantSRTRefusal bool
-	}{
-		{
-			name:         "caller with unverified SRT is attempted",
-			stream:       types.Stream{ID: "stream-1", Enabled: true, Host: "stream.example.com", Codec: types.CodecMP3},
-			srtAvailable: srtUsable(false, errors.New("probe timed out")),
-		},
-		{
-			name: "listener without SRT is attempted",
-			stream: types.Stream{
-				ID: "listener-1", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Codec: types.CodecMP3,
-			},
-			srtAvailable: false,
-		},
-		{
-			name: "caller without SRT is refused",
-			stream: types.Stream{
-				ID: "caller-1", Enabled: true, Mode: types.StreamModeCaller, Host: "stream.example.com", Codec: types.CodecMP3,
-			},
-			srtAvailable:   false,
-			wantSRTRefusal: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-			stream := tt.stream
-			stream.Port = freeUDPPort(t)
-			cfg.Streaming.Streams = []types.Stream{stream}
-			e := &Encoder{
-				config:        cfg,
-				ffmpegPath:    nonexistentFFmpeg,
-				state:         types.StateRunning,
-				stopChan:      make(chan struct{}),
-				srtAvailable:  tt.srtAvailable,
-				streamManager: streaming.NewManager(nonexistentFFmpeg),
-			}
-			err := e.StartStream(stream.ID)
-			if tt.wantSRTRefusal {
-				if !errors.Is(err, ErrSRTUnsupported) {
-					t.Fatalf("StartStream() error = %v, want %v", err, ErrSRTUnsupported)
-				}
-				return
-			}
-			if err == nil {
-				t.Fatal("StartStream() unexpectedly succeeded with nonexistent ffmpeg")
-			}
-			if errors.Is(err, ErrSRTUnsupported) {
-				t.Fatalf("StartStream() error = %v, want real start error instead of SRT sentinel", err)
-			}
-		})
-	}
-}
+// freeUDPPort returns a port that was free, below the ephemeral ranges (32768
+// and up on Linux, 49152 and up elsewhere) so outgoing sockets do not take it
+// meanwhile. The port is not reserved.
 func freeUDPPort(t *testing.T) int {
 	t.Helper()
-	addr, err := net.ResolveUDPAddr("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("ResolveUDPAddr() error = %v", err)
-	}
-	conn, err := net.ListenUDP("udp", addr)
-	if err != nil {
-		t.Fatalf("ListenUDP() error = %v", err)
-	}
-	defer func() {
+	for range 100 {
+		port := 20000 + rand.IntN(12000) //nolint:gosec // G404: a test port needs no secure randomness
+		conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+		if err != nil {
+			continue
+		}
 		if err := conn.Close(); err != nil {
 			t.Fatalf("UDP Close() error = %v", err)
 		}
-	}()
-	return conn.LocalAddr().(*net.UDPAddr).Port
+		return port
+	}
+	t.Fatal("no free UDP port below the ephemeral range")
+	return 0
 }
 func newSourceLifecycleTestEncoder(t *testing.T, helperMode string) *Encoder {
 	t.Helper()

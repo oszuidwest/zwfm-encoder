@@ -15,6 +15,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
@@ -27,7 +28,9 @@ var errStoppedByUser = errors.New("stopped by user")
 // At ~100ms per chunk, 5 chunks provides ~500ms of buffer.
 const audioBufferSize = 5
 
-const listenerStdoutBufferSize = 4 * 1024
+// encoderStdoutBufferSize is whole TS packets, so reads of the PCM encoder's
+// packet-aligned io.Pipe writes never end inside a packet.
+const encoderStdoutBufferSize = 22 * pcmts.PacketSize
 
 // Variables so lifecycle tests can shorten escalation without changing production defaults.
 var (
@@ -40,7 +43,6 @@ type encoderProcess interface {
 	WriteStdin(data []byte) (int, error)
 	CloseStdin()
 	Wait() error
-	WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error
 	EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func())
 	Cancel(cause error)
 	Context() context.Context
@@ -48,8 +50,6 @@ type encoderProcess interface {
 	Stdout() io.Reader
 	Kill() error
 }
-
-var _ encoderProcess = (*ffmpeg.StartResult)(nil)
 
 // StreamContext provides encoder state for monitoring and retry decisions.
 type StreamContext interface {
@@ -383,17 +383,16 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 }
 
 func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
-	if stream.Codec.StreamsInProcess() {
-		return asProcess(startPCMCaller(ctx, stream, callerSRTConfig(stream)))
-	}
-	return asProcess(ffmpeg.StartProcessContext(ctx, m.ffmpegPath, BuildCallerArgs(stream)))
+	return asProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), func(ctx context.Context) (encoderProcess, error) {
+		return m.startEncoder(ctx, stream)
+	}))
 }
 
-func (m *Manager) startListenerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
+func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
 	if stream.Codec.StreamsInProcess() {
-		return asProcess(startPCMListenerEncoder(ctx))
+		return asProcess(pcmts.StartEncoder(ctx, nil))
 	}
-	return asProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildListenerPipeArgs(stream)))
+	return asProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildPipeArgs(stream)))
 }
 
 // Return a nil interface on error, not an interface holding a typed nil.
@@ -484,7 +483,7 @@ func (m *Manager) startListenerEncoderRun(
 ) error {
 	slog.Info("starting listener encoder", "stream_id", streamID, "host", cfg.ListenerBindHost(), "port", cfg.Port, "codec", cfg.Codec)
 
-	result, err := m.startListenerProcess(ctx, cfg)
+	result, err := m.startEncoder(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -540,7 +539,7 @@ func (m *Manager) runListenerStdoutReader(streamID string, s *Stream, run *encod
 		return
 	}
 
-	buf := make([]byte, listenerStdoutBufferSize)
+	buf := make([]byte, encoderStdoutBufferSize)
 	for {
 		n, err := stdout.Read(buf)
 		if n > 0 && s.fanout != nil {
@@ -703,7 +702,7 @@ func (m *Manager) Stop(streamID string) error {
 	// 3. Wait for process exit with timeout escalation.
 	//    Must complete before writerWg.Wait - guarantees the process is
 	//    dead and the pipe is broken, so the writer can exit.
-	_ = result.WaitEscalating(5*time.Second, 2*time.Second,
+	_ = ffmpeg.WaitEscalating(result, 5*time.Second, 2*time.Second,
 		func() { slog.Warn("stream did not stop in time, sending signal", "stream_id", streamID) },
 		func() { slog.Error("stream force killed", "stream_id", streamID) })
 

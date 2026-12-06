@@ -1,0 +1,112 @@
+package streaming
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"sync"
+	"testing"
+
+	srt "github.com/datarhei/gosrt"
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/types"
+)
+
+func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
+	t.Parallel()
+	ffmpegPath, ffprobePath := requireFFmpegTools(t)
+	for _, tc := range []struct {
+		codec            types.Codec
+		encoder, format  string
+		wantCodecName    string
+		transportPackets bool
+	}{
+		{types.CodecMP3, "libmp3lame", "mp3", "mp3", false},
+		{types.CodecOpus, "libopus", "mpegts", "opus", true},
+	} {
+		t.Run(string(tc.codec), func(t *testing.T) {
+			t.Parallel()
+			if !ffmpegHasEncoder(t, ffmpegPath, tc.encoder) && os.Getenv("REQUIRE_FFMPEG") == "" {
+				t.Skipf("ffmpeg encoder %s not available", tc.encoder)
+			}
+			var (
+				mu   sync.Mutex
+				msgs [][]byte
+				size int
+			)
+			port := startTestSRTServer(t, acceptEncrypted, func(conn srt.Conn) {
+				for buf := make([]byte, 2048); ; {
+					n, err := conn.Read(buf)
+					mu.Lock()
+					if n > 0 {
+						msgs, size = append(msgs, bytes.Clone(buf[:n])), size+n
+					}
+					mu.Unlock()
+					if err != nil {
+						return
+					}
+				}
+			})
+			stream := pcmCallerStream(port)
+			stream.Codec, stream.Password = tc.codec, callerPassword
+			m, _ := startStreamWith(t, ffmpegPath, stream)
+			feedAudio(t, m)
+			waitUntil(t, "a second of the stream", func() bool { mu.Lock(); defer mu.Unlock(); return size >= 20000 })
+			if err := m.Stop(stream.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			mu.Lock()
+			received := slices.Concat(msgs...)
+			for i, msg := range msgs {
+				if len(msg) > callerSRTPayloadSize || tc.transportPackets && len(msg)%pcmts.PacketSize != 0 {
+					t.Errorf("message %d has %d bytes, want at most %d (whole TS packets: %t)", i, len(msg), callerSRTPayloadSize, tc.transportPackets)
+				}
+			}
+			mu.Unlock()
+			if tc.transportPackets {
+				if !bytes.HasPrefix(received, []byte{0x47, 0x40, 0x00}) {
+					t.Fatalf("transport stream starts with % x, want a PAT", received[:min(4, len(received))])
+				}
+				// Stop can cut the last PES short; FFmpeg writes a PAT before each PES.
+				if last, ok := lastPAT(received); ok {
+					received = received[:last]
+				}
+			}
+
+			var probed struct {
+				Streams []map[string]any `json:"streams"`
+			}
+			out := runTool(t, false, received, ffprobePath, "-v", "error", "-f", tc.format, "-i", "pipe:0", "-of", "json",
+				"-show_entries", "stream=codec_name,sample_rate,channels")
+			if err := json.Unmarshal(out, &probed); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"codec_name": tc.wantCodecName, "sample_rate": "48000", "channels": "2"}
+			if len(probed.Streams) != 1 {
+				t.Fatalf("ffprobe streams = %v, want one with %v", probed.Streams, want)
+			}
+			for key, value := range want {
+				if got := fmt.Sprint(probed.Streams[0][key]); got != value {
+					t.Errorf("stream %s = %s, want %s", key, got, value)
+				}
+			}
+			decoded := runTool(t, false, received, ffmpegPath, "-nostdin", "-v", "error", "-f", tc.format, "-i", "pipe:0",
+				"-map", "0:a", "-f", "s16le", "pipe:1")
+			if len(decoded) < pcmts.SampleRate*4/2 {
+				t.Fatalf("FFmpeg decoded %d bytes, want at least half a second", len(decoded))
+			}
+		})
+	}
+}
+
+func lastPAT(ts []byte) (int, bool) {
+	for off := len(ts) - len(ts)%pcmts.PacketSize - pcmts.PacketSize; off > 0; off -= pcmts.PacketSize {
+		if pat, ok := fromPAT(ts[off : off+pcmts.PacketSize]); ok && len(pat) > 0 {
+			return off, true
+		}
+	}
+	return 0, false
+}
