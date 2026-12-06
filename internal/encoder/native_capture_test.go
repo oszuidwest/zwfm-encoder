@@ -324,12 +324,30 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 			}
 			receive(t, entered, "native open")
 			stopped := make(chan struct{})
-			go func() { _ = e.Stop(); close(stopped) }()
+			go func() {
+				if err := e.Stop(); err != nil && honoursCtx {
+					t.Errorf("Stop() error = %v", err)
+				}
+				close(stopped)
+			}()
 			receive(t, stopped, "Stop with the open still out")
 			if got := e.State(); got != types.StateStopped {
 				t.Fatalf("State() = %q, want %q", got, types.StateStopped)
 			}
 		})
+	}
+}
+
+func TestOpenNativePassesTheDeviceAndAFailure(t *testing.T) {
+	t.Parallel()
+	errBusy := errors.New("device busy")
+	var device string
+	e := &Encoder{inputStartupTimeout: time.Minute, openNativeCapture: func(_ context.Context, d string) (audio.Source, error) {
+		device = d
+		return (*fakeCapture)(nil), errBusy // a typed nil must not leak out
+	}}
+	if src, err := e.openNative(context.Background(), "mic-1"); src != nil || !errors.Is(err, errBusy) || device != "mic-1" {
+		t.Fatalf("openNative() = %v, %v with device %q; want nil, %v with mic-1", src, err, device, errBusy)
 	}
 }
 

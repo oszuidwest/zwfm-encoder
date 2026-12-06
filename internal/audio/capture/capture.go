@@ -106,7 +106,8 @@ func (q *Queue) Wait() error {
 type Session interface {
 	// Next returns captured PCM, which the caller owns, or none after a Wake.
 	Next() ([]byte, error)
-	// Wake makes a pending Next return; it is called from another goroutine.
+	// Wake makes a pending Next return, and the next one if none is pending
+	// yet; it is called from another goroutine.
 	Wake()
 	// Close releases the device.
 	Close()
