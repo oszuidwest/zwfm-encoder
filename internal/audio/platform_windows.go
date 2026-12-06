@@ -8,9 +8,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio/wasapi"
 )
 
-func getPlatformConfig() CaptureConfig {
-	return CaptureConfig{DefaultDevice: wasapi.DefaultDevice, Open: wasapi.Open}
-}
+var openPlatform = wasapi.Open
 
 // platformDevices lists active WASAPI capture endpoints, the default input first when known.
 func platformDevices() []Device {

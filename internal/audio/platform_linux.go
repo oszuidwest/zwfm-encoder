@@ -8,12 +8,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio/alsa"
 )
 
-func getPlatformConfig() CaptureConfig {
-	return CaptureConfig{
-		DefaultDevice: alsa.DefaultDevice,
-		Open:          alsa.Open,
-	}
-}
+var openPlatform = alsa.Open
 
 // platformDevices lists ALSA capture devices without using the device cache.
 func platformDevices() []Device {

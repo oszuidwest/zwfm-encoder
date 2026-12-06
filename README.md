@@ -25,7 +25,7 @@ Audio streaming software for [ZuidWest FM](https://www.zuidwestfm.nl/) (Linux), 
 
 On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. An input saved by an earlier version (`audio=<name>`) is looked up by name; if no input or several inputs match, select the input again. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
 
-On macOS the recording spool is `~/Library/Application Support/encoder/recordings`. The encoder captures audio through CoreAudio from the input chosen in the web interface. Allow microphone access for the app that starts it, such as Terminal, in System Settings > Privacy & Security > Microphone; while access is denied, capture does not start. An input saved as an FFmpeg device number such as `:0` no longer opens: select the input again in the web interface. Without a selected input the encoder follows the macOS default input, which can differ from the `:0` FFmpeg used; select an input to keep the same one.
+On macOS the recording spool is `~/Library/Application Support/encoder/recordings`. The encoder captures audio through CoreAudio from the input chosen in the web interface. Allow microphone access for the app that starts it, such as Terminal, in System Settings > Privacy & Security > Microphone; while access is denied, capture does not start. An input saved as an FFmpeg device number such as `:0` no longer opens: select the input again in the web interface.
 
 ## Requirements
 

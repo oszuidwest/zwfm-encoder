@@ -8,12 +8,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio/coreaudio"
 )
 
-func getPlatformConfig() CaptureConfig {
-	return CaptureConfig{
-		DefaultDevice: coreaudio.DefaultInput,
-		Open:          coreaudio.Open,
-	}
-}
+var openPlatform = coreaudio.Open
 
 // platformDevices lists CoreAudio inputs, the system default first when known.
 func platformDevices() []Device {
