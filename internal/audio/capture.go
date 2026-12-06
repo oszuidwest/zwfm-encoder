@@ -21,6 +21,10 @@ const (
 // ErrNoAudioDevice is returned when no audio input device is available.
 var ErrNoAudioDevice = errors.New("no audio input device found")
 
+// ErrNoCaptureCommand is returned by BuildCaptureCommand on platforms that
+// only capture in-process.
+var ErrNoCaptureCommand = errors.New("platform has no capture command")
+
 // CaptureConfig defines platform-specific audio capture configuration.
 type CaptureConfig struct {
 	// Command is the executable name (e.g., "arecord", "ffmpeg").
@@ -60,6 +64,9 @@ func NativeCapture() func(ctx context.Context, device string) (Source, error) {
 // BuildCaptureCommand returns the command and arguments for audio capture.
 func BuildCaptureCommand(device, ffmpegPath string) (cmd string, args []string, err error) {
 	cfg := getPlatformConfig()
+	if cfg.BuildArgs == nil {
+		return "", nil, ErrNoCaptureCommand
+	}
 
 	if device == "" {
 		device = cfg.DefaultDevice
