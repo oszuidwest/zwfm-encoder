@@ -2,6 +2,7 @@ package audio
 
 import (
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -49,6 +50,8 @@ func TestResolveDevice(t *testing.T) {
 func TestDevicesBoundsAHungList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
+		releaseList := sync.OnceFunc(func() { close(release) })
+		defer releaseList() // also when a check fails, so the bubble can end
 		var lists atomic.Int32
 		old := listPlatformDevices
 		listPlatformDevices = func(string) []Device {
@@ -67,7 +70,7 @@ func TestDevicesBoundsAHungList(t *testing.T) {
 		if n := lists.Load(); n != 1 {
 			t.Fatalf("%d lists started, want one while it hangs", n)
 		}
-		close(release)
+		releaseList()
 		if got := RefreshDevices(); len(got) != 1 || got[0].ID != "listed" {
 			t.Fatalf("RefreshDevices() = %+v, want the finished list", got)
 		}

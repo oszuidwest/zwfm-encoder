@@ -24,13 +24,14 @@ type Source interface {
 // queueChunks holds at least a second of audio in chunks of 10 ms or more.
 const queueChunks = 100
 
-// Queue is a Source that a device goroutine or callback feeds. Push never
-// blocks: a reader that falls behind loses the incoming audio, so the device
-// is always drained and Wait never depends on Read.
+// Queue is a Source that a device goroutine or callback feeds, read by one
+// reader. Push never blocks: a reader that falls behind loses the incoming
+// audio, so the device is always drained and Wait never depends on Read.
 type Queue struct {
 	chunks  chan []byte
 	pending []byte // Owned by Read.
 	drops   atomic.Int64
+	logged  int64 // Drops Read has reported.
 	done    chan struct{}
 	end     sync.Once
 	err     error
@@ -41,20 +42,17 @@ func NewQueue() *Queue {
 	return &Queue{chunks: make(chan []byte, queueChunks), done: make(chan struct{})}
 }
 
-// Push queues pcm, which the queue owns from then on. It must not be called
-// after End.
+// Push queues pcm, whole frames that the queue owns from then on.
 func (q *Queue) Push(pcm []byte) {
 	select {
 	case q.chunks <- pcm:
 	default:
-		if n := q.drops.Add(1); n == 1 || n%100 == 0 {
-			slog.Warn("audio capture reader fell behind, dropping audio", "drops", n)
-		}
+		q.drops.Add(1) // Read logs it, off the device's thread.
 	}
 }
 
-// End is called once the device is released, with nil after a cancel. Only
-// the first call counts.
+// End is called once the device is released and every Push has returned,
+// with nil after a cancel. Only the first call counts.
 func (q *Queue) End(err error) {
 	q.end.Do(func() {
 		q.err = err
@@ -65,6 +63,10 @@ func (q *Queue) End(err error) {
 // Read returns queued PCM. After End it returns what is still queued, then
 // End's error, or io.EOF after a cancel.
 func (q *Queue) Read(p []byte) (int, error) {
+	if d := q.drops.Load(); d != q.logged && (q.logged == 0 || d/100 != q.logged/100) {
+		q.logged = d
+		slog.Warn("audio capture reader fell behind, dropping audio", "drops", d)
+	}
 	for len(q.pending) == 0 {
 		select {
 		case q.pending = <-q.chunks:
