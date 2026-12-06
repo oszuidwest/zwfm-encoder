@@ -67,8 +67,7 @@ confirmed remote output.
   "stream_name": "Main Stream",
   "mode": "caller",
   "error": "Connection refused",
-  "retry": 3,
-  "max_retries": 99
+  "retry": 3
 }
 ```
 
@@ -78,7 +77,6 @@ confirmed remote output.
 | `mode` | string | Stream mode at emit time; always present on stream events: `caller` or `listener` |
 | `error` | string | Error message (if applicable) |
 | `retry` | int | Current retry attempt number |
-| `max_retries` | int | Maximum retry attempts configured |
 
 ---
 
@@ -147,7 +145,7 @@ confirmed remote output.
 
 - **Severity:** `warning`
 - **UI Label:** Retry
-- **Triggered:** When a failed caller stream is about to reconnect, or when a local SRT listener encoder is about to restart after backoff.
+- **Triggered:** When a failed caller stream is about to reconnect, or when a local SRT listener encoder is about to restart after backoff. There is no retry limit: the wait doubles up to 60 seconds, and retrying continues until the stream is stopped, disabled or removed.
 
 ```json
 {
@@ -158,8 +156,7 @@ confirmed remote output.
     "stream_name": "Main Stream",
     "mode": "caller",
     "error": "Error opening output files: Connection refused",
-    "retry": 1,
-    "max_retries": 99
+    "retry": 1
   }
 }
 ```

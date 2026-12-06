@@ -20,7 +20,7 @@ type streamEventRecorder struct {
 
 func recordStreamEvents(m *Manager) *streamEventRecorder {
 	r := &streamEventRecorder{}
-	m.SetEventCallback(func(_, _, mode, event, message, errMsg string, _, _ int) {
+	m.SetEventCallback(func(_, _, mode, event, message, errMsg string, _ int) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.events = append(r.events, streamEventForTest{mode: mode, event: event, message: message, err: errMsg})
@@ -185,7 +185,7 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 			if got := events.last("stream_error").err; !strings.Contains(got, wantErr) {
 				t.Fatalf("stream_error = %q, want it to contain %q", got, wantErr)
 			}
-			if got := m.Statuses(func(string) *types.Stream { return stream })[stream.ID].Error; !strings.Contains(got, wantErr) {
+			if got := m.Statuses()[stream.ID].Error; !strings.Contains(got, wantErr) {
 				t.Fatalf("status error = %q, want it to contain %q", got, wantErr)
 			}
 			if err := m.Stop(stream.ID); err != nil {

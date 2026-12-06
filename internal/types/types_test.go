@@ -182,19 +182,16 @@ func TestStreamTransportBehaviorByMode(t *testing.T) {
 		name         string
 		stream       *Stream
 		wantEndpoint string
-		wantRetries  int
 	}{
 		{
-			name:         "legacy caller uses remote endpoint and retry default",
+			name:         "legacy caller uses remote endpoint",
 			stream:       &Stream{Host: "stream.example.com"},
 			wantEndpoint: "stream.example.com:0",
-			wantRetries:  DefaultMaxRetries,
 		},
 		{
-			name:         "listener uses default bind host and explicit retries",
-			stream:       &Stream{Mode: StreamModeListener, MaxRetries: 7},
+			name:         "listener uses default bind host",
+			stream:       &Stream{Mode: StreamModeListener},
 			wantEndpoint: "0.0.0.0:0",
-			wantRetries:  7,
 		},
 	}
 	for _, tt := range tests {
@@ -202,9 +199,6 @@ func TestStreamTransportBehaviorByMode(t *testing.T) {
 			t.Parallel()
 			if got := tt.stream.Endpoint(); got != tt.wantEndpoint {
 				t.Errorf("Endpoint() = %q, want %q", got, tt.wantEndpoint)
-			}
-			if got := tt.stream.MaxRetriesOrDefault(); got != tt.wantRetries {
-				t.Errorf("MaxRetriesOrDefault() = %d, want %d", got, tt.wantRetries)
 			}
 		})
 	}
