@@ -287,7 +287,8 @@ func (s *Server) addSubscriber(sub *subscriber) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.stopping {
+	// handleConnect runs per handshake in its own goroutine, so recheck the limit here.
+	if s.stopping || len(s.subscribers) >= s.cfg.MaxClients {
 		return false
 	}
 
