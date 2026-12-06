@@ -143,15 +143,17 @@ func TestPartialReadsMakeWholePeriods(t *testing.T) {
 	d, p := newFakeDevice(t)
 	p.period = 4
 	read := p.xfer
-	p.xfer = func(fd uintptr, raw []byte) (int, error) { return read(fd, raw[:4]) }
+	p.xfer = func(fd uintptr, raw []byte) (int, error) { return read(fd, raw[:min(len(raw), 3*4)]) }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := start(ctx, p)
-	if _, err := d.dev.Write(make([]byte, 16)); err != nil {
+	if _, err := d.dev.Write(make([]byte, 2*4*4)); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := c.Read(make([]byte, 64)); n != 16 || err != nil {
-		t.Fatalf("Read = %d, %v; want one whole period of 16 bytes", n, err)
+	for range 2 {
+		if n, err := c.Read(make([]byte, 64)); n != 16 || err != nil {
+			t.Fatalf("Read = %d, %v; want one whole period of 16 bytes", n, err)
+		}
 	}
 }
 

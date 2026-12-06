@@ -11,8 +11,7 @@ type sampleFormat struct {
 	high  int // offset of the two most significant bytes in the container
 }
 
-// captureFormats prefers S16_LE, which needs no conversion; wider samples are
-// truncated to their top 16 bits.
+// captureFormats prefers S16_LE; wider samples are truncated to 16 bits.
 var captureFormats = []sampleFormat{
 	{alsa: pcmFormatS16LE, name: "S16_LE", bytes: 2, high: 0},
 	{alsa: pcmFormatS32LE, name: "S32_LE", bytes: 4, high: 2},

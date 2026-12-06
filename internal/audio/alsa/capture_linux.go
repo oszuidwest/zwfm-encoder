@@ -25,7 +25,7 @@ const (
 	targetBuffer  = sampleRate / 2
 	resumeRetry   = 100 * time.Millisecond
 
-	// queueDuration bounds the audio waiting for Read; a slow reader loses
+	// queueDuration targets one second of queued audio; a slow reader loses
 	// audio instead of stalling capture.
 	queueDuration = time.Second
 
@@ -117,9 +117,10 @@ func (c *Capture) pump(ctx context.Context, p *pcm) error {
 	var chunk []byte
 	overruns, drops := 0, 0
 	for {
-		frames, err := p.read(raw)
-		if err == nil && (frames <= 0 || frames > p.period) {
-			err = fmt.Errorf("device returned %d frames for %d", frames, p.period)
+		want := p.period - len(chunk)/outFrameBytes
+		frames, err := p.read(raw[:want*frameBytes])
+		if err == nil && (frames <= 0 || frames > want) {
+			err = fmt.Errorf("device returned %d frames for %d", frames, want)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -130,7 +131,6 @@ func (c *Capture) pump(ctx context.Context, p *pcm) error {
 			}
 			continue
 		}
-		// Whole periods keep the queue at queueDuration however reads split.
 		if chunk = p.conv.convert(chunk, raw[:frames*frameBytes]); len(chunk) < p.period*outFrameBytes {
 			continue
 		}
@@ -254,8 +254,6 @@ func (p *pcm) checkSubdevice(want int) error {
 	return nil
 }
 
-// refine treats EINVAL as an unsupported configuration; other errors are
-// operational.
 func (p *pcm) refine(hw *hwParams) (bool, error) {
 	hw.rmask = ^uint32(0)
 	err := p.hw(ioctlHWRefine, hw)
