@@ -1,6 +1,6 @@
 // Package wasapi captures audio from Windows Core Audio (WASAPI) endpoints
-// without cgo. The capture lifecycle in this file is platform-neutral so it
-// can be tested anywhere; the COM bindings are Windows-only.
+// without cgo. The capture lifecycle is platform-neutral so it can be tested
+// anywhere; the COM bindings are Windows-only.
 package wasapi
 
 import (
@@ -11,75 +11,94 @@ import (
 	"io"
 	"log/slog"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 )
 
 // Device is an active capture endpoint.
 type Device struct {
-	ID   string // endpoint ID, stable across reboots
-	Name string // friendly name, as Windows shows it
+	ID   string
+	Name string
 }
 
-// setupTimeout bounds Open: a hung audio service must not hold up the
-// encoder's source loop forever. A variable so tests can shorten it.
+// setupTimeout bounds Open; a variable so tests can shorten it.
 var setupTimeout = 10 * time.Second
 
-// session is one running capture stream. Every method except wake runs on
-// the goroutine that opened the session, which holds its OS thread.
+// setupSlot allows one setup at a time. A COM call that never returns keeps
+// its slot, so a wedged audio service costs one thread, not one per retry.
+var setupSlot = make(chan struct{}, 1)
+
+// maxQueuedBytes is one second of 48 kHz stereo s16le: the audio held for a
+// reader that falls behind before the oldest is dropped.
+const maxQueuedBytes = 48000 * 4
+
+// dropLogInterval rate-limits the warnings about dropped audio.
+const dropLogInterval = 10 * time.Second
+
+// session is one capture stream. All methods but wake run on the goroutine
+// that opened it, which keeps its OS thread locked.
 type session interface {
-	// next returns captured PCM, or no data when it waited without any
-	// arriving or was woken. The slice is only valid until the next call.
+	// next returns captured PCM, or nothing after a timeout or wake. The
+	// slice is valid until the next call.
 	next() ([]byte, error)
-	// wake makes a pending or later next return promptly. Safe from any goroutine.
+	// wake makes a pending next return. It may be called from any goroutine.
 	wake()
-	// close stops the stream and releases it.
 	close()
 }
 
-// queueChunks bounds the audio held for a reader that falls behind: about a
-// second at the usual 10 ms engine period. When it is full the oldest chunk
-// goes, so capture keeps draining the device and latency stays bounded.
-const queueChunks = 100
-
-// Capture is a running capture: s16le PCM from Read until it ends, and the
-// reason it ended from Wait. Read must not be called concurrently with itself.
+// Capture is a running capture. Read must not be called concurrently with
+// itself.
 type Capture struct {
-	chunks  chan []byte // closed by run once err is final
-	pending []byte      // the rest of the chunk Read is handing out
-	cancel  context.CancelFunc
-	done    chan struct{}
-	err     error
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
+
+	mu      sync.Mutex
+	queue   [][]byte
+	queued  int
+	ended   bool
+	ready   chan struct{} // signalled when queue or ended changes
+	pending []byte        // owned by Read
 
 	wakeMu sync.Mutex
-	closed bool // the session is closing: wake must not touch it
-	drops  int  // chunks dropped because the reader fell behind; run only
+	closed bool
+
+	drops       int
+	lastDropLog time.Time
 }
 
-// start opens a session with open on a dedicated, locked OS thread and runs
-// it until ctx ends or capture fails. open's session lives on that thread.
-// start returns once the session is open, or when ctx ends or setup takes
-// longer than setupTimeout; a session that opens after that is closed on its
-// thread. The timeout bounds the wait, not a COM call that never returns.
+// start opens a session with open on a new, locked OS thread and runs it
+// until ctx ends or capture fails. It returns once the session runs, or when
+// ctx ends or setupTimeout passes first; a session that opens later is
+// closed on its own thread.
 func start(ctx context.Context, open func() (session, error)) (*Capture, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	timer := time.NewTimer(setupTimeout)
+	defer timer.Stop()
+	select {
+	case setupSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, errors.New("an earlier audio device setup has not returned")
+	}
+
 	type result struct {
 		s   session
 		err error
 	}
-	results := make(chan result) // unbuffered: exactly one of take and abandon wins
+	results := make(chan result) // unbuffered: either start takes it or abandon is closed
 	abandon := make(chan struct{})
 	runCtx, cancel := context.WithCancel(ctx)
-	c := &Capture{chunks: make(chan []byte, queueChunks), cancel: cancel, done: make(chan struct{})}
+	c := &Capture{cancel: cancel, done: make(chan struct{}), ready: make(chan struct{}, 1)}
 
 	go func() {
-		// Never unlocked: the thread exits with this goroutine, so no COM
-		// state of this capture outlives it.
+		// Never unlocked, so the thread and its COM state exit with the goroutine.
 		runtime.LockOSThread()
 		s, err := open()
+		<-setupSlot
 		select {
 		case results <- result{s, err}:
 		case <-abandon:
@@ -93,8 +112,6 @@ func start(ctx context.Context, open func() (session, error)) (*Capture, error) 
 		}
 	}()
 
-	timer := time.NewTimer(setupTimeout)
-	defer timer.Stop()
 	var r result
 	select {
 	case r = <-results:
@@ -114,7 +131,6 @@ func start(ctx context.Context, open func() (session, error)) (*Capture, error) 
 	return c, nil
 }
 
-// run queues PCM from s until ctx ends or s fails, then releases s.
 func (c *Capture) run(ctx context.Context, s session) {
 	stop := context.AfterFunc(ctx, func() {
 		c.wakeMu.Lock()
@@ -130,67 +146,95 @@ func (c *Capture) run(ctx context.Context, s session) {
 			break
 		}
 		if len(pcm) > 0 {
-			c.enqueue(bytes.Clone(pcm)) // next reuses its buffer
+			c.push(bytes.Clone(pcm))
 		}
 	}
 	if ctx.Err() != nil {
-		err = nil // stopped, not failed
+		err = nil
 	}
-	c.err = err
-	close(c.chunks) // a pending Read returns now, before the release below
+	c.end(err) // before the release below, which can be slow
 	stop()
+	// The handles s.wake uses must outlive any wake still running.
 	c.wakeMu.Lock()
-	c.closed = true // a wake already running has finished
+	c.closed = true
 	c.wakeMu.Unlock()
 	s.close()
 	close(c.done)
 	c.cancel()
 }
 
-// enqueue queues chunk, dropping the oldest queued chunk when full. A read
-// between the failed send and the eviction can cost one chunk more than
-// needed; that only happens with the reader a full queue behind.
-func (c *Capture) enqueue(chunk []byte) {
-	select {
-	case c.chunks <- chunk:
-		return
-	default:
+// push queues chunk, dropping the oldest audio beyond maxQueuedBytes.
+func (c *Capture) push(chunk []byte) {
+	c.mu.Lock()
+	c.queue = append(c.queue, chunk)
+	c.queued += len(chunk)
+	dropped := 0
+	for c.queued > maxQueuedBytes && len(c.queue) > 1 {
+		c.queued -= len(c.queue[0])
+		c.queue[0] = nil
+		c.queue = c.queue[1:]
+		dropped++
 	}
-	select {
-	case <-c.chunks:
-	default: // the reader just took one
-	}
-	c.chunks <- chunk // run is the only sender, so there is room now
-	c.drops++
-	if c.drops == 1 || c.drops%100 == 0 {
-		slog.Warn("audio capture reader fell behind, dropping audio", "dropped_chunks", c.drops)
+	c.mu.Unlock()
+	c.signal()
+	if dropped > 0 {
+		c.drops += dropped
+		if now := time.Now(); now.Sub(c.lastDropLog) >= dropLogInterval {
+			c.lastDropLog = now
+			slog.Warn("audio capture reader fell behind, dropping audio", "dropped_chunks", c.drops)
+		}
 	}
 }
 
-// Read reads interleaved s16le PCM. Once capture has ended and the queued
-// audio is read, it returns io.EOF after a stop and the failure otherwise.
+func (c *Capture) end(err error) {
+	c.mu.Lock()
+	c.err = err
+	c.ended = true
+	c.mu.Unlock()
+	c.signal()
+}
+
+func (c *Capture) signal() {
+	select {
+	case c.ready <- struct{}{}:
+	default:
+	}
+}
+
+// Read reads interleaved s16le PCM. After capture ends and the queue is
+// read, it returns io.EOF after a stop and the failure otherwise.
 func (c *Capture) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if len(c.pending) == 0 {
-		chunk, ok := <-c.chunks
-		if !ok {
-			if c.err != nil {
-				return 0, c.err
+	for len(c.pending) == 0 {
+		c.mu.Lock()
+		switch {
+		case len(c.queue) > 0:
+			c.pending = c.queue[0]
+			c.queue[0] = nil
+			c.queue = c.queue[1:]
+			c.queued -= len(c.pending)
+		case c.ended:
+			err := c.err
+			c.mu.Unlock()
+			if err == nil {
+				err = io.EOF
 			}
-			return 0, io.EOF
+			return 0, err
 		}
-		c.pending = chunk
+		c.mu.Unlock()
+		if len(c.pending) == 0 {
+			<-c.ready
+		}
 	}
 	n := copy(p, c.pending)
 	c.pending = c.pending[n:]
 	return n, nil
 }
 
-// Wait blocks until capture has ended and its stream is released, without
-// needing a Read. It returns nil after the context ended, and the failure
-// otherwise.
+// Wait blocks until capture has ended and released the device; it does not
+// need Read. It returns nil after ctx ended, and the failure otherwise.
 func (c *Capture) Wait() error {
 	<-c.done
 	return c.err
@@ -200,56 +244,4 @@ func (c *Capture) Wait() error {
 func (c *Capture) Close() error {
 	c.cancel()
 	return c.Wait()
-}
-
-// DefaultDevice selects the Windows default capture endpoint (console role)
-// each time capture opens, so it follows a change of the default input.
-const DefaultDevice = "default"
-
-// LegacyPrefix marks a device stored by the FFmpeg DirectShow capture this
-// package replaced: "audio=<DirectShow device name>".
-const LegacyPrefix = "audio="
-
-// directShowNameUnits is the longest name of a waveIn-based DirectShow audio
-// capture device in UTF-16 units: WAVEINCAPS.szPname holds MAXPNAMELEN (32)
-// units including the NUL, so longer endpoint names arrive truncated.
-const directShowNameUnits = 31
-
-// FindByDirectShowName returns the device a stored DirectShow device name
-// refers to: the device whose name, truncated to the waveIn length and
-// trimmed like the old FFmpeg device list did, equals name, or whose full
-// name does. It fails when no device or several devices match, for example a
-// DirectShow filter that wraps no endpoint, so the input gets selected again.
-func FindByDirectShowName(devices []Device, name string) (_ Device, truncated bool, _ error) {
-	var found []Device
-	for _, d := range devices {
-		if d.Name == name || strings.TrimSpace(truncateUTF16(d.Name, directShowNameUnits)) == name {
-			found = append(found, d)
-		}
-	}
-	switch len(found) {
-	case 1:
-		return found[0], found[0].Name != name, nil
-	case 0:
-		return Device{}, false, fmt.Errorf("audio input %q not found; select the input again", name)
-	default:
-		return Device{}, false, fmt.Errorf("audio input %q matches %d devices; select the input again", name, len(found))
-	}
-}
-
-// truncateUTF16 returns the longest prefix of s of at most n UTF-16 units
-// that does not split a character.
-func truncateUTF16(s string, n int) string {
-	units := 0
-	for i, r := range s {
-		w := 1
-		if r >= 0x10000 {
-			w = 2
-		}
-		if units+w > n {
-			return s[:i]
-		}
-		units += w
-	}
-	return s
 }

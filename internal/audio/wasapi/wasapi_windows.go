@@ -4,6 +4,7 @@ package wasapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -52,6 +53,7 @@ type wasapiSession struct {
 	buf        []byte
 
 	discontinuities int
+	lastGlitchLog   time.Time
 }
 
 func openSession(device string, format *waveFormatExt) (session, error) {
@@ -167,7 +169,8 @@ func (s *wasapiSession) next() ([]byte, error) {
 		}
 		if flags&audclntBufferFlagsDataDiscontinuity != 0 {
 			s.discontinuities++
-			if s.discontinuities == 1 || s.discontinuities%100 == 0 {
+			if now := time.Now(); now.Sub(s.lastGlitchLog) >= dropLogInterval {
+				s.lastGlitchLog = now
 				slog.Warn("audio capture glitch: WASAPI reported a discontinuity", "total", s.discontinuities)
 			}
 		}
@@ -211,14 +214,24 @@ func (s *wasapiSession) close() {
 	}
 }
 
+// listSlot allows one device list at a time, so a list stuck in COM is not
+// joined by a new thread on every config fetch.
+var listSlot = make(chan struct{}, 1)
+
 // Devices lists the active capture endpoints, the default one first.
 func Devices() ([]Device, error) {
+	select {
+	case listSlot <- struct{}{}:
+	default:
+		return nil, errors.New("an earlier audio device list has not returned")
+	}
 	type result struct {
 		devices []Device
 		err     error
 	}
 	done := make(chan result, 1)
 	go func() {
+		defer func() { <-listSlot }()
 		runtime.LockOSThread() // never unlocked: the thread exits with its COM state
 		devices, err := listDevices()
 		done <- result{devices, err}

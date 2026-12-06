@@ -11,7 +11,7 @@ import (
 
 func getPlatformConfig() CaptureConfig {
 	return CaptureConfig{
-		DefaultDevice: wasapi.DefaultDevice, // follows the Windows default input
+		DefaultDevice: wasapi.DefaultDevice,
 		Open:          openWASAPI,
 	}
 }

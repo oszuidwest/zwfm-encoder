@@ -157,15 +157,15 @@ func TestCaptureFailureEndsReadAndWait(t *testing.T) {
 	}
 }
 
-// A reader that stops reading must not hold up capture: Wait returns the
-// failure, and the queue keeps the newest audio.
 func TestCaptureWithoutReaderKeepsNewestAudio(t *testing.T) {
 	t.Parallel()
 	errGone := errors.New("device invalidated")
-	total := queueChunks + 5
+	const chunkBytes = 1920 // 10 ms
+	kept := maxQueuedBytes / chunkBytes
+	total := kept + 5
 	var queue []fakeResult
 	for i := range total {
-		queue = append(queue, fakeResult{pcm: []byte{byte(i), byte(i >> 8)}})
+		queue = append(queue, fakeResult{pcm: bytes.Repeat([]byte{byte(i)}, chunkBytes)})
 	}
 	queue = append(queue, fakeResult{err: errGone})
 	c, err := start(context.Background(), opened(newFakeSession(queue...)))
@@ -181,8 +181,8 @@ func TestCaptureWithoutReaderKeepsNewestAudio(t *testing.T) {
 	if !errors.Is(err, errGone) {
 		t.Fatalf("ReadAll error = %v, want %v", err, errGone)
 	}
-	if len(got) != 2*queueChunks || got[0] != byte(total-queueChunks) || got[len(got)-2] != byte(total-1) {
-		t.Fatalf("read %d bytes starting with chunk %d; want the newest %d chunks", len(got), got[0], queueChunks)
+	if len(got) != maxQueuedBytes || got[0] != byte(total-kept) || got[len(got)-1] != byte(total-1) {
+		t.Fatalf("read %d bytes from chunk %d to %d; want the newest %d chunks", len(got), got[0], got[len(got)-1], kept)
 	}
 }
 
@@ -198,6 +198,7 @@ func TestStartSetup(t *testing.T) {
 		{name: "cancelled while opening", cancel: true, wantErr: context.Canceled.Error()},
 		{name: "setup times out", wantErr: "did not finish within"},
 	}
+	// The cases run in order, holding no setup slot between them.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Not parallel: the timeout case shortens the package-wide setupTimeout.
@@ -225,6 +226,16 @@ func TestStartSetup(t *testing.T) {
 			within(t, "start", func() { c, err = start(ctx, open) })
 			if c != nil || err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("start() = %v, %v; want error containing %q", c, err, tt.wantErr)
+			}
+			if tt.wantErr == "did not finish within" {
+				// The hung setup keeps the only slot: the next start does not open.
+				_, err := start(context.Background(), func() (session, error) {
+					t.Error("second setup ran while the first had not returned")
+					return nil, errors.New("unexpected")
+				})
+				if err == nil || !strings.Contains(err.Error(), "has not returned") {
+					t.Errorf("start() during a hung setup = %v, want the slot error", err)
+				}
 			}
 			close(release)
 			if tt.openErr != nil {
