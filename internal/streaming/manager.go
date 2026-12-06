@@ -38,19 +38,6 @@ var (
 	encoderRunKillTimeout   = 2 * time.Second
 )
 
-// Implementations share the lifecycle semantics of [ffmpeg.StartResult].
-type encoderProcess interface {
-	WriteStdin(data []byte) (int, error)
-	CloseStdin()
-	Wait() error
-	EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func())
-	Cancel(cause error)
-	Context() context.Context
-	Stderr() string
-	Stdout() io.Reader
-	Kill() error
-}
-
 // StreamContext provides encoder state for monitoring and retry decisions.
 type StreamContext interface {
 	// Stream returns the stream configuration, or nil if removed.
@@ -77,7 +64,7 @@ type Manager struct {
 // Stream represents a managed SRT stream to a server.
 type Stream struct {
 	cancel     context.CancelCauseFunc // Stop owns cancellation, including a not-yet-published process.
-	result     encoderProcess
+	result     ffmpeg.Process
 	state      types.ProcessState
 	mode       types.StreamMode // snapshot of the launch-time mode, already defaulted via ModeOrDefault
 	lastError  string
@@ -96,7 +83,7 @@ type Stream struct {
 }
 
 type encoderRun struct {
-	result     encoderProcess
+	result     ffmpeg.Process
 	audioCh    chan []byte
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
@@ -382,25 +369,17 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	return s, nil
 }
 
-func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
-	return asProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), func(ctx context.Context) (encoderProcess, error) {
+func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (ffmpeg.Process, error) {
+	return ffmpeg.AsProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), func(ctx context.Context) (ffmpeg.Process, error) {
 		return m.startEncoder(ctx, stream)
 	}))
 }
 
-func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
-	if stream.Codec.StreamsInProcess() {
-		return asProcess(pcmts.StartEncoder(ctx, nil))
+func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (ffmpeg.Process, error) {
+	if stream.Codec.EncodesInProcess() {
+		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil))
 	}
-	return asProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildPipeArgs(stream)))
-}
-
-// Return a nil interface on error, not an interface holding a typed nil.
-func asProcess[P encoderProcess](p P, err error) (encoderProcess, error) {
-	if err != nil {
-		return nil, err
-	}
-	return p, nil
+	return ffmpeg.AsProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildPipeArgs(stream)))
 }
 
 func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
@@ -992,7 +971,7 @@ func classifyStreamExit(
 	return streamExitNormalStop
 }
 
-func resolveExitError(result encoderProcess, err error) string {
+func resolveExitError(result ffmpeg.Process, err error) string {
 	if err == nil {
 		return ""
 	}
@@ -1007,7 +986,7 @@ func resolveExitError(result encoderProcess, err error) string {
 // handleStreamExit logs the exit of a caller process and updates retry state.
 // Intentional stops are reported by Stop.
 func (m *Manager) handleStreamExit(
-	streamID string, result encoderProcess, backoff *util.Backoff, mode types.StreamMode,
+	streamID string, result ffmpeg.Process, backoff *util.Backoff, mode types.StreamMode,
 	err error, runDuration time.Duration,
 ) {
 	cause := context.Cause(result.Context())

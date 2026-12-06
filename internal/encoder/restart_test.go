@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -223,6 +226,25 @@ func (h *countingLog) Handle(ctx context.Context, record slog.Record) error {
 	return h.Handler.Handle(ctx, record)
 }
 
+// silenceLog adds up the frames of the recorder's logged silence fills.
+type silenceLog struct {
+	slog.Handler
+	frames atomic.Int64
+}
+
+//nolint:gocritic // slog.Handler requires the record to be passed by value.
+func (h *silenceLog) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "filled an input gap with silence" {
+		record.Attrs(func(a slog.Attr) bool {
+			if a.Key == "duration" {
+				h.frames.Add(int64(math.Round(a.Value.Duration().Seconds() * audio.SampleRate)))
+			}
+			return true
+		})
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
 func TestBackgroundRestartRequestsCollapseIntoOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
@@ -306,7 +328,7 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
 		probe := &types.Recorder{
-			ID: "probe", Name: "probe", Enabled: true, Codec: types.CodecPCM,
+			ID: "probe", Name: "probe", Enabled: true, Codec: types.CodecMP3, // MP3 needs FFmpeg; PCM does not.
 			RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
 		}
 		if err := e.recordingManager.AddRecorder(probe); err != nil {
@@ -344,12 +366,41 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 // R1 with audio flowing: restarts, a failed one included, and an input change
 // keep writing the same file.
 func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the FFmpeg stand-in is a shell script")
+	for _, codec := range []types.Codec{types.CodecMP3, types.CodecPCM} {
+		t.Run(string(codec), func(t *testing.T) { testRestartsKeepActiveRecordingInOneFile(t, codec) })
 	}
+}
+
+func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 	ffmpeg := filepath.Join(t.TempDir(), "ffmpeg")
-	if err := os.WriteFile(ffmpeg, []byte("#!/bin/sh\nfor out do :; done\ncat > \"$out\"\n"), 0o700); err != nil { //nolint:gosec // Executable test stand-in.
-		t.Fatal(err)
+	holds := func(data []byte, fed [][]byte) bool {
+		return !slices.ContainsFunc(fed, func(pcm []byte) bool { return !bytes.Contains(data, pcm) })
+	}
+	if codec == types.CodecPCM {
+		// A pause past the recorder's silence gap fills silence. The writer logs
+		// the fill when PCM returns, before that PCM reaches the file, so the
+		// expected stream gets the same zeros in front of the chunk that ended it.
+		fills := &silenceLog{Handler: slog.NewTextHandler(io.Discard, nil)}
+		previous := slog.Default()
+		slog.SetDefault(slog.New(fills))
+		t.Cleanup(func() { slog.SetDefault(previous) })
+		var before []int // silent frames ahead of each fed chunk
+		holds = func(data []byte, fed [][]byte) bool {
+			before = append(before, make([]int, len(fed)-len(before))...)
+			before[len(fed)-1] += int(fills.frames.Swap(0))
+			var pcm []byte
+			for i, chunk := range fed {
+				pcm = append(append(pcm, make([]byte, before[i]*audio.Channels*2)...), chunk...)
+			}
+			return bytes.Equal(data, pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes]))
+		}
+	} else {
+		if runtime.GOOS == "windows" {
+			t.Skip("the FFmpeg stand-in is a shell script")
+		}
+		if err := os.WriteFile(ffmpeg, []byte("#!/bin/sh\nfor out do :; done\ncat > \"$out\"\n"), 0o700); err != nil { //nolint:gosec // Executable test stand-in.
+			t.Fatal(err)
+		}
 	}
 	e := newSourceLifecycleTestEncoder(t, "exit")
 	t.Cleanup(e.alertOrchestrator.Close)
@@ -370,7 +421,7 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &types.Recorder{
-		ID: "live", Name: "live", Enabled: true, Codec: types.CodecPCM,
+		ID: "live", Name: "live", Enabled: true, Codec: codec,
 		RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
 	}
 	if err := e.recordingManager.AddRecorder(cfg); err != nil {
@@ -389,7 +440,8 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 	var fed [][]byte
 	feed := func(tag byte) {
 		t.Helper()
-		pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, 200)
+		// A block and a part, so PCM carries a partial block across restarts.
+		pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, pcmts.BlockFrames+200)
 		select {
 		case writer := <-sources:
 			stuck := time.AfterFunc(5*time.Second, func() { _ = writer.Close() }) // A source that never reads.
@@ -408,7 +460,7 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 				return false
 			}
 			data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
-			return !slices.ContainsFunc(fed, func(pcm []byte) bool { return !bytes.Contains(data, pcm) })
+			return holds(data, fed)
 		})
 	}
 	feed(4)

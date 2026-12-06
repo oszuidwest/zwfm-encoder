@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
+	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -34,7 +35,7 @@ func TestReplacedRecordingIsNotUploadedOrRemoved(t *testing.T) {
 			}
 			waitForRecorderState(t, r, types.ProcessRunning)
 			seg := r.currentSegment()
-			file, result := seg.file, seg.result
+			file, result := seg.file, ffmpegResult(t, seg)
 			if audio {
 				r.WriteAudio(make([]byte, 4096))
 				deadline := time.Now().Add(3 * time.Second)
@@ -209,7 +210,7 @@ func TestWriteErrorQuarantinesAudioDespiteZeroAcceptedBytes(t *testing.T) {
 	cfg.RecordingMode, cfg.S3Endpoint = types.RecordingOnDemand, "http://127.0.0.1:1" // Never reach real S3.
 	r, _ := errorTestRecorder(t, cfg)
 	file := startCaptureTestRecorder(t, r)
-	result := r.currentSegment().result
+	result := ffmpegResult(t, r.currentSegment())
 	_ = result.Wait()
 	writeUntilRecorderLeavesRunning(t, r)
 	r.Stop()
@@ -221,6 +222,15 @@ func TestWriteErrorQuarantinesAudioDespiteZeroAcceptedBytes(t *testing.T) {
 	if pendingTickets(r) != 0 {
 		t.Fatal("quarantined output registered for upload")
 	}
+}
+
+func ffmpegResult(t *testing.T, seg *segment) *ffmpeg.StartResult {
+	t.Helper()
+	result, ok := seg.result.(*ffmpeg.StartResult)
+	if !ok {
+		t.Fatalf("segment encoder is %T, want an FFmpeg process", seg.result)
+	}
+	return result
 }
 
 // writeUntilRecorderLeavesRunning feeds audio until a write error stops r.

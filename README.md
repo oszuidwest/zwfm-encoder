@@ -104,7 +104,7 @@ SRT encryption is optional: leave the password empty, or use 10-64 characters. L
 |-------|---------|---------|-------|
 | MP3 | libmp3lame | 320 kbit/s (64-320 configurable) | - |
 | Opus | libopus | 128 kbit/s (64-256 configurable) | MPEG-TS container, 10 ms frames |
-| PCM | built-in (streams), s302m (recordings) | ~1.92 Mbit/s (16-bit) | MPEG-TS container, SMPTE 302M, 10 ms frames |
+| PCM | built-in | ~1.92 Mbit/s (16-bit) | MPEG-TS container, SMPTE 302M, 10 ms frames |
 
 ## Silence and Channel Imbalance Detection
 

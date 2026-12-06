@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
@@ -39,6 +41,13 @@ var syncInterval = 30 * time.Second
 // writerDrainTimeout bounds graceful writer drain; tests shorten it.
 var writerDrainTimeout = 5 * time.Second
 
+// processStopTimeout and processKillTimeout bound the escalation stages; tests
+// shorten them.
+var (
+	processStopTimeout = 10 * time.Second
+	processKillTimeout = 2 * time.Second
+)
+
 // clockSynced and clockSyncPoll gate the first file on a synchronized clock;
 // tests replace them.
 var (
@@ -59,25 +68,21 @@ const (
 	silenceStep = 100 * time.Millisecond
 	// frameBytes is one sample of every channel in the capture format.
 	frameBytes = audio.Channels * 2
-	// processStopTimeout bounds waiting before escalating to SIGTERM.
-	processStopTimeout = 10 * time.Second
-	// processKillTimeout bounds waiting after SIGTERM before SIGKILL.
-	processKillTimeout = 2 * time.Second
 )
 
-// segment is one FFmpeg process and the file it writes.
+// segment is one encoder run and the file it writes.
 type segment struct {
 	cfg    types.Recorder // The settings the file is made with.
 	file   string
 	lock   *sync.Mutex // The preparation lock of the file's directory.
 	output *recordingOutput
-	result *ffmpeg.StartResult
+	result ffmpeg.Process
 
 	// Set when the loop takes the segment on.
 	audioCh    chan []byte
 	writerDone chan struct{}
 	stopSync   func()
-	hasAudio   bool // Input PCM reached FFmpeg; set by the writer, read after writerDone.
+	hasAudio   bool // Input PCM reached the encoder; set by the writer, read after writerDone.
 }
 
 // prepareJob is what a helper needs to prepare a segment.
@@ -122,20 +127,19 @@ func (r *GenericRecorder) waitForClock(job *prepareJob) bool {
 	}
 }
 
-// openSegment prepares the directory, reserves a free name and starts FFmpeg.
-// It returns the reserved file also when FFmpeg did not start.
+// openSegment returns the reserved file even if the encoder fails to start.
 func (r *GenericRecorder) openSegment(job *prepareJob) (*segment, string, error) {
 	output, err := r.reserveOutput(job)
 	if err != nil {
 		return nil, "", err
 	}
 	file := output.file.Name()
-	var result *ffmpeg.StartResult
+	var result ffmpeg.Process
 	err = errRecorderClosed
 	select {
 	case <-r.exited: // Removed while the reservation hung: start nothing.
 	default:
-		result, err = ffmpeg.StartProcess(r.ffmpegPath, encoderArgs(&job.cfg, file))
+		result, err = r.startEncoder(&job.cfg, output.file)
 	}
 	if err != nil {
 		job.lock.Lock()
@@ -167,6 +171,18 @@ func (r *GenericRecorder) reserveOutput(job *prepareJob) (*recordingOutput, erro
 		return errors.Is(err, os.ErrExist)
 	})
 	return output, err
+}
+
+// pcmRecordingSink lets tests fail or hold PCM file writes.
+var pcmRecordingSink = func(f *os.File) io.Writer { return f }
+
+// startEncoder writes PCM through the reserved descriptor, which
+// recordingOutput closes after Wait; FFmpeg reopens the path.
+func (r *GenericRecorder) startEncoder(cfg *types.Recorder, file *os.File) (ffmpeg.Process, error) {
+	if cfg.Codec.EncodesInProcess() {
+		return ffmpeg.AsProcess(pcmts.StartEncoder(context.Background(), pcmRecordingSink(file)))
+	}
+	return ffmpeg.AsProcess(ffmpeg.StartProcess(r.ffmpegPath, encoderArgs(cfg, file.Name())))
 }
 
 func encoderArgs(cfg *types.Recorder, path string) []string {
@@ -223,7 +239,8 @@ func prepareRecordingDir(storageMode types.StorageMode, dir string) error {
 // recordingOutput keeps the exclusive reservation open through finalization,
 // so a removed/replaced path cannot be mistaken for this encoder's file.
 // Recording directories must be writable only by trusted operators: FFmpeg
-// reopens the reserved path, so arbitrary hostile directory mutation is unsupported.
+// (MP3, Opus) reopens the reserved path, so arbitrary hostile directory
+// mutation is unsupported.
 // Its ticket belongs to the recorder until the output is committed.
 type recordingOutput struct {
 	file   *os.File
@@ -345,7 +362,7 @@ func (o *recordingOutput) discard() {
 	}
 }
 
-// audioWriter owns blocking stdin writes for one FFmpeg process.
+// audioWriter owns blocking stdin writes for one encoder.
 // While no PCM arrives for silenceGap it writes silence, so the file keeps
 // pace with the clock through an input outage (D1). It does not correct
 // drift between the capture clock and the wall clock.
@@ -378,7 +395,7 @@ func (r *GenericRecorder) audioWriter(seg *segment) {
 				timer.Reset(silenceGap)
 				continue
 			}
-			// At most a second per write, so a long stall (a blocked FFmpeg, a
+			// At most a second per write, so a long stall (a blocked encoder, a
 			// resumed machine) catches up in steps instead of one allocation.
 			frames := min(int64(time.Since(idleSince).Seconds()*audio.SampleRate)-filled, audio.SampleRate)
 			filled += frames
@@ -438,15 +455,14 @@ func (r *GenericRecorder) startSync(seg *segment) func() {
 	}
 }
 
-// finishEncoder finalizes seg and hands its file on. Stuck writers are
-// cancelled instead of taking stdinMu.
+// finishEncoder finalizes seg and hands its file on. A stuck writer is
+// cancelled: FFmpeg's CloseStdin would wait for the write it holds.
 func (r *GenericRecorder) finishEncoder(seg *segment, writeErr error) error {
 	if writeErr != nil {
 		// A sync in progress must not delay the drain; the failed file is
 		// quarantined, so no further syncs are needed meanwhile.
 		var syncStopped sync.WaitGroup
 		syncStopped.Go(seg.stopSync)
-		// The failing write released stdinMu; CloseStdin cannot deadlock.
 		seg.result.CloseStdin()
 		if err := r.drainProcess(seg.result); err != nil {
 			writeErr = err
@@ -463,8 +479,7 @@ func (r *GenericRecorder) finishEncoder(seg *segment, writeErr error) error {
 		seg.result.CloseStdin()
 		finalizeErr = r.drainProcess(seg.result)
 	case <-time.After(writerDrainTimeout):
-		// WriteStdin holds stdinMu; cancel FFmpeg to unblock it.
-		slog.Warn("recorder writer stuck, cancelling ffmpeg to break the pipe", "id", r.id, "file", filepath.Base(seg.file))
+		slog.Warn("recorder writer stuck, cancelling the encoder to break the pipe", "id", r.id, "file", filepath.Base(seg.file))
 		seg.result.Cancel(errRecorderStopped)
 		finalizeErr = errors.Join(fmt.Errorf("recording writer timed out after %s", writerDrainTimeout), r.drainProcess(seg.result))
 		<-seg.writerDone
@@ -525,13 +540,13 @@ func (r *GenericRecorder) finishOutput(seg *segment, cause error) error {
 	return nil
 }
 
-// drainProcess waits for FFmpeg, escalating through SIGTERM and SIGKILL.
-func (r *GenericRecorder) drainProcess(result *ffmpeg.StartResult) error {
+// drainProcess waits for the encoder, escalating on timeout.
+func (r *GenericRecorder) drainProcess(result ffmpeg.Process) error {
 	err := ffmpeg.WaitEscalating(result, processStopTimeout, processKillTimeout,
 		func() {
-			slog.Warn("recorder ffmpeg did not stop in time, sending signal", "id", r.id)
+			slog.Warn("recorder encoder did not stop in time, signalling it", "id", r.id)
 		},
-		func() { slog.Error("recorder ffmpeg force killed", "id", r.id) })
+		func() { slog.Error("recorder encoder force killed", "id", r.id) })
 
 	if err != nil {
 		if message := util.ExtractLastError(result.Stderr()); message != "" {

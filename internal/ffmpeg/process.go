@@ -39,6 +39,27 @@ type StartResult struct {
 	waitDone chan struct{}
 }
 
+// Process is a [StartResult], or a run with the same lifecycle semantics.
+type Process interface {
+	WriteStdin(data []byte) (int, error)
+	CloseStdin()
+	Wait() error
+	EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func())
+	Cancel(cause error)
+	Context() context.Context
+	Stderr() string
+	Stdout() io.Reader
+	Kill() error
+}
+
+// AsProcess returns a nil interface on error, not one holding a typed nil.
+func AsProcess[P Process](p P, err error) (Process, error) {
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 // BaseInputArgs returns FFmpeg arguments for PCM audio input.
 func BaseInputArgs() []string {
 	return []string{
@@ -185,10 +206,7 @@ func Escalate(done <-chan struct{}, signalTimeout, killTimeout time.Duration, si
 }
 
 // WaitEscalating returns p's Wait error, escalating with p.EscalateUntil while p runs.
-func WaitEscalating(p interface {
-	Wait() error
-	EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func())
-}, signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error {
+func WaitEscalating(p Process, signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error {
 	done := make(chan struct{})
 	go func() { _ = p.Wait(); close(done) }()
 	p.EscalateUntil(done, signalTimeout, killTimeout, onSignal, onKill)

@@ -12,12 +12,12 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-func TestRealFFmpegWritesReservedOutputForEveryCodec(t *testing.T) {
+func TestRealFFmpegWritesReservedOutputForEveryFFmpegCodec(t *testing.T) {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.
 		t.Skip("ffmpeg not available")
 	}
-	for _, codec := range []types.Codec{types.CodecPCM, types.CodecMP3, types.CodecOpus} {
+	for _, codec := range []types.Codec{types.CodecMP3, types.CodecOpus} {
 		t.Run(string(codec), func(t *testing.T) {
 			cfg := localOnDemandRecorder(t, "real-ffmpeg")
 			cfg.Codec = codec

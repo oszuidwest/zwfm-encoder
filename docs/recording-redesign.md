@@ -223,8 +223,9 @@ outbox.
   share, starting FFmpeg, periodic fsync, and draining and finalizing all run
   in helpers that send their result back as an event. A slow disk therefore
   never blocks `Status` or a queued command (#477, #486).
-  - `Stop` still waits for finalization, which is bounded by FFmpeg's
-    drain/kill escalation.
+  - `Stop` still waits for finalization. A blocked file write, fsync or
+    ownership check can delay it indefinitely; the recorder keeps the file
+    until the operation returns.
   - A helper whose result arrives for a segment that is no longer current
     cleans up what it created (discards the reservation, kills the process)
     instead of being silently dropped.
@@ -319,6 +320,8 @@ failure classes have different guarantees.
     3 s), audio in FFmpeg's encoder and muxer, and an unwritten trailer.
   - FFmpeg runs with `-flush_packets 1`, so finished packets reach the kernel
     as they are muxed. That does not bound the encoder's own backlog.
+  - PCM is muxed in-process in 10 ms blocks. A crash can lose queued audio,
+    the partial block and a write that has not completed.
   - MP3 and MPEG-TS stay playable up to the last complete frame.
 - **Power loss.** The page cache is lost.
   - While recording, a helper fsyncs the output every W = 30 seconds (D4).
