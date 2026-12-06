@@ -87,7 +87,7 @@ jobs:
           CGO_ENABLED: '1'
         run: go test -race -shuffle=on -count=1 -v ./internal/dante
 
-      - name: Test WASAPI capture and the device list
+      - name: Test the WASAPI capture lifecycle and device list
         env:
           CGO_ENABLED: '1'
         run: go test -race -shuffle=on -count=1 -v ./internal/audio/...

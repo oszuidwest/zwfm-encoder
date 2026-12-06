@@ -24,7 +24,7 @@ func openWASAPI(ctx context.Context, device string) (Source, error) {
 	return c, nil
 }
 
-// Devices lists active WASAPI capture endpoints, the default input first.
+// Devices lists active WASAPI capture endpoints, the default input first when known.
 func (cfg *CaptureConfig) Devices() []Device {
 	devices, err := wasapi.Devices()
 	if err != nil {

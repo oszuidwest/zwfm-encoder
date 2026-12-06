@@ -61,8 +61,8 @@ type Capture struct {
 	lastDropLog time.Time
 }
 
-// start runs open on a new locked thread. A session that opens after start
-// gave up is closed on that thread.
+// start runs open on a goroutine locked to its OS thread. A session that
+// opens after start gave up is closed on that thread.
 func start(ctx context.Context, open func() (session, error)) (*Capture, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

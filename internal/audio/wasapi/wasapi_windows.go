@@ -72,8 +72,8 @@ func (s *wasapiSession) open(device string, format *waveFormatExt) error {
 	if s.client, err = activateAudioClient(s.device); err != nil {
 		return err
 	}
-	// Zero lets the engine size the buffer from its period; run never blocks
-	// on the reader, so it keeps up.
+	// Zero lets the engine size the buffer from its period; run does not
+	// block on the reader.
 	flags := uint32(audclntStreamFlagsEventCallback | audclntStreamFlagsAutoConvertPCM | audclntStreamFlagsSRCDefaultQual)
 	if err := initializeShared(s.client, flags, 0, format); err != nil {
 		return err
@@ -199,7 +199,7 @@ func (s *wasapiSession) close() {
 // listSlot limits a COM device list that never returns to one locked thread.
 var listSlot = make(chan struct{}, 1)
 
-// Devices lists the active capture endpoints, the default one first.
+// Devices lists the active capture endpoints, the default one first when known.
 func Devices() ([]Device, error) {
 	select {
 	case listSlot <- struct{}{}:
