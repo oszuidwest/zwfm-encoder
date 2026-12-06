@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
+	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
@@ -171,10 +173,25 @@ func (r *GenericRecorder) reserveOutput(job *prepareJob) (*recordingOutput, erro
 	return output, err
 }
 
-// startEncoder writes PCM through the reserved descriptor; FFmpeg reopens the path.
+// encoder is the FFmpeg process or in-process PCM encoder a segment writes to.
+type encoder interface {
+	WriteStdin(data []byte) (int, error)
+	CloseStdin()
+	Cancel(cause error)
+	Context() context.Context
+	Wait() error
+	WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error
+	Stderr() string
+}
+
+// pcmRecordingSink lets tests fail or hold PCM file writes.
+var pcmRecordingSink = func(f *os.File) io.Writer { return f }
+
+// startEncoder writes PCM through the reserved descriptor, which
+// recordingOutput closes after Wait; FFmpeg reopens the path.
 func (r *GenericRecorder) startEncoder(cfg *types.Recorder, file *os.File) (encoder, error) {
-	if cfg.Codec.RecordsInProcess() {
-		return startPCMEncoder(pcmRecordingSink(file)), nil
+	if cfg.Codec.EncodesInProcess() {
+		return pcmts.StartEncoder(context.Background(), pcmRecordingSink(file)), nil
 	}
 	result, err := ffmpeg.StartProcess(r.ffmpegPath, encoderArgs(cfg, file.Name()))
 	if err != nil {

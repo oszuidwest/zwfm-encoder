@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
@@ -57,20 +57,11 @@ func replaceSink(t *testing.T, wrap func(*os.File) io.Writer) {
 	t.Cleanup(func() { pcmRecordingSink = previous })
 }
 
-func TestPCMRecordingIsMuxedInProcess(t *testing.T) {
-	r := pcmRecorder(t, "pcm", types.RecordingOnDemand)
-	file := startCaptureTestRecorder(t, r)
-	pcm := testPCM(25*pcmts.BlockFrames+7, 1)
-	writeChunks(r, pcm)
-	r.Stop()
-	assertRecordedCapture(t, file, muxed(pcm))
-}
-
-func TestPCMRecordingRotationStartsANewTransportStream(t *testing.T) {
+func TestPCMRecordingMuxesEachSegment(t *testing.T) {
 	neverRotate(t)
 	r := pcmRecorder(t, "pcm-rotate", types.RecordingHourly)
 	first := startCaptureTestRecorder(t, r)
-	before, after := testPCM(12*pcmts.BlockFrames, 1), testPCM(8*pcmts.BlockFrames, 2)
+	before, after := testPCM(12*pcmts.BlockFrames, 1), testPCM(8*pcmts.BlockFrames+7, 2) // and a tail at stop
 	writeChunks(r, before)
 	rotateTestRecorder(r)
 	second := r.currentFile()
@@ -107,11 +98,7 @@ func TestPCMRecordingWritesEachBlockBeforeTheNext(t *testing.T) {
 
 func TestPCMRecordingWithoutInputAudioIsDiscarded(t *testing.T) {
 	for _, silenceFilled := range []bool{false, true} {
-		name := "nothing written"
-		if silenceFilled {
-			name = "silence filled"
-		}
-		t.Run(name, func(t *testing.T) {
+		t.Run("silenceFilled="+strconv.FormatBool(silenceFilled), func(t *testing.T) {
 			r := pcmRecorder(t, "pcm-empty", types.RecordingOnDemand)
 			file := startCaptureTestRecorder(t, r)
 			if silenceFilled && !WaitFor(5*time.Second, func() bool {
@@ -200,69 +187,49 @@ func (h *heldWriter) Write(p []byte) (int, error) {
 	return h.w.Write(p)
 }
 
-func TestPCMRecordingHeldWriteIsCancelledAndWaitedFor(t *testing.T) {
-	originalTimeout := writerDrainTimeout
-	writerDrainTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { writerDrainTimeout = originalTimeout })
-	entered, release := make(chan struct{}), make(chan struct{})
-	replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
-	cfg := localOnDemandRecorder(t, "pcm-held")
-	cfg.Codec = types.CodecPCM
-	r, events := errorTestRecorder(t, cfg)
-	file := startCaptureTestRecorder(t, r)
-	r.WriteAudio(testPCM(10*pcmts.BlockFrames, 1))
-	select {
-	case <-entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the encoder never wrote")
-	}
-	r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2)) // Blocks the writer in WriteStdin.
-
-	stopped := make(chan struct{})
-	go func() { r.Stop(); close(stopped) }()
-	// The file must stay open until the held write returns.
-	select {
-	case <-stopped:
-		t.Fatal("stop finalized the recording during a held write")
-	case <-time.After(20 * writerDrainTimeout):
-	}
-	close(release)
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stop did not finish after the write returned")
-	}
-	assertRecordingQuarantined(t, r, file)
-	assertRecorderErrorEvent(t, events, filepath.Base(file), "timed out")
-}
-
-func TestPCMRecordingHeldPastEscalationIsQuarantined(t *testing.T) {
-	previousStop, previousKill := processStopTimeout, processKillTimeout
-	processStopTimeout, processKillTimeout = 20*time.Millisecond, 20*time.Millisecond
-	t.Cleanup(func() { processStopTimeout, processKillTimeout = previousStop, previousKill })
+// A held write keeps the file open until it returns, and the run fails: the
+// drain timeout cancels a stuck writer, and the stop escalation kills the encoder.
+func TestPCMRecordingHeldWriteIsWaitedForAndQuarantined(t *testing.T) {
+	previousDrain, previousStop, previousKill := writerDrainTimeout, processStopTimeout, processKillTimeout
+	writerDrainTimeout, processStopTimeout, processKillTimeout = 50*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() {
+		writerDrainTimeout, processStopTimeout, processKillTimeout = previousDrain, previousStop, previousKill
+	})
 	for _, tc := range []struct {
-		name   string
-		frames int
+		name    string
+		frames  int
+		stuck   bool // a second chunk blocks the writer in WriteStdin
+		wantErr string
 	}{
-		{"block write", 10 * pcmts.BlockFrames},
-		{"tail write at stop", 7},
+		{"stuck writer", 10 * pcmts.BlockFrames, true, "timed out"},
+		{"block write past the escalation", 10 * pcmts.BlockFrames, false, pcmts.ErrKilled.Error()},
+		{"tail write past the escalation", 7, false, pcmts.ErrKilled.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
 			replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
-			cfg := localOnDemandRecorder(t, "pcm-killed")
+			cfg := localOnDemandRecorder(t, "pcm-held")
 			cfg.Codec = types.CodecPCM
 			r, events := errorTestRecorder(t, cfg)
 			file := startCaptureTestRecorder(t, r)
 			r.WriteAudio(testPCM(tc.frames, 1))
-			go func() {
-				<-entered
-				time.Sleep(10 * (processStopTimeout + processKillTimeout))
-				close(release)
-			}()
-			r.Stop()
+			if tc.frames >= pcmts.BlockFrames {
+				<-entered // A block write is held before the stop starts.
+			}
+			if tc.stuck {
+				r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2))
+			}
+			stopped := make(chan struct{})
+			go func() { r.Stop(); close(stopped) }()
+			select {
+			case <-stopped:
+				t.Fatal("stop finalized the recording during a held write")
+			case <-time.After(time.Second):
+			}
+			close(release)
+			<-stopped
 			assertRecordingQuarantined(t, r, file)
-			assertRecorderErrorEvent(t, events, filepath.Base(file), errPCMEncoderKilled.Error())
+			assertRecorderErrorEvent(t, events, filepath.Base(file), tc.wantErr)
 		})
 	}
 }
@@ -299,45 +266,6 @@ func TestPCMRecordingReplacedDuringRecordingIsLeftAlone(t *testing.T) {
 	}
 	assertRecordedCapture(t, file, []byte("pre-existing recording"))
 	assertRecorderErrorEvent(t, events, filepath.Base(file), "replaced")
-}
-
-func TestPCMEncoderCancelUnblocksWriteStdinAndEndsWithTheCause(t *testing.T) {
-	release := make(chan struct{})
-	e := startPCMEncoder(&heldWriter{w: io.Discard, entered: make(chan struct{}), release: release})
-	block := testPCM(pcmts.BlockFrames, 1)
-	if _, err := e.WriteStdin(block); err != nil { // Taken; its write is held.
-		t.Fatal(err)
-	}
-	written := make(chan error, 1)
-	go func() { _, err := e.WriteStdin(block); written <- err }()
-	e.Cancel(errRecorderStopped)
-	select {
-	case err := <-written:
-		if !errors.Is(err, errRecorderStopped) || !errors.Is(context.Cause(e.Context()), errRecorderStopped) {
-			t.Fatalf("WriteStdin() = %v, cause %v; want %v", err, context.Cause(e.Context()), errRecorderStopped)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("Cancel did not unblock WriteStdin")
-	}
-	close(release)
-	if err := e.Wait(); !errors.Is(err, errRecorderStopped) {
-		t.Fatalf("Wait() = %v, want %v", err, errRecorderStopped)
-	}
-}
-
-func TestPCMEncoderWritesAfterCloseFailAsClosed(t *testing.T) {
-	var out bytes.Buffer
-	e := startPCMEncoder(&out)
-	e.CloseStdin()
-	if err := e.Wait(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.WriteStdin([]byte{0, 0, 0, 0}); !errors.Is(err, ffmpeg.ErrStdinClosed) {
-		t.Fatalf("WriteStdin() after CloseStdin = %v, want %v", err, ffmpeg.ErrStdinClosed)
-	}
-	if out.Len() != 0 {
-		t.Fatalf("an encoder without input wrote %d bytes", out.Len())
-	}
 }
 
 func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {

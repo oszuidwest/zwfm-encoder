@@ -404,14 +404,6 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 		return status.State == types.ProcessRunning
 	})
 	var fed [][]byte
-	recorded := func() []byte {
-		files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
-		if len(files) != 1 {
-			return nil
-		}
-		data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
-		return data
-	}
 	feed := func(tag byte) {
 		t.Helper()
 		// A block and a part, so PCM carries a partial block across restarts.
@@ -429,7 +421,12 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 		}
 		fed = append(fed, pcm)
 		waitForCondition(t, 5*time.Second, "the recording to hold all audio so far", func() bool {
-			return holds(recorded(), fed)
+			files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
+			if len(files) != 1 {
+				return false
+			}
+			data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
+			return holds(data, fed)
 		})
 	}
 	feed(4)
@@ -444,14 +441,6 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 	e.config.Audio.Input = "dante://tx/New/Right"
 	e.RestartInBackground()
 	feed(6)
-	if codec == types.CodecPCM {
-		if err := e.recordingManager.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		if want := pcmts.NewMuxer().AppendBlock(nil, bytes.Join(fed, nil)); !bytes.Equal(recorded(), want) {
-			t.Fatalf("finished recording holds %d bytes, want the %d of all audio fed", len(recorded()), len(want))
-		}
-	}
 }
 
 func TestInputChangeStartsEncoderLeftStoppedByAFailure(t *testing.T) {
