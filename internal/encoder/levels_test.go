@@ -36,7 +36,7 @@ func TestRunDistributorPublishesSilenceOnExit(t *testing.T) {
 // The distributor passes whole frames only, so a read that ends inside a frame
 // cannot swap the channels for its consumers.
 func TestRunDistributorKeepsFramesWhole(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.state, e.sourceRunID, e.stopChan = types.StateRunning, 1, make(chan struct{})
 	pcm := bytes.Repeat([]byte{0xff, 0x7f, 0, 0}, LevelUpdateSamples) // Left loud, right silent.

@@ -14,7 +14,7 @@ type inputReadFunc func([]byte) (int, error)
 func (f inputReadFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestInputReadinessClearsAfterFlushedPCMEnds(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	e.state, e.sourceRunID = types.StateRunning, 1
 	e.stopChan = make(chan struct{})
 	t.Cleanup(func() { e.state = types.StateStopped })

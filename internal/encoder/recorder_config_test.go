@@ -17,7 +17,7 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 	// A fresh add cannot fail at runtime: the config generates a new ID.
 	for _, operation := range []string{"update", "remove"} {
 		t.Run(operation, func(t *testing.T) {
-			e := newSourceLifecycleTestEncoder(t, "exit")
+			e := newSourceLifecycleTestEncoder(t)
 			t.Cleanup(e.alertOrchestrator.Close)
 			path, spool := filepath.Join(t.TempDir(), "config.json"), t.TempDir()
 			e.config = config.New(path)
@@ -68,7 +68,7 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 }
 
 func TestRecorderSaveFailureDoesNotRemoveRuntimeRecorder(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	path := filepath.Join(t.TempDir(), "config.json")
 	e.config = config.New(path)
@@ -103,7 +103,7 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 	}
 	for _, operation := range []string{"add", "update"} {
 		t.Run(operation, func(t *testing.T) {
-			e := newSourceLifecycleTestEncoder(t, "exit")
+			e := newSourceLifecycleTestEncoder(t)
 			t.Cleanup(e.alertOrchestrator.Close)
 			dir := t.TempDir()
 			e.config = config.New(filepath.Join(dir, "config.json"))

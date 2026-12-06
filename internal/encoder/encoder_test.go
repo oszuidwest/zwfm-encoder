@@ -6,8 +6,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
-	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -31,7 +29,7 @@ const testStreamRestartDelay = 200 * time.Millisecond
 const nonexistentFFmpeg = "/nonexistent/ffmpeg-binary-for-test"
 
 func TestStopTimeoutPreventsOverlappingSourceLoops(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	e.config.Audio.Input = "dante://studio-tx/Left/Right"
 	stuck, release := context.WithCancel(context.Background())
 	t.Cleanup(release)
@@ -78,7 +76,7 @@ func TestStopTimeoutPreventsOverlappingSourceLoops(t *testing.T) {
 }
 
 func TestStopWaitsForDistributorAfterSourceExit(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	e.config.Audio.Input = "dante://studio-tx/Left/Right"
 	reader, writer := io.Pipe()
 	reading := make(chan struct{})
@@ -147,7 +145,7 @@ func TestStartRejectsStateStopping(t *testing.T) {
 	}
 }
 func TestDelayedStarterDoesNotStartManagersAfterQuickSourceExit(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	// Reaching retry within this budget proves the delayed starter is stale.
 	const starterDelay = time.Second
 	e.streamRestartDelay = starterDelay
@@ -165,7 +163,7 @@ func TestDelayedStarterDoesNotStartManagersAfterQuickSourceExit(t *testing.T) {
 	}
 }
 func TestStaleStarterDoesNotStartManagersForNewRun(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	pr, pw := io.Pipe()
 	t.Cleanup(func() {
 		_ = pr.Close()
@@ -181,7 +179,7 @@ func TestStaleStarterDoesNotStartManagersForNewRun(t *testing.T) {
 	assertManagersStopped(t, e, "stale run-1 starter ran while run 2 was active")
 }
 func TestDelayedStarterReturnsWhenStopChanClosed(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	pr, pw := io.Pipe()
 	t.Cleanup(func() {
 		_ = pr.Close()
@@ -208,8 +206,7 @@ func TestDelayedStarterReturnsWhenStopChanClosed(t *testing.T) {
 	assertManagersStopped(t, e, "closed stopChan delayed starter ran")
 }
 func TestStopBeforeStreamDelayCancelsDelayedStarter(t *testing.T) {
-	// A pipe source cannot spend the pre-delay window starting a subprocess.
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	e.config.Audio.Input = "dante://studio-tx/Left/Right"
 	e.openDanteSource = func(ctx context.Context, _ string) (source, error) {
 		return pipeDanteSource(ctx, ctx.Done()), nil
@@ -230,7 +227,7 @@ func TestStopBeforeStreamDelayCancelsDelayedStarter(t *testing.T) {
 }
 
 func TestNativeDanteSourceUsesEncoderLifecycle(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	e.config.Audio.Input = "dante://studio-tx/Left/Right"
 	e.openDanteSource = func(ctx context.Context, _ string) (source, error) {
 		return pipeDanteSource(ctx, ctx.Done()), nil
@@ -255,7 +252,7 @@ func TestNativeDanteSourceUsesEncoderLifecycle(t *testing.T) {
 	}
 }
 func TestSourceKeepsRetryingAndReportsLossOnce(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	logPath := attachEventLog(t, e)
 	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
 
@@ -284,97 +281,18 @@ func TestSourceKeepsRetryingAndReportsLossOnce(t *testing.T) {
 	}
 }
 
-func TestSourceRecoveryReportsInputRestored(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
-	logPath := attachEventLog(t, e)
-	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
-	e.inputStableDelay = 300 * time.Millisecond
-	var attempts atomic.Int32
-	e.buildCaptureCommand = func(device, ffmpegPath string) (string, []string, error) {
-		mode := "pcm"
-		if attempts.Add(1) <= 3 {
-			mode = "exit"
-		}
-		return helperCaptureCommand(mode)(device, ffmpegPath)
-	}
-
-	if err := e.Start(); err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
-	waitForCondition(t, 10*time.Second, "input_restored logged", func() bool {
-		return countEvents(t, e, logPath, eventlog.InputRestored) == 1
-	})
-	if status := e.Status(); status.SourceRetryCount != 0 || !status.InputReady {
-		t.Fatalf("after recovery: SourceRetryCount = %d, InputReady = %t; want 0, true", status.SourceRetryCount, status.InputReady)
-	}
-	if got := countEvents(t, e, logPath, eventlog.InputLost); got != 1 {
-		t.Fatalf("input_lost events = %d, want 1", got)
-	}
-	audioEvents, _, err := eventlog.ReadLast(logPath, 10, 0, eventlog.FilterAudio)
-	if err != nil {
-		t.Fatalf("ReadLast() error = %v", err)
-	}
-	// The helper's silent PCM may also raise silence events; only input events matter here.
-	var events []eventlog.Event
-	for _, event := range audioEvents {
-		if event.Type == eventlog.InputLost || event.Type == eventlog.InputRestored {
-			events = append(events, event)
-		}
-	}
-	if len(events) != 2 || events[0].Type != eventlog.InputRestored {
-		t.Fatalf("input events = %+v, want input_restored after input_lost", events)
-	}
-	details, ok := events[0].Details.(map[string]any)
-	if !ok {
-		t.Fatalf("input_restored details = %T, want map", events[0].Details)
-	}
-	if details["input"] != "test-device" {
-		t.Fatalf("input_restored input = %v, want test-device", details["input"])
-	}
-	if duration, _ := details["duration_ms"].(float64); duration <= 0 {
-		t.Fatalf("input_restored duration_ms = %v, want > 0", details["duration_ms"])
-	}
-}
-
-func TestSourceWithoutAudioIsReopenedAndNeverRestored(t *testing.T) {
-	// "sleep" keeps the capture process alive without writing any PCM.
-	e := newSourceLifecycleTestEncoder(t, "sleep")
-	logPath := attachEventLog(t, e)
-	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
-	e.inputStableDelay = time.Millisecond
-	e.inputStartupTimeout = 300 * time.Millisecond
-
-	if err := e.Start(); err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
-	waitForCondition(t, 10*time.Second, "stalled source reopened twice", func() bool {
-		e.mu.RLock()
-		defer e.mu.RUnlock()
-		return e.retryCount >= 2
-	})
-	if status := e.Status(); status.LastError != "no audio from input within 300ms" || status.InputReady {
-		t.Fatalf("Status() LastError = %q, InputReady = %t; want the stall error, false", status.LastError, status.InputReady)
-	}
-	if got := countEvents(t, e, logPath, eventlog.InputLost); got != 1 {
-		t.Fatalf("input_lost events = %d, want 1", got)
-	}
-	if got := countEvents(t, e, logPath, eventlog.InputRestored); got != 0 {
-		t.Fatalf("input_restored events = %d, want 0 for a source that never delivered audio", got)
-	}
-}
-
 func TestInputOutageSpansStopAndStart(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	logPath := attachEventLog(t, e)
 	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
 	e.inputStableDelay = 300 * time.Millisecond
 	var healthy atomic.Bool
-	e.buildCaptureCommand = func(device, ffmpegPath string) (string, []string, error) {
+	e.openNativeCapture = func(ctx context.Context, device string) (audio.Source, error) {
 		mode := "exit"
 		if healthy.Load() {
 			mode = "pcm"
 		}
-		return helperCaptureCommand(mode)(device, ffmpegPath)
+		return fakeOpen(mode)(ctx, device)
 	}
 
 	if err := e.Start(); err != nil {
@@ -480,7 +398,7 @@ func freeUDPPort(t *testing.T) int {
 	t.Fatal("no free UDP port below the ephemeral range")
 	return 0
 }
-func newSourceLifecycleTestEncoder(t *testing.T, helperMode string) *Encoder {
+func newSourceLifecycleTestEncoder(t *testing.T) *Encoder {
 	t.Helper()
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
 	cfg.Audio.Input = "test-device"
@@ -494,7 +412,7 @@ func newSourceLifecycleTestEncoder(t *testing.T, helperMode string) *Encoder {
 	e := &Encoder{
 		config:              cfg,
 		ffmpegPath:          "ffmpeg",
-		buildCaptureCommand: helperCaptureCommand(helperMode),
+		openNativeCapture:   fakeOpen("exit"),
 		streamRestartDelay:  testStreamRestartDelay,
 		inputStableDelay:    types.StableThreshold,
 		inputStartupTimeout: inputStartupTimeout,
@@ -551,13 +469,6 @@ func countEvents(t *testing.T, e *Encoder, logPath string, eventType eventlog.Ev
 	return count
 }
 
-func helperCaptureCommand(mode string) func(string, string) (string, []string, error) {
-	return func(_, _ string) (string, []string, error) {
-		args := []string{"-test.run=TestEncoderCaptureHelperProcess", "--", mode}
-		return os.Args[0], args, nil
-	}
-}
-
 type fakeDanteSource struct {
 	*io.PipeReader
 	done <-chan struct{}
@@ -574,79 +485,6 @@ func pipeDanteSource(ctx context.Context, done <-chan struct{}) fakeDanteSource 
 	context.AfterFunc(ctx, func() { _ = writer.Close() }) // Cancellation must unblock reads.
 	return fakeDanteSource{reader, done}
 }
-func TestEncoderCaptureHelperProcess(t *testing.T) {
-	helperArgs := []string{}
-	for i, arg := range os.Args {
-		if arg == "--" && i+1 < len(os.Args) {
-			helperArgs = os.Args[i+1:]
-			break
-		}
-	}
-	if len(helperArgs) == 0 {
-		return
-	}
-	mode := helperArgs[0]
-	switch mode {
-	case "exit":
-		os.Exit(1)
-	case "ignore-stop":
-		signal.Ignore(util.ShutdownSignals()...)
-		_, _ = os.Stdout.Write(make([]byte, 4)) // Readiness proves the handler is installed.
-		time.Sleep(time.Minute)
-		os.Exit(0)
-	case "sleep":
-		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, util.ShutdownSignals()...)
-		select {
-		case <-signals:
-		case <-time.After(time.Minute):
-		}
-		signal.Stop(signals)
-		os.Exit(0)
-	case "pcm":
-		// Write 100 ms of silent S16LE stereo PCM every 100 ms until signalled.
-		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, util.ShutdownSignals()...)
-		chunk := make([]byte, audio.BytesPerSecond/10)
-		deadline := time.After(time.Minute)
-		for {
-			if _, err := os.Stdout.Write(chunk); err != nil {
-				os.Exit(0)
-			}
-			select {
-			case <-signals:
-				os.Exit(0)
-			case <-deadline:
-				os.Exit(0)
-			case <-time.After(100 * time.Millisecond):
-			}
-		}
-	case "burst":
-		runBurstCapture()
-	default:
-		os.Exit(2)
-	}
-}
-
-// runBurstCapture writes PCM spanning 3.2 s with a 2.5 s pause, then stays
-// alive without writing until it is signalled.
-func runBurstCapture() {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, util.ShutdownSignals()...)
-	chunk := make([]byte, audio.BytesPerSecond/10)
-	for _, pause := range []time.Duration{100, 100, 2500, 100, 100, 100, 100, 100, 100} {
-		if _, err := os.Stdout.Write(chunk); err != nil {
-			os.Exit(0)
-		}
-		time.Sleep(pause * time.Millisecond)
-	}
-	select {
-	case <-signals:
-	case <-time.After(time.Minute):
-	}
-	os.Exit(0)
-}
-
 func waitForCondition(t *testing.T, timeout time.Duration, description string, condition func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -682,25 +520,25 @@ func assertManagersStopped(t *testing.T, e *Encoder, reason string) {
 }
 
 func TestSourceThatStopsDeliveringIsReopenedAndNeverRestored(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	logPath := attachEventLog(t, e)
 	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
 	e.inputStableDelay = 3 * time.Second
 	e.inputStallTimeout = 3 * time.Second
 	var attempts atomic.Int32
-	e.buildCaptureCommand = func(device, ffmpegPath string) (string, []string, error) {
+	e.openNativeCapture = func(ctx context.Context, device string) (audio.Source, error) {
 		mode := "burst"
 		if attempts.Add(1) == 1 {
 			mode = "exit"
 		}
-		return helperCaptureCommand(mode)(device, ffmpegPath)
+		return fakeOpen(mode)(ctx, device)
 	}
 
 	if err := e.Start(); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 	waitForCondition(t, 15*time.Second, "stalled source reopened", func() bool {
-		return e.Status().LastError == "no audio from input for 3s"
+		return e.Status().LastError == "no audio from input for 3s" && attempts.Load() > 2
 	})
 	if got := countEvents(t, e, logPath, eventlog.InputRestored); got != 0 {
 		t.Fatalf("input_restored events = %d, want 0 for bursts that never stay steady", got)

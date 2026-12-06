@@ -20,12 +20,12 @@ Audio streaming software for [ZuidWest FM](https://www.zuidwestfm.nl/) (Linux), 
 | Platform | Status | Audio Capture |
 |----------|--------|---------------|
 | Linux (Raspberry Pi) | **Primary** | Native ALSA or [Dante-compatible network input](#dante-compatible-input) |
-| macOS | Development only | FFmpeg (AVFoundation) |
+| macOS | Development only | CoreAudio (built in) |
 | Windows | Experimental | WASAPI (built in) |
 
 On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. An input saved by an earlier version (`audio=<name>`) is looked up by name; if no input or several inputs match, select the input again. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
 
-On macOS the recording spool is `~/Library/Application Support/encoder/recordings`.
+On macOS the recording spool is `~/Library/Application Support/encoder/recordings`. The encoder captures audio through CoreAudio from the input chosen in the web interface. Allow microphone access for the app that starts it, such as Terminal, in System Settings > Privacy & Security > Microphone; while access is denied, capture does not start. An input saved as an FFmpeg device number such as `:0` no longer opens: select the input again in the web interface.
 
 ## Requirements
 
@@ -73,7 +73,7 @@ Back up the file before editing and restart with `sudo systemctl restart encoder
 
 Connect the audio output of your audio processor to the HiFiBerry input. The encoder captures 48 kHz, 16-bit stereo.
 
-On Linux the encoder captures through the kernel's ALSA interface, without `arecord` or alsa-lib. `default:CARD=<card>` opens device 0 of the card; `hw:` and `plughw:` names select a card and device. alsa-lib names such as `dsnoop` and devices defined in `asound.conf` are not supported. The device must support 48 kHz and 1–64 channels in S16_LE, S32_LE, S24_LE or S24_3LE. The encoder converts these samples to 16-bit stereo but does not resample. The capture subdevice it opens cannot be shared with another program.
+On Linux the encoder captures through the kernel's ALSA interface, without alsa-lib. `default:CARD=<card>` opens device 0 of the card; `hw:` and `plughw:` names select a card and device. alsa-lib names such as `dsnoop` and devices defined in `asound.conf` are not supported. The device must support 48 kHz and 1–64 channels in S16_LE, S32_LE, S24_LE or S24_3LE. The encoder converts these samples to 16-bit stereo but does not resample. The capture subdevice it opens cannot be shared with another program.
 
 If the input fails or stops delivering audio (none within 30 seconds of opening, or a 10-second gap), the encoder reopens it every 3 to 15 seconds until it returns; streams and recorders keep running. The first failure logs `input_lost` and alerts every configured channel; `input_restored` follows after 10 seconds of steady audio, with the outage duration. An outage stays open across encoder stops and process restarts, so it alerts once. Changing the input in the web interface restarts the encoder. Recordings keep running through restarts and outages: after a second without audio a recorder writes silence, so a file keeps pace with the clock. Only stopping the encoder or the service ends them.
 

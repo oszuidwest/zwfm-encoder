@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os/exec"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,7 +38,7 @@ const (
 	inputStartupTimeout = 30 * time.Second
 	// inputStallTimeout ends a source run whose audio stops for this long.
 	inputStallTimeout = 10 * time.Second
-	// Leave headroom for capture's WaitDelay kill and source-loop cleanup.
+	// Leave headroom for source teardown and source-loop cleanup.
 	sourceShutdownTimeout = types.ShutdownTimeout + 2*time.Second
 	// restartTimeout bounds the wait for source teardown after Stop returns.
 	restartTimeout = 30 * time.Second
@@ -70,10 +69,9 @@ var ErrRecordingNotAvailable = errors.New("recording not available")
 type Encoder struct {
 	config              *config.Config
 	ffmpegPath          string
-	buildCaptureCommand func(device, ffmpegPath string) (string, []string, error)
 	openDanteSource     func(context.Context, string) (source, error)
-	openNativeCapture   func(context.Context, string) (audio.Source, error) // nil: non-Dante inputs use buildCaptureCommand
-	abandonedOpen       chan struct{}                                       // closed when an abandoned open and any source it returned have ended; source loop only
+	openNativeCapture   func(context.Context, string) (audio.Source, error)
+	abandonedOpen       chan struct{} // closed when an abandoned open and any source it returned have ended; source loop only
 	streamRestartDelay  time.Duration
 	inputStableDelay    time.Duration
 	inputStartupTimeout time.Duration
@@ -125,21 +123,6 @@ type Encoder struct {
 // source provides S16LE stereo PCM and waits for input shutdown.
 type source = audio.Source
 
-type captureProcess struct {
-	io.Reader
-	cmd    *exec.Cmd
-	stderr bytes.Buffer
-}
-
-// Wait prefers the process's final stderr message over its exit error.
-func (p *captureProcess) Wait() error {
-	err := p.cmd.Wait()
-	if msg := util.ExtractLastError(p.stderr.String()); err != nil && msg != "" {
-		return errors.New(msg)
-	}
-	return err
-}
-
 // New creates a new Encoder with the given configuration, FFmpeg binary path and event log path.
 func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) {
 	graphCfg := cfg.GraphConfig()
@@ -173,10 +156,9 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 	streamMgr := streaming.NewManager(ffmpegPath)
 
 	e := &Encoder{
-		config:              cfg,
-		ffmpegPath:          ffmpegPath,
-		buildCaptureCommand: audio.BuildCaptureCommand,
-		openNativeCapture:   audio.NativeCapture(),
+		config:            cfg,
+		ffmpegPath:        ffmpegPath,
+		openNativeCapture: audio.OpenCapture,
 		openDanteSource: func(ctx context.Context, input string) (source, error) {
 			return dante.Open(ctx, input)
 		},
@@ -520,7 +502,7 @@ func (e *Encoder) stop(expectedGeneration *uint64) (err error) {
 	loopDone := e.sourceLoopDone
 	e.mu.Unlock()
 
-	// Cancellation closes native inputs and gracefully stops capture processes.
+	// Cancellation closes the input.
 	if sourceCancel != nil {
 		sourceCancel()
 	}
@@ -908,8 +890,7 @@ func (e *Encoder) runSource() error {
 // in the source loop's goroutine, keeps every input_restored ordered before
 // the input_lost of a later failure.
 //
-// After a timeout it waits for src to exit: capture processes are killed
-// after their WaitDelay and native sources close on cancellation.
+// After a timeout it waits for src to exit, which cancellation brings about.
 func (e *Encoder) superviseSource(runID uint64, src source, cancel context.CancelFunc) error {
 	exited := make(chan error, 1)
 	go func() { exited <- src.Wait() }()
@@ -939,7 +920,7 @@ func (e *Encoder) superviseSource(runID uint64, src source, cancel context.Cance
 			// Alert now: a source stuck in a driver call may never exit.
 			e.noteInputLost(stallErr.Error())
 			cancel()
-			// The exit error of a capture process often names the device problem.
+			// The exit error often names the device problem.
 			if err := <-exited; err != nil {
 				slog.Warn("stalled audio capture exited", "error", err)
 			}
@@ -967,40 +948,14 @@ func (e *Encoder) noteInputLost(errMsg string) {
 	}
 }
 
-// openSource opens Dante, in-process platform capture or a capture command.
+// openSource opens Dante or in-process platform capture.
 func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, error) {
 	if dante.IsInput(audioInput) {
 		slog.Info("starting native Dante audio capture", "input", audioInput)
 		return e.openDanteSource(ctx, audioInput)
 	}
-	if e.openNativeCapture != nil {
-		slog.Info("starting native audio capture", "input", audioInput)
-		return e.openNative(ctx, audioInput)
-	}
-
-	cmdName, args, err := e.buildCaptureCommand(audioInput, e.ffmpegPath)
-	if err != nil {
-		return nil, err
-	}
-	slog.Info("starting audio capture", "command", cmdName, "input", audioInput)
-
-	cmd := util.CommandContext(ctx, cmdName, args...)
-	// Signal before forcing termination after WaitDelay.
-	cmd.Cancel = func() error {
-		return util.GracefulSignal(cmd.Process)
-	}
-	cmd.WaitDelay = types.ShutdownTimeout
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	process := &captureProcess{Reader: stdout, cmd: cmd}
-	cmd.Stderr = &process.stderr
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	return process, nil
+	slog.Info("starting native audio capture", "input", audioInput)
+	return e.openNative(ctx, audioInput)
 }
 
 // openNative bounds Open by the startup timeout, also when Open ignores ctx,

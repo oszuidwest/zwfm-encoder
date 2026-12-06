@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// devicesCacheTTL avoids a device-listing subprocess on every config fetch.
+// devicesCacheTTL avoids a device list on every config fetch.
 const devicesCacheTTL = 30 * time.Second
 
 // listTimeout keeps a platform list that hangs from holding up the settings page.
@@ -22,17 +22,7 @@ var (
 	listing *flight
 	// flights counts the lists started, to order them against refreshes.
 	flights uint64
-	// listFFmpegPath is the resolved FFmpeg binary, so the list runs the same
-	// binary as capture instead of the first ffmpeg on PATH.
-	listFFmpegPath string
 )
-
-// SetFFmpegPath sets the FFmpeg binary that lists devices on macOS and Windows.
-func SetFFmpegPath(path string) {
-	devicesMu.Lock()
-	defer devicesMu.Unlock()
-	listFFmpegPath = path
-}
 
 // ErrDeviceListTimeout means the platform device list did not finish within
 // listTimeout, so a refresh has no current list to offer.
@@ -71,7 +61,7 @@ func devices(refresh bool) ([]Device, error) {
 		if listing == nil {
 			flights++
 			listing = &flight{seq: flights, done: make(chan struct{})}
-			go list(listing, listFFmpegPath)
+			go list(listing)
 		}
 		f := listing
 		devicesMu.Unlock()
@@ -92,8 +82,8 @@ func devices(refresh bool) ([]Device, error) {
 	}
 }
 
-func list(f *flight, ffmpegPath string) {
-	f.devices = listPlatformDevices(ffmpegPath)
+func list(f *flight) {
+	f.devices = listPlatformDevices()
 	devicesMu.Lock()
 	devicesCached, devicesCachedAt, listing = f.devices, time.Now(), nil
 	devicesMu.Unlock()
@@ -101,10 +91,4 @@ func list(f *flight, ffmpegPath string) {
 }
 
 // listPlatformDevices is a variable so tests can hold a list.
-var listPlatformDevices = func(ffmpegPath string) []Device {
-	cfg := getPlatformConfig()
-	if cfg.UsesFFmpeg && ffmpegPath != "" {
-		cfg.Command = ffmpegPath
-	}
-	return cfg.Devices()
-}
+var listPlatformDevices = platformDevices

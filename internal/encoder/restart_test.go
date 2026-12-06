@@ -28,7 +28,7 @@ import (
 // finishes teardown when firstDone closes; later sources finish on cancel.
 func startDanteEncoder(t *testing.T, firstDone func(context.Context) <-chan struct{}) (*Encoder, *atomic.Int32) {
 	t.Helper()
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.config.Audio.Input = "dante://tx/Left/Right"
 	opens := new(atomic.Int32)
@@ -78,24 +78,6 @@ func TestRestartWaitsForActualSourceTeardown(t *testing.T) {
 	}
 }
 
-func TestStopWaitsOutCaptureForcedKill(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "ignore-stop")
-	if err := e.Start(); err != nil {
-		t.Fatal(err)
-	}
-	waitForCondition(t, 5*time.Second, "capture installed its signal handler", func() bool {
-		_, last := e.audioTimes(1)
-		return !last.IsZero()
-	})
-	started := time.Now()
-	if err := e.Stop(); err != nil {
-		t.Fatalf("Stop during forced kill: %v", err)
-	}
-	if time.Since(started) < types.ShutdownTimeout {
-		t.Fatal("test capture exited without exercising the full forced-kill delay")
-	}
-}
-
 // waitNoError waits for an operation that must succeed.
 func waitNoError(t *testing.T, result <-chan error) {
 	t.Helper()
@@ -123,7 +105,7 @@ func TestRestartWaitsForAnAlreadyRunningStop(t *testing.T) {
 
 func TestRestartFailureIsPublishedToStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		e := newSourceLifecycleTestEncoder(t, "exit")
+		e := newSourceLifecycleTestEncoder(t)
 		t.Cleanup(e.alertOrchestrator.Close)
 		e.ffmpegPath = ""
 		if err := e.Restart(); !errors.Is(err, ErrFFmpegNotAvailable) {
@@ -402,7 +384,7 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 			t.Fatal(err)
 		}
 	}
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.recordingManager.Close()
 	var err error

@@ -8,15 +8,10 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio/alsa"
 )
 
-func getPlatformConfig() CaptureConfig {
-	return CaptureConfig{
-		DefaultDevice: alsa.DefaultDevice,
-		Open:          alsa.Open,
-	}
-}
+var openPlatform = alsa.Open
 
-// Devices lists ALSA capture devices without using the device cache.
-func (cfg *CaptureConfig) Devices() []Device {
+// platformDevices lists ALSA capture devices without using the device cache.
+func platformDevices() []Device {
 	listed, err := alsa.Devices()
 	if len(listed) == 0 {
 		slog.Warn("no ALSA capture device found", "error", err)
