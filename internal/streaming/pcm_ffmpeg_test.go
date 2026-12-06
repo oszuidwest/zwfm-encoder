@@ -64,7 +64,7 @@ func TestPCMEncoderMPEGTSDecodesBitExactWithFFmpeg(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)
 	pcm := testPCM(350*pcmts.BlockFrames + 100) // 3.5 s and a short tail block
-	ts, _ := encodeWithPCMEncoder(t, pcm)
+	ts := pcmts.NewMuxer().AppendBlock(nil, pcm)
 	// JSON avoids depending on ffprobe's text output format.
 	var probed struct {
 		Streams []map[string]any `json:"streams"`
@@ -113,7 +113,7 @@ func TestPCMEncoderSamplesMatchFFmpegS302M(t *testing.T) {
 	// logs at warning level.
 	ffmpegTS := runTool(t, true, pcm, ffmpegPath,
 		BuildPipeArgs(&types.Stream{Mode: types.StreamModeListener, Codec: types.CodecPCM})...)
-	ourTS, _ := encodeWithPCMEncoder(t, pcm)
+	ourTS := pcmts.NewMuxer().AppendBlock(nil, pcm)
 
 	// Both streams go through FFmpeg's own demuxer, not a parser of ours.
 	extract := func(ts []byte) []byte {

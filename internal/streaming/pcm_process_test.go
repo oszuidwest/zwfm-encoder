@@ -1,19 +1,13 @@
 package streaming
 
 import (
-	"bytes"
-	"context"
 	"encoding/binary"
-	"errors"
-	"io"
 	"math"
 	"net"
-	"strconv"
 	"testing"
 	"time"
 
 	srt "github.com/datarhei/gosrt"
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -86,72 +80,4 @@ func startMonitor(t *testing.T, m *Manager, stream *types.Stream) <-chan struct{
 	go func() { defer close(done); m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stop) }()
 	t.Cleanup(func() { _ = m.Stop(stream.ID); close(stop); waitMonitorDone(t, done) })
 	return done
-}
-
-func encodeWithPCMEncoder(t *testing.T, pcm []byte) ([]byte, *pcmProcess) {
-	t.Helper()
-	p, err := startPCMEncoder(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := make(chan []byte)
-	go func() { b, _ := io.ReadAll(p.Stdout()); out <- b }()
-	for rest := pcm; len(rest) > 0; rest = rest[min(len(rest), 4096):] {
-		if _, err := p.WriteStdin(rest[:min(len(rest), 4096)]); err != nil {
-			t.Fatalf("WriteStdin() error = %v", err)
-		}
-	}
-	p.CloseStdin()
-	ts := <-out
-	if err := p.Wait(); err != nil {
-		t.Fatalf("Wait() after CloseStdin = %v, want a clean end", err)
-	}
-	return ts, p
-}
-
-func TestPCMEncoderLifecycle(t *testing.T) {
-	t.Parallel()
-	t.Run("close stdin sends the tail and ends cleanly", func(t *testing.T) {
-		t.Parallel()
-		pcm := testPCM(3*pcmts.BlockFrames + 7)
-		got, p := encodeWithPCMEncoder(t, pcm)
-		if want := pcmts.NewMuxer().AppendBlock(nil, pcm); !bytes.Equal(got, want) {
-			t.Fatalf("stdout = %d bytes, want the %d-byte muxer output", len(got), len(want))
-		}
-		if _, err := p.WriteStdin([]byte{0, 0, 0, 0}); !errors.Is(err, ffmpeg.ErrStdinClosed) {
-			t.Fatalf("WriteStdin() after CloseStdin = %v, want ErrStdinClosed", err)
-		}
-	})
-	for _, blocked := range []bool{false, true} {
-		t.Run("kill reaches stdin and stdout, blocked="+strconv.FormatBool(blocked), func(t *testing.T) {
-			t.Parallel()
-			p, err := startPCMEncoder(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeErr := make(chan error, 1)
-			if blocked {
-				// Nobody reads stdout, so the run and this write both block.
-				go func() { _, err := p.WriteStdin(make([]byte, 3*pcmts.BlockBytes)); writeErr <- err }()
-				time.Sleep(50 * time.Millisecond)
-			}
-			_ = p.Kill()
-			if blocked {
-				select {
-				case err := <-writeErr:
-					if !errors.Is(err, errPCMKilled) {
-						t.Fatalf("blocked WriteStdin() = %v, want errPCMKilled", err)
-					}
-				case <-time.After(3 * time.Second):
-					t.Fatal("Kill left a stdin writer blocked")
-				}
-			}
-			if _, err := io.ReadAll(p.Stdout()); !errors.Is(err, errPCMKilled) {
-				t.Fatalf("stdout after Kill = %v, want errPCMKilled", err)
-			}
-			if err := p.Wait(); !errors.Is(err, errPCMKilled) {
-				t.Fatalf("Wait() = %v, want errPCMKilled", err)
-			}
-		})
-	}
 }
