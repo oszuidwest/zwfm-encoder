@@ -6,8 +6,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-// localOnDemandRecorder records Opus, so the recorder runs the fake FFmpeg
-// that tests control; pcmRecorder records PCM in-process.
+// localOnDemandRecorder uses Opus so tests control the fake FFmpeg.
 func localOnDemandRecorder(t *testing.T, id string) *types.Recorder {
 	t.Helper()
 	return &types.Recorder{

@@ -20,8 +20,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// pcmRecorder returns a local on-demand PCM recorder whose FFmpeg path does
-// not exist, so only the in-process encoder can write its files.
+// pcmRecorder has no FFmpeg, so only the in-process encoder can write.
 func pcmRecorder(t *testing.T, id string, mode types.RecordingMode) *GenericRecorder {
 	t.Helper()
 	cfg := localOnDemandRecorder(t, id)
@@ -29,7 +28,6 @@ func pcmRecorder(t *testing.T, id string, mode types.RecordingMode) *GenericReco
 	return newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: filepath.Join(t.TempDir(), "no-ffmpeg")})
 }
 
-// testPCM returns frames of stereo s16le noise that differs per seed.
 func testPCM(frames int, seed uint32) []byte {
 	pcm := make([]byte, frames*frameBytes)
 	for i := range pcm {
@@ -39,12 +37,10 @@ func testPCM(frames int, seed uint32) []byte {
 	return pcm
 }
 
-// muxed is pcm as one transport stream, as a file of a single segment holds it.
 func muxed(pcm []byte) []byte {
 	return pcmts.NewMuxer().AppendBlock(nil, pcm)
 }
 
-// writeChunks feeds pcm to r in 100 ms capture chunks.
 func writeChunks(r *GenericRecorder, pcm []byte) {
 	const chunk = 10 * pcmts.BlockBytes
 	for len(pcm) > 0 {
@@ -54,7 +50,6 @@ func writeChunks(r *GenericRecorder, pcm []byte) {
 	}
 }
 
-// replaceSink makes PCM segments write through wrap until t ends.
 func replaceSink(t *testing.T, wrap func(*os.File) io.Writer) {
 	t.Helper()
 	previous := pcmRecordingSink
@@ -65,7 +60,7 @@ func replaceSink(t *testing.T, wrap func(*os.File) io.Writer) {
 func TestPCMRecordingIsMuxedInProcess(t *testing.T) {
 	r := pcmRecorder(t, "pcm", types.RecordingOnDemand)
 	file := startCaptureTestRecorder(t, r)
-	pcm := testPCM(25*pcmts.BlockFrames+7, 1) // The tail becomes a short block.
+	pcm := testPCM(25*pcmts.BlockFrames+7, 1)
 	writeChunks(r, pcm)
 	r.Stop()
 	assertRecordedCapture(t, file, muxed(pcm))
@@ -134,7 +129,6 @@ func TestPCMRecordingWithoutInputAudioIsDiscarded(t *testing.T) {
 	}
 }
 
-// failingWriter writes its first left bytes, then fails like a full disk.
 type failingWriter struct {
 	w    io.Writer
 	left int
@@ -159,7 +153,7 @@ func TestPCMRecordingWriteFailureQuarantinesTheFile(t *testing.T) {
 	blocks := testPCM(10*pcmts.BlockFrames, 1)
 	for _, tc := range []struct {
 		name string
-		kept int // Bytes written before the disk is full.
+		kept int
 		run  func(t *testing.T, r *GenericRecorder)
 	}{
 		{"while recording", 3 * pcmts.PacketSize, func(t *testing.T, r *GenericRecorder) {
@@ -190,8 +184,7 @@ func TestPCMRecordingWriteFailureQuarantinesTheFile(t *testing.T) {
 	}
 }
 
-// heldWriter holds its first write, as an unresponsive network share does,
-// until release closes.
+// heldWriter holds its first write like an unresponsive network share.
 type heldWriter struct {
 	w                io.Writer
 	entered, release chan struct{}
@@ -227,8 +220,7 @@ func TestPCMRecordingHeldWriteIsCancelledAndWaitedFor(t *testing.T) {
 
 	stopped := make(chan struct{})
 	go func() { r.Stop(); close(stopped) }()
-	// Cancelling frees the writer, but the file stays the encoder's until
-	// its write returns: releasing it then would close it under the write.
+	// The file must stay open until the held write returns.
 	select {
 	case <-stopped:
 		t.Fatal("stop finalized the recording during a held write")
@@ -244,8 +236,6 @@ func TestPCMRecordingHeldWriteIsCancelledAndWaitedFor(t *testing.T) {
 	assertRecorderErrorEvent(t, events, filepath.Base(file), "timed out")
 }
 
-// A write still held when the escalation ends the encoder fails the
-// recording, as a killed FFmpeg does, even if the write later completes.
 func TestPCMRecordingHeldPastEscalationIsQuarantined(t *testing.T) {
 	previousStop, previousKill := processStopTimeout, processKillTimeout
 	processStopTimeout, processKillTimeout = 20*time.Millisecond, 20*time.Millisecond
@@ -267,7 +257,7 @@ func TestPCMRecordingHeldPastEscalationIsQuarantined(t *testing.T) {
 			r.WriteAudio(testPCM(tc.frames, 1))
 			go func() {
 				<-entered
-				time.Sleep(10 * (processStopTimeout + processKillTimeout)) // Past the kill.
+				time.Sleep(10 * (processStopTimeout + processKillTimeout))
 				close(release)
 			}()
 			r.Stop()
@@ -277,8 +267,6 @@ func TestPCMRecordingHeldPastEscalationIsQuarantined(t *testing.T) {
 	}
 }
 
-// PCM writes through the reservation, so a path replaced meanwhile gets no
-// audio and is neither uploaded nor removed.
 func TestPCMRecordingReplacedDuringRecordingIsLeftAlone(t *testing.T) {
 	endpoint, uploads := conditionalPutServer(t, "", func(http.ResponseWriter, string) bool { return false })
 	cfg := testS3Recorder()
@@ -352,8 +340,6 @@ func TestPCMEncoderWritesAfterCloseFailAsClosed(t *testing.T) {
 	}
 }
 
-// TestPCMRecordingDecodesBitExactWithFFmpeg runs in the CI jobs that install
-// FFmpeg (their -run filter matches FFmpeg) and set REQUIRE_FFMPEG.
 func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.
@@ -361,10 +347,10 @@ func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 	}
 	r := pcmRecorder(t, "pcm-golden", types.RecordingOnDemand)
 	file := startCaptureTestRecorder(t, r)
-	pcm := testPCM(150*pcmts.BlockFrames+100, 7) // 1.5 s and a short tail block
+	pcm := testPCM(150*pcmts.BlockFrames+100, 7)
 	blocks := pcm[:150*pcmts.BlockBytes]
 	writeChunks(r, blocks)
-	// What a crash leaves: every block written so far, without a tail.
+	// A crash leaves every block written so far.
 	var interrupted []byte
 	if !WaitFor(3*time.Second, func() bool {
 		data, err := os.ReadFile(file) //nolint:gosec // Test temp recording.

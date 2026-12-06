@@ -343,7 +343,7 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 }
 
 // R1 with audio flowing: restarts, a failed one included, and an input change
-// keep writing the same file, with FFmpeg (MP3) and in-process (PCM).
+// keep writing the same file.
 func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 	for _, codec := range []types.Codec{types.CodecMP3, types.CodecPCM} {
 		t.Run(string(codec), func(t *testing.T) { testRestartsKeepActiveRecordingInOneFile(t, codec) })
@@ -351,9 +351,7 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 }
 
 func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
-	ffmpeg := filepath.Join(t.TempDir(), "ffmpeg") // Missing for PCM, which needs none.
-	// holds reports whether a recording holds all audio fed so far: the
-	// FFmpeg stand-in copies it, and PCM writes every whole block as muxed.
+	ffmpeg := filepath.Join(t.TempDir(), "ffmpeg")
 	holds := func(data []byte, fed [][]byte) bool {
 		return !slices.ContainsFunc(fed, func(pcm []byte) bool { return !bytes.Contains(data, pcm) })
 	}
@@ -416,7 +414,7 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 	}
 	feed := func(tag byte) {
 		t.Helper()
-		// A block and a part: PCM keeps a partial block across each restart.
+		// A block and a part, so PCM carries a partial block across restarts.
 		pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, pcmts.BlockFrames+200)
 		select {
 		case writer := <-sources:

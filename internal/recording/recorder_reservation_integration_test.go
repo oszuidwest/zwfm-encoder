@@ -12,7 +12,6 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// PCM is written in-process; TestPCMRecordingDecodesBitExactWithFFmpeg covers it.
 func TestRealFFmpegWritesReservedOutputForEveryFFmpegCodec(t *testing.T) {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.

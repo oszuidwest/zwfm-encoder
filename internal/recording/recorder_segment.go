@@ -39,8 +39,7 @@ var syncInterval = 30 * time.Second
 // writerDrainTimeout bounds graceful writer drain; tests shorten it.
 var writerDrainTimeout = 5 * time.Second
 
-// processStopTimeout bounds waiting for the encoder before escalating to
-// SIGTERM, and processKillTimeout waiting after that before SIGKILL; tests
+// processStopTimeout and processKillTimeout bound the escalation stages; tests
 // shorten them.
 var (
 	processStopTimeout = 10 * time.Second
@@ -126,8 +125,7 @@ func (r *GenericRecorder) waitForClock(job *prepareJob) bool {
 	}
 }
 
-// openSegment prepares the directory, reserves a free name and starts the
-// encoder. It returns the reserved file also when the encoder did not start.
+// openSegment returns the reserved file even if the encoder fails to start.
 func (r *GenericRecorder) openSegment(job *prepareJob) (*segment, string, error) {
 	output, err := r.reserveOutput(job)
 	if err != nil {
@@ -173,16 +171,14 @@ func (r *GenericRecorder) reserveOutput(job *prepareJob) (*recordingOutput, erro
 	return output, err
 }
 
-// startEncoder starts the encoder of a segment that writes into file: PCM
-// in-process into the reserved file itself, other codecs with an FFmpeg
-// process that reopens its path.
+// startEncoder writes PCM through the reserved descriptor; FFmpeg reopens the path.
 func (r *GenericRecorder) startEncoder(cfg *types.Recorder, file *os.File) (encoder, error) {
 	if cfg.Codec.RecordsInProcess() {
 		return startPCMEncoder(pcmRecordingSink(file)), nil
 	}
 	result, err := ffmpeg.StartProcess(r.ffmpegPath, encoderArgs(cfg, file.Name()))
 	if err != nil {
-		return nil, err // Not an interface holding a nil *StartResult.
+		return nil, err // not a typed nil
 	}
 	return result, nil
 }
@@ -465,7 +461,6 @@ func (r *GenericRecorder) finishEncoder(seg *segment, writeErr error) error {
 		// quarantined, so no further syncs are needed meanwhile.
 		var syncStopped sync.WaitGroup
 		syncStopped.Go(seg.stopSync)
-		// The failing write has returned; CloseStdin cannot wait for it.
 		seg.result.CloseStdin()
 		if err := r.drainProcess(seg.result); err != nil {
 			writeErr = err
@@ -482,7 +477,6 @@ func (r *GenericRecorder) finishEncoder(seg *segment, writeErr error) error {
 		seg.result.CloseStdin()
 		finalizeErr = r.drainProcess(seg.result)
 	case <-time.After(writerDrainTimeout):
-		// WriteStdin blocks; cancelling the encoder breaks its pipe.
 		slog.Warn("recorder writer stuck, cancelling the encoder to break the pipe", "id", r.id, "file", filepath.Base(seg.file))
 		seg.result.Cancel(errRecorderStopped)
 		finalizeErr = errors.Join(fmt.Errorf("recording writer timed out after %s", writerDrainTimeout), r.drainProcess(seg.result))
@@ -544,8 +538,7 @@ func (r *GenericRecorder) finishOutput(seg *segment, cause error) error {
 	return nil
 }
 
-// drainProcess waits for the encoder, escalating like FFmpeg's SIGTERM and
-// SIGKILL.
+// drainProcess waits for the encoder, escalating on timeout.
 func (r *GenericRecorder) drainProcess(result encoder) error {
 	err := ffmpeg.WaitEscalating(result, processStopTimeout, processKillTimeout,
 		func() {

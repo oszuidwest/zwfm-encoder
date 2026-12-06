@@ -224,8 +224,6 @@ func TestWriteErrorQuarantinesAudioDespiteZeroAcceptedBytes(t *testing.T) {
 	}
 }
 
-// ffmpegResult returns the FFmpeg process of seg, which a test recording in a
-// codec that FFmpeg encodes has.
 func ffmpegResult(t *testing.T, seg *segment) *ffmpeg.StartResult {
 	t.Helper()
 	result, ok := seg.result.(*ffmpeg.StartResult)

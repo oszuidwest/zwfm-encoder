@@ -315,8 +315,7 @@ func (r *GenericRecorder) retire(seg *segment, writeErr error) {
 
 }
 
-// writeFailed handles an unexpected write error on seg's stdin: FFmpeg
-// crashed or exited on its own, or the PCM encoder could not write the file.
+// writeFailed handles an unexpected write error on seg's encoder.
 func (r *GenericRecorder) writeFailed(seg *segment, err error) {
 	l := &r.run
 	if l.seg != seg {
