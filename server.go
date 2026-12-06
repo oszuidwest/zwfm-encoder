@@ -462,6 +462,7 @@ var staticFiles = map[string]staticFile{
 	"/waveform.js":     {contentType: "application/javascript", content: []byte(waveformJS)},
 	"/icons.js":        {contentType: "application/javascript", content: []byte(iconsJS)},
 	"/alpine.min.js":   {contentType: "application/javascript", content: []byte(alpineJS)},
+	"/notices.txt":     {contentType: "text/plain; charset=utf-8", content: []byte(thirdPartyNotices)},
 	// favicon.svg is served dynamically via handleFavicon
 }
 

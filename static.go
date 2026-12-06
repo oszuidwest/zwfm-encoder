@@ -42,6 +42,11 @@ var iconsJS string
 //go:embed web/alpine.min.js
 var alpineJS string
 
+// thirdPartyNotices holds the licence texts that must ship with the binary.
+//
+//go:embed THIRD_PARTY_NOTICES
+var thirdPartyNotices string
+
 // faviconSVG is the embedded favicon SVG template.
 //
 //go:embed web/favicon.svg
