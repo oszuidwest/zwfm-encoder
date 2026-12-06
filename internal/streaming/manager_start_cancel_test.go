@@ -47,24 +47,28 @@ func TestStartIfActiveRejectsEndedSource(t *testing.T) {
 }
 
 func TestStopCancelsReservedListenerEncoderRetry(t *testing.T) {
-	m := NewManager("/nonexistent/ffmpeg-test")
-	cfg := validStream()
-	cfg.Mode = types.StreamModeListener
-	stream := &Stream{mode: types.StreamModeListener, state: types.ProcessRunning}
-	m.streams[cfg.ID] = stream
-	ctx, cancel := m.reserveListenerEncoderStart(cfg.ID, stream, func() bool { return true })
-	if ctx == nil {
-		t.Fatal("active listener retry could not reserve startup")
-	}
-	defer cancel(nil)
-	if err := m.Stop(cfg.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.startListenerEncoderRun(ctx, cfg.ID, stream, cfg); !errors.Is(err, context.Canceled) {
-		t.Fatalf("resumed listener retry = %v, want cancellation before exec", err)
-	}
-	if next, _ := m.reserveListenerEncoderStart(cfg.ID, stream, func() bool { return true }); next != nil {
-		t.Fatal("stopped listener reserved another retry")
+	for _, codec := range []types.Codec{types.CodecMP3, types.CodecPCM} {
+		t.Run(string(codec), func(t *testing.T) {
+			m := NewManager("/nonexistent/ffmpeg-test")
+			cfg := validStream()
+			cfg.Mode, cfg.Codec = types.StreamModeListener, codec
+			stream := &Stream{mode: types.StreamModeListener, state: types.ProcessRunning}
+			m.streams[cfg.ID] = stream
+			ctx, cancel := m.reserveListenerEncoderStart(cfg.ID, stream, func() bool { return true })
+			if ctx == nil {
+				t.Fatal("active listener retry could not reserve startup")
+			}
+			defer cancel(nil)
+			if err := m.Stop(cfg.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.startListenerEncoderRun(ctx, cfg.ID, stream, cfg); !errors.Is(err, context.Canceled) {
+				t.Fatalf("resumed listener retry = %v, want cancellation before the encoder starts", err)
+			}
+			if next, _ := m.reserveListenerEncoderStart(cfg.ID, stream, func() bool { return true }); next != nil {
+				t.Fatal("stopped listener reserved another retry")
+			}
+		})
 	}
 }
 

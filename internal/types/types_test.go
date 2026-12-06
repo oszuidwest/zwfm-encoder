@@ -195,6 +195,12 @@ func TestStreamTransportBehaviorByMode(t *testing.T) {
 			wantRetries:  DefaultMaxRetries,
 		},
 		{
+			name:         "pcm caller sends through gosrt, not FFmpeg",
+			stream:       &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecPCM},
+			wantEndpoint: "stream.example.com:9000",
+			wantRetries:  DefaultMaxRetries,
+		},
+		{
 			name:         "listener uses default bind host and explicit retries",
 			stream:       &Stream{Mode: StreamModeListener, MaxRetries: 7},
 			wantEndpoint: "0.0.0.0:0",

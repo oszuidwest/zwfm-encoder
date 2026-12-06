@@ -1,4 +1,4 @@
-// Package streaming manages FFmpeg streaming processes.
+// Package streaming manages SRT streams using FFmpeg or an in-process PCM encoder.
 package streaming
 
 import (
@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -43,10 +44,16 @@ func BuildListenerPipeArgs(stream *types.Stream) []string {
 	return append(args, "-f", format, "pipe:1")
 }
 
+// Caller-mode SRT options shared by FFmpeg and gosrt.
+const (
+	callerSRTPayloadSize = 1316 // pkt_size: 7 TS packets
+	srtPBKeyLen          = 16   // pbkeylen when a password is set
+)
+
 // BuildSRTURL constructs a caller-mode SRT streaming URL.
 func BuildSRTURL(stream *types.Stream) string {
 	params := url.Values{}
-	params.Set("pkt_size", "1316")
+	params.Set("pkt_size", strconv.Itoa(callerSRTPayloadSize))
 	params.Set("oheadbw", "100")
 	params.Set("maxbw", "-1")
 	params.Set("transtype", "live")
@@ -55,8 +62,21 @@ func BuildSRTURL(stream *types.Stream) string {
 	params.Set("streamid", stream.StreamID)
 	if stream.Password != "" {
 		params.Set("passphrase", stream.Password)
-		params.Set("pbkeylen", "16")
+		params.Set("pbkeylen", strconv.Itoa(srtPBKeyLen))
 	}
-
 	return fmt.Sprintf("srt://%s:%d?%s", stream.Host, stream.Port, params.Encode())
+}
+
+// gosrt latency sets both directions; v0.13 ignores OverheadBW and MaxBW.
+func callerSRTConfig(stream *types.Stream) srt.Config {
+	cfg := srt.DefaultConfig()
+	cfg.PayloadSize = callerSRTPayloadSize
+	cfg.TransmissionType = "live"
+	cfg.Latency = callerSRTLatency
+	cfg.StreamId = stream.StreamID
+	if stream.Password != "" {
+		cfg.Passphrase = stream.Password
+		cfg.PBKeylen = srtPBKeyLen
+	}
+	return cfg
 }

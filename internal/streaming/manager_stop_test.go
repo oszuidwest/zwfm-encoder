@@ -2,10 +2,12 @@ package streaming
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
@@ -17,10 +19,10 @@ type streamEventRecorder struct {
 
 func recordStreamEvents(m *Manager) *streamEventRecorder {
 	r := &streamEventRecorder{}
-	m.SetEventCallback(func(_, _, mode, event, message, _ string, _, _ int) {
+	m.SetEventCallback(func(_, _, mode, event, message, errMsg string, _, _ int) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.events = append(r.events, streamEventForTest{mode: mode, event: event, message: message})
+		r.events = append(r.events, streamEventForTest{mode: mode, event: event, message: message, err: errMsg})
 	}, nil)
 	return r
 }
@@ -33,6 +35,13 @@ func (r *streamEventRecorder) names() []string {
 		names[i] = r.events[i].event
 	}
 	return names
+}
+
+// last returns the latest event named eventName, or a zero event.
+func (r *streamEventRecorder) last(eventName string) streamEventForTest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return lastStreamEvent(r.events, eventName)
 }
 
 func (r *streamEventRecorder) waitFor(t *testing.T, eventName string, want int) {
@@ -139,83 +148,102 @@ func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
 }
 
 func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
-	m := NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n"))
-	events := recordStreamEvents(m)
-	stream := validStream()
-	if started, err := m.Start(stream); err != nil || !started {
-		t.Fatalf("Start() = %v, %v; want started", started, err)
-	}
-	m.mu.Lock()
-	m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
-	m.mu.Unlock()
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T) (*Manager, *types.Stream)
+		// wantErr is text the error event and status must contain.
+		wantErr func(stream *types.Stream) string
+	}{
+		{"ffmpeg exits", func(t *testing.T) (*Manager, *types.Stream) {
+			return NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n")), validStream()
+		}, func(*types.Stream) string { return "exit status 1" }},
+		{"pcm connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
+			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
+			return NewManager(noFFmpeg), pcmCallerStream(port)
+		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, stream := tc.setup(t)
+			events := recordStreamEvents(m)
+			if started, err := m.Start(stream); err != nil || !started {
+				t.Fatalf("Start() = %v, %v; want started", started, err)
+			}
+			m.mu.Lock()
+			m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
+			m.mu.Unlock()
+			done := startMonitor(t, m, stream)
 
-	stopChan := make(chan struct{})
-	t.Cleanup(func() { close(stopChan) })
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stopChan)
-	}()
+			events.waitFor(t, "stream_retry", 1)
+			wantErr := tc.wantErr(stream)
+			if got := events.last("stream_error").err; !strings.Contains(got, wantErr) {
+				t.Fatalf("stream_error = %q, want it to contain %q", got, wantErr)
+			}
+			if got := m.Statuses(func(string) *types.Stream { return stream })[stream.ID].Error; !strings.Contains(got, wantErr) {
+				t.Fatalf("status error = %q, want it to contain %q", got, wantErr)
+			}
+			if err := m.Stop(stream.ID); err != nil {
+				t.Fatalf("Stop() error = %v", err)
+			}
+			waitMonitorDone(t, done)
 
-	events.waitFor(t, "stream_retry", 1)
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatalf("Stop() error = %v", err)
-	}
-	waitMonitorDone(t, done)
-
-	want := []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}
-	if got := events.names(); !slices.Equal(got, want) {
-		t.Fatalf("events = %v, want %v", got, want)
-	}
-	if m.current(stream.ID) != nil {
-		t.Fatal("retry monitor restarted the stream after Stop")
+			want := []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}
+			if got := events.names(); !slices.Equal(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+			if m.current(stream.ID) != nil {
+				t.Fatal("retry monitor restarted the stream after Stop")
+			}
+		})
 	}
 }
 
 func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
-	ffmpegPath := fakeLongRunningExecutable(t)
-	port := freeUDPPort(t)
-	m := NewManager(ffmpegPath)
-	events := recordStreamEvents(m)
-	stream := &types.Stream{
-		ID:      "listener-stop",
-		Enabled: true,
-		Mode:    types.StreamModeListener,
-		Host:    "127.0.0.1",
-		Port:    port,
-		Codec:   types.CodecMP3,
-	}
-	if started, err := m.Start(stream); err != nil || !started {
-		t.Fatalf("Start(listener) = %v, %v; want started", started, err)
-	}
-	m.mu.Lock()
-	m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
-	m.mu.Unlock()
+	for _, tc := range []struct {
+		name   string
+		codec  types.Codec
+		ffmpeg func(t *testing.T) string
+	}{
+		{"ffmpeg", types.CodecMP3, fakeLongRunningExecutable},
+		{"pcm", types.CodecPCM, func(*testing.T) string { return noFFmpeg }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			port := freeUDPPort(t)
+			m := NewManager(tc.ffmpeg(t))
+			events := recordStreamEvents(m)
+			stream := &types.Stream{
+				ID:      "listener-stop",
+				Enabled: true,
+				Mode:    types.StreamModeListener,
+				Host:    "127.0.0.1",
+				Port:    port,
+				Codec:   tc.codec,
+			}
+			if started, err := m.Start(stream); err != nil || !started {
+				t.Fatalf("Start(listener) = %v, %v; want started", started, err)
+			}
+			m.mu.Lock()
+			m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
+			m.mu.Unlock()
+			done := startMonitor(t, m, stream)
 
-	stopChan := make(chan struct{})
-	t.Cleanup(func() { close(stopChan) })
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		m.MonitorAndRetry(stream.ID, staticStreamContext{stream: stream}, stopChan)
-	}()
+			run := waitListenerRun(t, m, stream.ID, nil)
+			if err := run.result.Kill(); err != nil {
+				t.Fatalf("encoder Kill() error = %v", err)
+			}
+			events.waitFor(t, "stream_retry", 1)
+			if err := m.Stop(stream.ID); err != nil {
+				t.Fatalf("Stop(listener) error = %v", err)
+			}
+			waitMonitorDone(t, done)
 
-	run := waitListenerRun(t, m, stream.ID, nil)
-	if err := run.result.Kill(); err != nil {
-		t.Fatalf("encoder Kill() error = %v", err)
+			want := []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}
+			if got := events.names(); !slices.Equal(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+			if m.current(stream.ID) != nil {
+				t.Fatal("listener entry remains after Stop")
+			}
+			assertUDPPortAvailable(t, port)
+		})
 	}
-	events.waitFor(t, "stream_retry", 1)
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatalf("Stop(listener) error = %v", err)
-	}
-	waitMonitorDone(t, done)
-
-	want := []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}
-	if got := events.names(); !slices.Equal(got, want) {
-		t.Fatalf("events = %v, want %v", got, want)
-	}
-	if m.current(stream.ID) != nil {
-		t.Fatal("listener entry remains after Stop")
-	}
-	assertUDPPortAvailable(t, port)
 }

@@ -186,10 +186,9 @@ func (s *Stream) ModeOrDefault() StreamMode {
 }
 
 // RequiresFFmpegSRT reports whether the stream depends on FFmpeg's SRT output.
-// Caller-mode streams send SRT through FFmpeg; listener-mode streams serve SRT via the
-// gosrt fanout, so FFmpeg's SRT capability is irrelevant to them.
+// In-process and listener streams use gosrt for SRT.
 func (s *Stream) RequiresFFmpegSRT() bool {
-	return s.ModeOrDefault() != StreamModeListener
+	return s.ModeOrDefault() != StreamModeListener && !s.Codec.StreamsInProcess()
 }
 
 // ListenerBindHost returns the bind host for listener streams.
@@ -237,6 +236,11 @@ var codecPresets = map[Codec]codecPreset{
 	// SMPTE 302M is the only PCM-in-MPEG-TS encoder Liquidsoap can decode.
 	// FFmpeg marks s302m as experimental, so -strict -2 is required.
 	CodecPCM: {encoder: "s302m", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", extraArgs: []string{"-strict", "-2"}},
+}
+
+// StreamsInProcess reports whether this codec streams without FFmpeg; recordings may still use it.
+func (c Codec) StreamsInProcess() bool {
+	return c == CodecPCM
 }
 
 // Format returns the output format for this codec.

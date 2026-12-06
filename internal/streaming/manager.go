@@ -35,6 +35,22 @@ var (
 	encoderRunKillTimeout   = 2 * time.Second
 )
 
+// Implementations share the lifecycle semantics of [ffmpeg.StartResult].
+type encoderProcess interface {
+	WriteStdin(data []byte) (int, error)
+	CloseStdin()
+	Wait() error
+	WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error
+	EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func())
+	Cancel(cause error)
+	Context() context.Context
+	Stderr() string
+	Stdout() io.Reader
+	Kill() error
+}
+
+var _ encoderProcess = (*ffmpeg.StartResult)(nil)
+
 // StreamContext provides encoder state for monitoring and retry decisions.
 type StreamContext interface {
 	// Stream returns the stream configuration, or nil if removed.
@@ -61,7 +77,7 @@ type Manager struct {
 // Stream represents a managed SRT stream to a server.
 type Stream struct {
 	cancel     context.CancelCauseFunc // Stop owns cancellation, including a not-yet-published process.
-	result     *ffmpeg.StartResult
+	result     encoderProcess
 	state      types.ProcessState
 	mode       types.StreamMode // snapshot of the launch-time mode, already defaulted via ModeOrDefault
 	lastError  string
@@ -80,7 +96,7 @@ type Stream struct {
 }
 
 type encoderRun struct {
-	result     *ffmpeg.StartResult
+	result     encoderProcess
 	audioCh    chan []byte
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
@@ -308,11 +324,9 @@ func (m *Manager) claimStream(
 func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
 	retryCount, backoff := placeholder.retryCount, placeholder.backoff
 
-	args := BuildCallerArgs(stream)
+	slog.Info("starting stream", "stream_id", stream.ID, "host", stream.Host, "port", stream.Port, "codec", stream.Codec)
 
-	slog.Info("starting stream", "stream_id", stream.ID, "host", stream.Host, "port", stream.Port)
-
-	result, err := ffmpeg.StartProcessContext(ctx, m.ffmpegPath, args)
+	result, err := m.startCallerProcess(ctx, stream)
 	if err != nil {
 		m.mu.Lock()
 		if m.streams[stream.ID] == placeholder {
@@ -366,6 +380,28 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	}()
 
 	return s, nil
+}
+
+func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
+	if stream.Codec.StreamsInProcess() {
+		return asProcess(startPCMCaller(ctx, stream, callerSRTConfig(stream)))
+	}
+	return asProcess(ffmpeg.StartProcessContext(ctx, m.ffmpegPath, BuildCallerArgs(stream)))
+}
+
+func (m *Manager) startListenerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
+	if stream.Codec.StreamsInProcess() {
+		return asProcess(startPCMListenerEncoder(ctx))
+	}
+	return asProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildListenerPipeArgs(stream)))
+}
+
+// Return a nil interface on error, not an interface holding a typed nil.
+func asProcess[P encoderProcess](p P, err error) (encoderProcess, error) {
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
@@ -446,11 +482,9 @@ func (m *Manager) removePlaceholder(streamID string, placeholder *Stream) {
 func (m *Manager) startListenerEncoderRun(
 	ctx context.Context, streamID string, s *Stream, cfg *types.Stream,
 ) error {
-	args := BuildListenerPipeArgs(cfg)
+	slog.Info("starting listener encoder", "stream_id", streamID, "host", cfg.ListenerBindHost(), "port", cfg.Port, "codec", cfg.Codec)
 
-	slog.Info("starting listener encoder", "stream_id", streamID, "host", cfg.ListenerBindHost(), "port", cfg.Port)
-
-	result, err := ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, args)
+	result, err := m.startListenerProcess(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -959,7 +993,7 @@ func classifyStreamExit(
 	return streamExitNormalStop
 }
 
-func resolveExitError(result *ffmpeg.StartResult, err error) string {
+func resolveExitError(result encoderProcess, err error) string {
 	if err == nil {
 		return ""
 	}
@@ -974,7 +1008,7 @@ func resolveExitError(result *ffmpeg.StartResult, err error) string {
 // handleStreamExit logs the exit of a caller process and updates retry state.
 // Intentional stops are reported by Stop.
 func (m *Manager) handleStreamExit(
-	streamID string, result *ffmpeg.StartResult, backoff *util.Backoff, mode types.StreamMode,
+	streamID string, result encoderProcess, backoff *util.Backoff, mode types.StreamMode,
 	err error, runDuration time.Duration,
 ) {
 	cause := context.Cause(result.Context())
