@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -224,6 +226,25 @@ func (h *countingLog) Handle(ctx context.Context, record slog.Record) error {
 	return h.Handler.Handle(ctx, record)
 }
 
+// silenceLog adds up the frames of the recorder's logged silence fills.
+type silenceLog struct {
+	slog.Handler
+	frames atomic.Int64
+}
+
+//nolint:gocritic // slog.Handler requires the record to be passed by value.
+func (h *silenceLog) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "filled an input gap with silence" {
+		record.Attrs(func(a slog.Attr) bool {
+			if a.Key == "duration" {
+				h.frames.Add(int64(math.Round(a.Value.Duration().Seconds() * audio.SampleRate)))
+			}
+			return true
+		})
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
 func TestBackgroundRestartRequestsCollapseIntoOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
@@ -356,17 +377,21 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 		return !slices.ContainsFunc(fed, func(pcm []byte) bool { return !bytes.Contains(data, pcm) })
 	}
 	if codec == types.CodecPCM {
-		// A pause past the recorder's silence gap fills silence, after which no
-		// exact file exists; the writer logs that fill before the next PCM.
-		fills := &countingLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "filled an input gap with silence"}
+		// A pause past the recorder's silence gap fills silence. The writer logs
+		// the fill when PCM returns, before that PCM reaches the file, so the
+		// expected stream gets the same zeros in front of the chunk that ended it.
+		fills := &silenceLog{Handler: slog.NewTextHandler(io.Discard, nil)}
 		previous := slog.Default()
 		slog.SetDefault(slog.New(fills))
 		t.Cleanup(func() { slog.SetDefault(previous) })
+		var before []int // silent frames ahead of each fed chunk
 		holds = func(data []byte, fed [][]byte) bool {
-			if fills.count.Load() > 0 {
-				t.Skip("a slow restart let the recorder fill silence")
+			before = append(before, make([]int, len(fed)-len(before))...)
+			before[len(fed)-1] += int(fills.frames.Swap(0))
+			var pcm []byte
+			for i, chunk := range fed {
+				pcm = append(append(pcm, make([]byte, before[i]*audio.Channels*2)...), chunk...)
 			}
-			pcm := bytes.Join(fed, nil)
 			return bytes.Equal(data, pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes]))
 		}
 	} else {
