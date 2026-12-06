@@ -131,7 +131,7 @@ if [ "$KEEP_CONFIG" != "y" ]; then
   # Timezone with validation (retry loop)
   while true; do
     prompt_user "TIMEZONE" "Europe/Amsterdam" "Enter your timezone (e.g. Europe/Amsterdam, Europe/London, Europe/Berlin)" "str"
-    if timedatectl list-timezones | grep -Fqx -- "$TIMEZONE"; then
+    if grep -Fqx -- "$TIMEZONE" < <(timedatectl list-timezones); then
       break
     fi
     echo -e "${RED}Invalid timezone '${TIMEZONE}'. Use 'timedatectl list-timezones' to see valid options.${NC}"
@@ -217,7 +217,7 @@ if [ "$DO_UPDATES" == "y" ]; then
   apt_update --silent
 fi
 
-# Install dependencies (including jq for config generation)
+# Install dependencies; alsa-utils provides alsamixer and restores mixer settings at boot
 echo -e "${BLUE}►► Installing FFmpeg, alsa-utils, and jq...${NC}"
 apt_install --silent ffmpeg alsa-utils jq
 
@@ -228,7 +228,7 @@ if ! id -u encoder &>/dev/null; then
   echo -e "${GREEN}✓ User 'encoder' created with audio group membership${NC}"
 else
   # Ensure existing user is in audio group
-  if ! groups encoder | grep -q '\baudio\b'; then
+  if ! grep -qw audio <<< "$(groups encoder)"; then
     usermod -aG audio encoder
     echo -e "${GREEN}✓ Added 'encoder' user to audio group${NC}"
   fi

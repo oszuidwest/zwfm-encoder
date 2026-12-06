@@ -851,22 +851,13 @@ func (e *Encoder) runSourceLoop(stopChan <-chan struct{}, done chan<- struct{}) 
 		}
 		e.lastError = errMsg
 		e.retryCount++
-		newlyLost := e.inputLostAt.IsZero()
-		if newlyLost {
-			e.inputLostAt = time.Now()
-		}
 		e.state = types.StateStarting
 		attempt := e.retryCount
 		retryDelay := e.backoff.Next()
 		e.mu.Unlock()
 
 		slog.Warn("audio input failed, reopening", "error", errMsg, "delay", retryDelay, "attempt", attempt)
-		if newlyLost {
-			e.alertOrchestrator.HandleInputLost(notify.InputData{
-				Input: e.config.AudioInput(),
-				Error: errMsg,
-			})
-		}
+		e.noteInputLost(errMsg)
 
 		select {
 		case <-stopChan:
@@ -945,6 +936,8 @@ func (e *Encoder) superviseSource(runID uint64, src source, cancel context.Cance
 			stallErr = fmt.Errorf("no audio from input for %s", e.inputStallTimeout)
 		}
 		if stallErr != nil {
+			// Alert now: a source stuck in a driver call may never exit.
+			e.noteInputLost(stallErr.Error())
 			cancel()
 			// The exit error of a capture process often names the device problem.
 			if err := <-exited; err != nil {
@@ -957,6 +950,20 @@ func (e *Encoder) superviseSource(runID uint64, src source, cancel context.Cance
 			confirmed = true
 			e.confirmInput(runID, steadySince)
 		}
+	}
+}
+
+// noteInputLost starts an outage and sends its one input_lost alert, unless
+// one is already open or the encoder is stopping.
+func (e *Encoder) noteInputLost(errMsg string) {
+	e.mu.Lock()
+	newlyLost := e.inputLostAt.IsZero() && !e.isStopping()
+	if newlyLost {
+		e.inputLostAt = time.Now()
+	}
+	e.mu.Unlock()
+	if newlyLost {
+		e.alertOrchestrator.HandleInputLost(notify.InputData{Input: e.config.AudioInput(), Error: errMsg})
 	}
 }
 

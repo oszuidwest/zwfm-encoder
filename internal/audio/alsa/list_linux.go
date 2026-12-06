@@ -1,0 +1,156 @@
+//go:build linux
+
+package alsa
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
+	"golang.org/x/sys/unix"
+)
+
+var devDir = "/dev/snd"
+
+type card struct {
+	index int
+	f     *os.File
+	info  ctlCardInfo
+}
+
+func openCard(index int) (*card, error) {
+	f, err := os.OpenFile(filepath.Join(devDir, fmt.Sprintf("controlC%d", index)), os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: an ALSA device node by number
+	if err != nil {
+		return nil, err
+	}
+	c := &card{index: index, f: f}
+	if err := control(c.f, ioctlCtlCardInfo, &c.info); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("read card %d info: %w", index, err)
+	}
+	return c, nil
+}
+
+func (c *card) close() { _ = c.f.Close() }
+
+func (c *card) id() string   { return cString(c.info.id[:]) }
+func (c *card) name() string { return cString(c.info.name[:]) }
+
+func (c *card) captureInfo(device int) (pcmInfo, bool, error) {
+	info := pcmInfo{device: uint32(device), stream: pcmStreamCapture} //nolint:gosec // G115: a kernel device number
+	err := control(c.f, ioctlCtlPCMInfo, &info)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENXIO) {
+		return pcmInfo{}, false, nil
+	}
+	return info, err == nil, err
+}
+
+func (c *card) pcmDevices() ([]int, error) {
+	var devices []int
+	next := int32(-1)
+	for {
+		if err := control(c.f, ioctlCtlPCMNextDev, &next); err != nil {
+			return devices, err
+		}
+		if next < 0 {
+			return devices, nil
+		}
+		devices = append(devices, int(next))
+	}
+}
+
+func cardIndexes() ([]int, error) {
+	paths, err := filepath.Glob(filepath.Join(devDir, "controlC*"))
+	if err != nil {
+		return nil, err
+	}
+	var indexes []int
+	for _, p := range paths {
+		if n, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(p), "controlC")); err == nil && n >= 0 {
+			indexes = append(indexes, n)
+		}
+	}
+	slices.Sort(indexes)
+	return indexes, nil
+}
+
+// findCard matches card IDs exactly, as snd_card_get_index does.
+func findCard(name string) (*card, error) {
+	if n, err := strconv.Atoi(name); err == nil {
+		if n < 0 {
+			return nil, fmt.Errorf("invalid ALSA card %q", name)
+		}
+		c, err := openCard(n)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("ALSA card %d not found", n)
+		}
+		return c, err
+	}
+	indexes, err := cardIndexes()
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
+	for _, n := range indexes {
+		c, err := openCard(n)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if c.id() == name {
+			return c, nil
+		}
+		c.close()
+	}
+	return nil, errors.Join(append([]error{fmt.Errorf("ALSA card %q not found", name)}, errs...)...)
+}
+
+// Devices lists every capture PCM of every card it can read, and why it
+// could not read the others.
+func Devices() ([]capture.Device, error) {
+	indexes, err := cardIndexes()
+	if err != nil {
+		return nil, err
+	}
+	var devices []capture.Device
+	var errs []error
+	for _, n := range indexes {
+		c, err := openCard(n)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		devices = append(devices, c.captureDevices(&errs)...)
+		c.close()
+	}
+	return devices, errors.Join(errs...)
+}
+
+func (c *card) captureDevices(errs *[]error) []capture.Device {
+	pcms, err := c.pcmDevices()
+	if err != nil {
+		*errs = append(*errs, fmt.Errorf("list PCM devices of card %d: %w", c.index, err))
+	}
+	var devices []capture.Device
+	for _, dev := range pcms {
+		info, ok, err := c.captureInfo(dev)
+		if err != nil {
+			*errs = append(*errs, fmt.Errorf("read card %d device %d: %w", c.index, dev, err))
+		}
+		if !ok {
+			continue
+		}
+		name := c.name()
+		if dev != 0 {
+			name += ": " + cString(info.name[:])
+		}
+		devices = append(devices, capture.Device{ID: deviceID(c.id(), dev), Name: name})
+	}
+	return devices
+}

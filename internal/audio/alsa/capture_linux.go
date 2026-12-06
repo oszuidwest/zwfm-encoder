@@ -1,0 +1,396 @@
+//go:build linux
+
+package alsa
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	outFrameBytes = 4 // s16le stereo
+	targetPeriod  = capture.SampleRate / 50
+	targetBuffer  = capture.SampleRate / 2
+	resumeRetry   = 100 * time.Millisecond
+
+	maxChannels    = 64
+	maxPeriodBytes = 16 << 20
+	maxBuffer      = 10 * capture.SampleRate
+)
+
+// Open starts capture from name. Cancelling ctx releases the device, unless
+// the driver blocks inside the kernel.
+func Open(ctx context.Context, name string) (capture.Source, error) {
+	addr, err := parseDevice(name)
+	if err != nil {
+		return nil, err
+	}
+	p, err := openPCM(ctx, addr)
+	if err != nil {
+		return nil, fmt.Errorf("open ALSA device %q: %w", name, err)
+	}
+	slog.Info("ALSA capture opened", "device", name, "format", p.conv.String(),
+		"msbits", p.msbits, "period_frames", p.period, "buffer_frames", p.buffer)
+	return start(ctx, p), nil
+}
+
+func start(ctx context.Context, p *pcm) *capture.Queue {
+	p.ctx = ctx
+	q := capture.NewQueue()
+	go capture.Pump(ctx, q, p)
+	return q
+}
+
+type pcm struct {
+	ctx      context.Context // ends recovery
+	f        *os.File
+	rc       syscall.RawConn
+	conv     converter
+	msbits   uint32
+	period   int    // frames
+	buffer   int    // frames
+	raw      []byte // one period as read; nil until START
+	overruns int
+	xfer     func(fd uintptr, raw []byte) (frames int, err error)
+	cmd      func(request uintptr) error
+	hw       func(request uintptr, hw *hwParams) error // HW_REFINE or HW_PARAMS
+	sw       func(sw *swParams) error
+}
+
+func openPCM(ctx context.Context, addr pcmAddress) (*pcm, error) {
+	if addr.subdevice >= 0 {
+		// The kernel applies PREFER_SUBDEVICE to PCM opens by the thread
+		// that opened the control device.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+	}
+	c, err := findCard(addr.card)
+	if err != nil {
+		return nil, err
+	}
+	defer c.close()
+	if addr.subdevice >= 0 {
+		sub := int32(addr.subdevice) //nolint:gosec // G115: parseNumber bounds it
+		if err := control(c.f, ioctlCtlPreferSubdv, &sub); err != nil {
+			return nil, fmt.Errorf("select subdevice %d: %w", addr.subdevice, err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	path := filepath.Join(devDir, fmt.Sprintf("pcmC%dD%dc", c.index, addr.device))
+	// Without O_NONBLOCK, opening a busy PCM waits for it to be free.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: an ALSA device node by number
+	switch {
+	case errors.Is(err, unix.EBUSY):
+		return nil, fmt.Errorf("%s is in use by another program", path)
+	case errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("card %q has no capture device %d", c.id(), addr.device)
+	case errors.Is(err, os.ErrPermission):
+		return nil, fmt.Errorf("no permission to open %s; add the user to the audio group: %w", path, err)
+	case err != nil:
+		return nil, err
+	}
+	p, err := newPCM(f)
+	if err == nil && addr.subdevice >= 0 {
+		err = p.checkSubdevice(addr.subdevice)
+	}
+	if err == nil {
+		err = p.configure(ctx)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+// newPCM requires a pollable file so a read deadline can interrupt capture.
+func newPCM(f *os.File) (*pcm, error) {
+	if err := f.SetReadDeadline(time.Time{}); err != nil {
+		return nil, fmt.Errorf("device cannot be polled: %w", err)
+	}
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	p := &pcm{f: f, rc: rc}
+	p.xfer = p.readFrames
+	p.cmd = func(request uintptr) error { return control[byte](f, request, nil) }
+	p.hw = func(request uintptr, hw *hwParams) error { return control(f, request, hw) }
+	p.sw = func(sw *swParams) error { return control(f, ioctlSWParams, sw) }
+	return p, nil
+}
+
+func (p *pcm) checkSubdevice(want int) error {
+	var info pcmInfo
+	if err := control(p.f, ioctlPCMInfo, &info); err != nil {
+		return fmt.Errorf("read PCM info: %w", err)
+	}
+	if int(info.subdevice) != want {
+		return fmt.Errorf("subdevice %d is in use (got %d)", want, info.subdevice)
+	}
+	return nil
+}
+
+func (p *pcm) refine(hw *hwParams) (bool, error) {
+	hw.rmask = ^uint32(0)
+	err := p.hw(ioctlHWRefine, hw)
+	if errors.Is(err, unix.EINVAL) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (p *pcm) configure(ctx context.Context) error {
+	var base hwParams
+	base.any()
+	base.setMask(hwParamAccess, pcmAccessRWInterleaved)
+	base.setMask(hwParamSubformat, pcmSubformatStd)
+	if ok, err := p.refine(&base); !ok {
+		return errors.Join(errors.New("device does not support interleaved read access"), err)
+	}
+	rates := *base.interval(hwParamRate)
+	withRate := base
+	withRate.setInteger(hwParamRate, capture.SampleRate)
+	if ok, err := p.refine(&withRate); !ok {
+		return errors.Join(fmt.Errorf("device does not support %d Hz (it offers %d-%d Hz)",
+			capture.SampleRate, rates.lowest(), rates.highest()), err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := p.setHardware(&withRate); err != nil {
+		return err
+	}
+
+	sw := swParams{
+		periodStep:     1,
+		availMin:       uint(p.period), //nolint:gosec // G115: checkParams bounds it
+		startThreshold: 1,              // pump starts the stream itself
+		stopThreshold:  uint(p.buffer), //nolint:gosec // G115: checkParams bounds it
+	}
+	if err := p.sw(&sw); err != nil {
+		return fmt.Errorf("set software parameters: %w", err)
+	}
+	if err := p.cmd(ioctlPrepare); err != nil {
+		return fmt.Errorf("prepare capture: %w", err)
+	}
+	return nil
+}
+
+// setHardware starts every channel and format try from withRate: a refined
+// range does not promise that every value in it combines.
+func (p *pcm) setHardware(withRate *hwParams) error {
+	counts := *withRate.interval(hwParamChannels)
+	candidates := []uint32{2, 1}
+	for n := max(counts.lowest(), 3); n <= min(counts.highest(), maxChannels); n++ {
+		candidates = append(candidates, n)
+	}
+	for _, channels := range candidates {
+		if !counts.contains(channels) {
+			continue
+		}
+		for _, format := range captureFormats {
+			if !withRate.hasFormat(format.alsa) {
+				continue
+			}
+			hw := *withRate
+			hw.setInteger(hwParamChannels, channels)
+			hw.setMask(hwParamFormat, format.alsa)
+			if ok, err := p.refine(&hw); err != nil {
+				return fmt.Errorf("refine %d channels %s: %w", channels, format.name, err)
+			} else if !ok {
+				continue
+			}
+			if err := p.pickBuffer(&hw); err != nil {
+				return err
+			}
+			hw.rmask = ^uint32(0)
+			err := p.hw(ioctlHWParams, &hw)
+			if errors.Is(err, unix.EINVAL) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("set hardware parameters: %w", err)
+			}
+			return p.checkParams(&hw, converter{format: format, channels: int(channels)})
+		}
+	}
+	return fmt.Errorf("device offers none of S16_LE, S32_LE, S24_LE, S24_3LE with 1-%d channels at %d Hz (it offers %d-%d channels)",
+		maxChannels, capture.SampleRate, counts.lowest(), counts.highest())
+}
+
+// pickBuffer is best effort: HW_PARAMS chooses the smallest period time left,
+// then the largest buffer for it.
+func (p *pcm) pickBuffer(hw *hwParams) error {
+	sizes := *hw.interval(hwParamPeriodSize)
+	try := *hw
+	if sizes.highest() >= targetPeriod {
+		try.setRange(hwParamPeriodSize, max(targetPeriod, sizes.lowest()), sizes.highest())
+	} else {
+		try.setInteger(hwParamPeriodSize, sizes.highest())
+	}
+	if ok, err := p.refine(&try); err != nil {
+		return err
+	} else if ok {
+		*hw = try
+	}
+	// The kernel picks the largest buffer left, so cap it at the target, or at
+	// the device's minimum when that is larger.
+	buffers := *hw.interval(hwParamBufferSize)
+	try = *hw
+	try.setRange(hwParamBufferSize, buffers.lowest(), min(buffers.highest(), max(targetBuffer, buffers.lowest())))
+	if ok, err := p.refine(&try); err != nil {
+		return err
+	} else if ok {
+		*hw = try
+	}
+	return nil
+}
+
+func (p *pcm) checkParams(hw *hwParams, conv converter) error {
+	single := func(param int) (uint32, bool) {
+		iv := hw.interval(param)
+		return iv.lowest(), iv.flags&intervalEmpty == 0 && iv.lowest() == iv.highest()
+	}
+	rate, okRate := single(hwParamRate)
+	if !okRate || rate != capture.SampleRate || (hw.rateDen != 0 && uint64(hw.rateNum) != capture.SampleRate*uint64(hw.rateDen)) {
+		return fmt.Errorf("device chose %d Hz (%d/%d), not %d Hz", rate, hw.rateNum, hw.rateDen, capture.SampleRate)
+	}
+	channels, okChannels := single(hwParamChannels)
+	if !okChannels || channels != uint32(conv.channels) { //nolint:gosec // G115: at most maxChannels
+		return fmt.Errorf("device chose %d channels, not %d", channels, conv.channels)
+	}
+	var want hwParams
+	want.setMask(hwParamFormat, conv.format.alsa)
+	if hw.masks[hwParamFormat] != want.masks[hwParamFormat] {
+		return fmt.Errorf("device did not settle on format %s", conv.format.name)
+	}
+	period, okPeriod := single(hwParamPeriodSize)
+	buffer, okBuffer := single(hwParamBufferSize)
+	if !okPeriod || !okBuffer || period == 0 || buffer < period || buffer > maxBuffer ||
+		uint64(period)*uint64(conv.frameBytes()) > maxPeriodBytes { //nolint:gosec // G115: frameBytes is positive
+		return fmt.Errorf("device chose period %d and buffer %d frames", period, buffer)
+	}
+	p.conv, p.msbits, p.period, p.buffer = conv, hw.msbits, int(period), int(buffer)
+	return nil
+}
+
+// Next returns one converted period, starting the stream on the first call
+// and recovering from overruns and suspends on the way.
+func (p *pcm) Next() ([]byte, error) {
+	frameBytes := p.conv.frameBytes()
+	if p.raw == nil {
+		if err := p.cmd(ioctlStart); err != nil {
+			return nil, fmt.Errorf("start capture: %w", err)
+		}
+		p.raw = make([]byte, p.period*frameBytes)
+	}
+	chunk := make([]byte, 0, p.period*outFrameBytes)
+	for len(chunk) < cap(chunk) {
+		want := p.period - len(chunk)/outFrameBytes
+		frames, err := p.read(p.raw[:want*frameBytes])
+		if err == nil && (frames <= 0 || frames > want) {
+			err = fmt.Errorf("device returned %d frames for %d", frames, want)
+		}
+		if err == nil {
+			chunk = p.conv.convert(chunk, p.raw[:frames*frameBytes])
+		} else if p.ctx.Err() != nil {
+			return nil, err
+		} else if err := p.recover(err); err != nil {
+			return nil, err
+		}
+	}
+	return chunk, nil
+}
+
+func (p *pcm) readFrames(fd uintptr, raw []byte) (int, error) {
+	var pin runtime.Pinner
+	pin.Pin(&raw[0]) // the kernel writes here through a pointer inside x
+	defer pin.Unpin()
+	x := xferi{buf: unsafe.Pointer(&raw[0]), frames: uint(len(raw) / p.conv.frameBytes())} //nolint:gosec // G103, G115: the uapi buffer pointer; a positive count
+	if err := ioctlArg(fd, ioctlReadIFrames, &x); err != nil {
+		return 0, err
+	}
+	return x.result, nil
+}
+
+func (p *pcm) read(raw []byte) (int, error) {
+	var frames int
+	var opErr error
+	err := p.rc.Read(func(fd uintptr) bool {
+		frames, opErr = p.xfer(fd, raw)
+		return !errors.Is(opErr, unix.EAGAIN)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return frames, opErr
+}
+
+func (p *pcm) recover(err error) error {
+	switch {
+	case errors.Is(err, unix.EPIPE):
+		p.overruns++
+		if p.overruns == 1 || p.overruns%100 == 0 {
+			slog.Warn("ALSA capture overrun, audio was lost", "overruns", p.overruns)
+		}
+	case errors.Is(err, unix.ESTRPIPE):
+		slog.Warn("ALSA capture device suspended, resuming")
+		// A resumed stream is running again; only a failed resume needs START.
+		if p.resume() == nil {
+			return nil
+		}
+	case errors.Is(err, unix.ENODEV), errors.Is(err, unix.ENXIO):
+		return fmt.Errorf("capture device disconnected: %w", err)
+	default:
+		return fmt.Errorf("read capture: %w", err)
+	}
+	if err := p.ctx.Err(); err != nil {
+		return err
+	}
+	if err := p.cmd(ioctlPrepare); err != nil {
+		return fmt.Errorf("recover capture: prepare: %w", err)
+	}
+	if err := p.cmd(ioctlStart); err != nil {
+		return fmt.Errorf("recover capture: start: %w", err)
+	}
+	return nil
+}
+
+func (p *pcm) resume() error {
+	for {
+		err := p.cmd(ioctlResume)
+		if !errors.Is(err, unix.EAGAIN) {
+			return err
+		}
+		select {
+		case <-p.ctx.Done():
+			return p.ctx.Err()
+		case <-time.After(resumeRetry):
+		}
+	}
+}
+
+// Wake fails a pending or later read.
+func (p *pcm) Wake() {
+	_ = p.f.SetReadDeadline(time.Unix(1, 0))
+}
+
+// Close releases the PCM; the kernel drops the stream on close.
+func (p *pcm) Close() {
+	_ = p.f.Close()
+}

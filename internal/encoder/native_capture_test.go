@@ -363,3 +363,26 @@ func TestOpenNativeReportsACancel(t *testing.T) {
 		t.Fatalf("openNative() error = %v, want context.Canceled", err)
 	}
 }
+
+func TestNativeCaptureStallAlertsBeforeTheSourceExits(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	opener := &captureOpener{open: func(_ context.Context, _ int) (*fakeCapture, error) {
+		c := &fakeCapture{Queue: capture.NewQueue(), done: make(chan struct{})}
+		// Ignores cancel like a driver call that does not return.
+		go func() { c.feed(3); <-release; c.end(nil) }()
+		return c, nil
+	}}
+	e, logPath := newNativeCaptureTestEncoder(t, opener)
+	e.inputStallTimeout = 300 * time.Millisecond
+
+	if err := e.Start(); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	waitForCondition(t, 10*time.Second, "input_lost while the source is stuck", func() bool {
+		return countEvents(t, e, logPath, eventlog.InputLost) == 1
+	})
+	if c := opener.opened(); len(c) != 1 || c[0].ended() {
+		t.Fatalf("opened %d captures; want the stuck one still running", len(c))
+	}
+}

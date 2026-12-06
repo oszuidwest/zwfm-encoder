@@ -22,7 +22,7 @@ linters:
     forbidigo:
       forbid:
         - pattern: ^exec\.(Command|CommandContext)$
-          msg: use util.Command / util.CommandContext so Windows GUI builds never flash console windows
+          msg: use util.CommandContext so Windows GUI builds never flash console windows
     gocritic:
       enabled-tags:
         - diagnostic
