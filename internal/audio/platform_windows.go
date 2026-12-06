@@ -3,44 +3,39 @@
 package audio
 
 import (
-	"regexp"
-	"strings"
+	"context"
+	"log/slog"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/wasapi"
 )
 
 func getPlatformConfig() CaptureConfig {
 	return CaptureConfig{
-		Command:       "ffmpeg",
-		DefaultDevice: "", // Auto-detect, no safe default on Windows
-		UsesFFmpeg:    true,
-		BuildArgs:     buildWindowsArgs,
+		DefaultDevice: wasapi.DefaultDevice, // follows the Windows default input
+		Open:          openWASAPI,
 	}
 }
 
-func buildWindowsArgs(device string) []string {
-	return buildFFmpegCaptureArgs("dshow", device)
+// openWASAPI captures from a WASAPI endpoint ID, the default input, or the
+// endpoint a legacy "audio=<name>" DirectShow device refers to.
+func openWASAPI(ctx context.Context, device string) (Source, error) {
+	c, err := wasapi.Open(ctx, device, SampleRate, Channels)
+	if err != nil {
+		return nil, err // not a typed nil in the interface
+	}
+	return c, nil
 }
 
-// windowsDevicePattern matches lines like: [dshow @ addr] "Device Name" (audio).
-var windowsDevicePattern = regexp.MustCompile(`\[dshow[^\]]*\]\s*"([^"]+)"\s*\(audio\)`)
-
-// Devices lists DirectShow audio inputs without using the device cache.
+// Devices lists active WASAPI capture endpoints, the default input first.
 func (cfg *CaptureConfig) Devices() []Device {
-	return parseDeviceList(DeviceListConfig{
-		Command: []string{cfg.Command, "-hide_banner", "-f", "dshow", "-list_devices", "true", "-i", "dummy"},
-		// Match "(audio)" lines: FFmpeg's section headers vary by version.
-		AudioStartMarker: "",
-		AudioStopMarker:  "",
-		DevicePattern:    windowsDevicePattern,
-		ParseDevice: func(matches []string) *Device {
-			if len(matches) < 2 {
-				return nil
-			}
-			name := strings.TrimSpace(matches[1])
-			return &Device{
-				ID:   "audio=" + name,
-				Name: name,
-			}
-		},
-		FallbackDevices: nil,
-	})
+	devices, err := wasapi.Devices()
+	if err != nil {
+		slog.Error("failed to list audio devices", "error", err)
+		return nil
+	}
+	list := make([]Device, len(devices))
+	for i, d := range devices {
+		list[i] = Device{ID: d.ID, Name: d.Name}
+	}
+	return list
 }
