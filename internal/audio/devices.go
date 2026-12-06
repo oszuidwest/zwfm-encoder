@@ -24,6 +24,8 @@ var (
 	// listing is the list in progress, so a platform call that hangs strands
 	// one goroutine instead of one per request.
 	listing *flight
+	// flights counts the lists started, to order them against refreshes.
+	flights uint64
 	// listFFmpegPath is the resolved FFmpeg binary, so the list runs the same
 	// binary as capture instead of the first ffmpeg on PATH.
 	listFFmpegPath string
@@ -53,7 +55,7 @@ func RefreshDevices() ([]Device, error) { return devices(true) }
 
 // flight is one platform list; devices is set before done closes.
 type flight struct {
-	started time.Time
+	seq     uint64
 	done    chan struct{}
 	devices []Device
 }
@@ -62,15 +64,17 @@ type flight struct {
 // started after it was asked for, so a list that was already running cannot
 // approve a device that has since gone.
 func devices(refresh bool) ([]Device, error) {
-	asked, timeout := time.Now(), time.After(listTimeout)
+	timeout := time.After(listTimeout)
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
+	asked := flights
 	if !refresh && devicesCached != nil && time.Since(devicesCachedAt) < devicesCacheTTL {
 		return devicesCached, nil
 	}
 	for {
 		if listing == nil {
-			listing = &flight{started: time.Now(), done: make(chan struct{})}
+			flights++
+			listing = &flight{seq: flights, done: make(chan struct{})}
 			go list(listing, listFFmpegPath)
 		}
 		f := listing
@@ -78,7 +82,7 @@ func devices(refresh bool) ([]Device, error) {
 		select {
 		case <-f.done:
 			devicesMu.Lock()
-			if !refresh || !f.started.Before(asked) {
+			if !refresh || f.seq > asked {
 				return f.devices, nil
 			}
 		case <-timeout:
