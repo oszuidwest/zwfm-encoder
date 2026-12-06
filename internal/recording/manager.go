@@ -29,7 +29,7 @@ type UploadBacklog struct {
 // Manager coordinates multiple GenericRecorders.
 type Manager struct {
 	mu          sync.RWMutex
-	lifecycleMu sync.Mutex // Serializes Start/Stop without blocking status throughout teardown.
+	lifecycleMu sync.Mutex // Serializes Start/Stop; never held while a stop waits for finalization.
 
 	recorders          map[string]*GenericRecorder
 	removing           map[string]struct{}                // IDs whose removed recorder is still stopping.
@@ -362,9 +362,17 @@ func (m *Manager) Start() error {
 	return nil
 }
 
-// Stop stops all recorders and background schedulers. Recorders refuse
-// starts until the next Start.
+// Stop stops all recorders and background schedulers and waits for their
+// recordings to be finalized. Recorders refuse starts until the next Start.
 func (m *Manager) Stop() error {
+	return m.BeginStop()()
+}
+
+// BeginStop stops all recorders and background schedulers, and returns a
+// function that waits for their recordings to be finalized. That wait holds
+// no lock, so a finalization hung on its storage does not keep a later Start
+// from restarting the other recorders; the hung one restarts once it returns.
+func (m *Manager) BeginStop() (wait func() error) {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
 	m.mu.Lock()
@@ -380,12 +388,13 @@ func (m *Manager) Stop() error {
 	for _, recorder := range recorders {
 		stopped = append(stopped, recorder.deactivate())
 	}
-	for _, done := range stopped {
-		<-done
+	return func() error {
+		for _, done := range stopped {
+			<-done
+		}
+		slog.Info("recording manager stopped")
+		return nil
 	}
-
-	slog.Info("recording manager stopped")
-	return nil
 }
 
 // WriteAudioShared queues one immutable chunk for every recording recorder,
