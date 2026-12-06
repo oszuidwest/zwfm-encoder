@@ -162,7 +162,7 @@ func startFakeCaller(t *testing.T, codec types.Codec, dial dialFunc) (*srtCaller
 	t.Helper()
 	var enc *fakeEncoder
 	c, err := startSRTCaller(context.Background(), &types.Stream{Host: "127.0.0.1", Port: 9000, Codec: codec}, dial,
-		func(ctx context.Context) (encoderProcess, error) {
+		func(ctx context.Context) (ffmpeg.Process, error) {
 			enc = startFakeEncoder(ctx, "[aost] warning from the encoder")
 			return enc, nil
 		})
@@ -401,8 +401,8 @@ func TestSRTCallerLoopback(t *testing.T) {
 		conn, err := dialSRT(stream, cfg)(ctx)
 		return readingConn{conn, reading}, err
 	}
-	c, err := startSRTCaller(context.Background(), stream, dial, func(ctx context.Context) (encoderProcess, error) {
-		return asProcess(pcmts.StartEncoder(ctx, nil))
+	c, err := startSRTCaller(context.Background(), stream, dial, func(ctx context.Context) (ffmpeg.Process, error) {
+		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil))
 	})
 	if err != nil {
 		t.Fatal(err)

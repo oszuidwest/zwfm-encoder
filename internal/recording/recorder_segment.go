@@ -76,7 +76,7 @@ type segment struct {
 	file   string
 	lock   *sync.Mutex // The preparation lock of the file's directory.
 	output *recordingOutput
-	result encoder
+	result ffmpeg.Process
 
 	// Set when the loop takes the segment on.
 	audioCh    chan []byte
@@ -134,7 +134,7 @@ func (r *GenericRecorder) openSegment(job *prepareJob) (*segment, string, error)
 		return nil, "", err
 	}
 	file := output.file.Name()
-	var result encoder
+	var result ffmpeg.Process
 	err = errRecorderClosed
 	select {
 	case <-r.exited: // Removed while the reservation hung: start nothing.
@@ -173,31 +173,16 @@ func (r *GenericRecorder) reserveOutput(job *prepareJob) (*recordingOutput, erro
 	return output, err
 }
 
-// encoder is the FFmpeg process or in-process PCM encoder a segment writes to.
-type encoder interface {
-	WriteStdin(data []byte) (int, error)
-	CloseStdin()
-	Cancel(cause error)
-	Context() context.Context
-	Wait() error
-	WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error
-	Stderr() string
-}
-
 // pcmRecordingSink lets tests fail or hold PCM file writes.
 var pcmRecordingSink = func(f *os.File) io.Writer { return f }
 
 // startEncoder writes PCM through the reserved descriptor, which
 // recordingOutput closes after Wait; FFmpeg reopens the path.
-func (r *GenericRecorder) startEncoder(cfg *types.Recorder, file *os.File) (encoder, error) {
+func (r *GenericRecorder) startEncoder(cfg *types.Recorder, file *os.File) (ffmpeg.Process, error) {
 	if cfg.Codec.EncodesInProcess() {
-		return pcmts.StartEncoder(context.Background(), pcmRecordingSink(file)), nil
+		return ffmpeg.AsProcess(pcmts.StartEncoder(context.Background(), pcmRecordingSink(file)))
 	}
-	result, err := ffmpeg.StartProcess(r.ffmpegPath, encoderArgs(cfg, file.Name()))
-	if err != nil {
-		return nil, err // not a typed nil
-	}
-	return result, nil
+	return ffmpeg.AsProcess(ffmpeg.StartProcess(r.ffmpegPath, encoderArgs(cfg, file.Name())))
 }
 
 func encoderArgs(cfg *types.Recorder, path string) []string {
@@ -556,7 +541,7 @@ func (r *GenericRecorder) finishOutput(seg *segment, cause error) error {
 }
 
 // drainProcess waits for the encoder, escalating on timeout.
-func (r *GenericRecorder) drainProcess(result encoder) error {
+func (r *GenericRecorder) drainProcess(result ffmpeg.Process) error {
 	err := ffmpeg.WaitEscalating(result, processStopTimeout, processKillTimeout,
 		func() {
 			slog.Warn("recorder encoder did not stop in time, signalling it", "id", r.id)
