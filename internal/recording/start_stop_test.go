@@ -112,36 +112,6 @@ func TestFailedHourlyRecorderRetriesAtNextHour(t *testing.T) {
 	}
 }
 
-func TestManagerStartWaitsForPreviousStop(t *testing.T) {
-	cfg := localOnDemandRecorder(t, "retiring")
-	cfg.RecordingMode = types.RecordingHourly
-	m, r := startedTestManager(t, cfg)
-	waitForRecorderState(t, r, types.ProcessRunning)
-	release := holdTeardown(t, r) // A previous file is still being finalized during Stop.
-	stopped := make(chan error, 1)
-	go func() { stopped <- m.Stop() }()
-	waitForRecorderState(t, r, types.ProcessStopping)
-	started := make(chan error, 1)
-	go func() { started <- m.Start() }()
-	select {
-	case err := <-started:
-		release()
-		t.Fatalf("Start completed before previous Stop finished: %v (Stop: %v)", err, <-stopped)
-	case <-time.After(30 * time.Millisecond):
-	}
-	release()
-	if err := <-stopped; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-started; err != nil {
-		t.Fatal(err)
-	}
-	if !m.IsRunning() {
-		t.Fatal("new manager run was lost during old teardown")
-	}
-	waitForRecorderState(t, r, types.ProcessRunning)
-}
-
 // newTestManager returns a manager with cfg, recording through the fake FFmpeg,
 // which finalizes at once.
 func newTestManager(t *testing.T, cfg *types.Recorder) (*Manager, *GenericRecorder) {

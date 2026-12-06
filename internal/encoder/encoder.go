@@ -450,14 +450,17 @@ func (e *Encoder) syncRecording() error {
 		return nil
 	}
 	e.recordingMu.Lock()
-	defer e.recordingMu.Unlock()
 	e.mu.RLock()
 	wanted := e.recordingWanted
 	e.mu.RUnlock()
 	if wanted {
+		defer e.recordingMu.Unlock()
 		return e.recordingManager.Start()
 	}
-	return e.recordingManager.Stop()
+	// The wait for finalization holds no lock, so a later Start is not held up.
+	wait := e.recordingManager.BeginStop()
+	e.recordingMu.Unlock()
+	return wait()
 }
 
 // stop ends the source and streams. An explicit Stop (nil expectedGeneration)

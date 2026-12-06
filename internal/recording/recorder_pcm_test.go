@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -232,6 +234,73 @@ func TestPCMRecordingHeldWriteIsWaitedForAndQuarantined(t *testing.T) {
 			assertRecorderErrorEvent(t, events, filepath.Base(file), tc.wantErr)
 		})
 	}
+}
+
+// A Start after a Stop restarts the healthy recorders while another still
+// waits for a held write; the held file stays open until the write returns,
+// then its recorder restarts too.
+func TestManagerStartDoesNotWaitForHeldFinalization(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	replaceSink(t, func(f *os.File) io.Writer {
+		w := io.Writer(f)
+		if strings.HasPrefix(filepath.Base(f.Name()), "held-") {
+			once.Do(func() { w = &heldWriter{w: f, entered: entered, release: release} })
+		}
+		return w
+	})
+	cfgs := []*types.Recorder{localOnDemandRecorder(t, "held"), localOnDemandRecorder(t, "healthy")}
+	for _, cfg := range cfgs {
+		cfg.Codec, cfg.RecordingMode = types.CodecPCM, types.RecordingHourly
+	}
+	m, held := newTestManager(t, cfgs[0])
+	if err := m.AddRecorder(cfgs[1]); err != nil {
+		t.Fatal(err)
+	}
+	healthy := m.recorders["healthy"]
+	unhold := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unhold)
+	if err := m.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForRecorderState(t, held, types.ProcessRunning)
+	seg := held.currentSegment()
+	held.WriteAudio(testPCM(10*pcmts.BlockFrames, 1))
+	<-entered
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- m.Stop() }()
+	waitForRecorderState(t, healthy, types.ProcessStopped)
+	started := make(chan error, 1)
+	go func() { started <- m.Start() }()
+	select {
+	case err := <-started:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start waited for the held finalization")
+	}
+	waitForRecorderState(t, healthy, types.ProcessRunning)
+	if got := held.Status().State; got != types.ProcessStopping {
+		t.Fatalf("held recorder state = %s, want %s", got, types.ProcessStopping)
+	}
+	owned, err := seg.output.file.Stat()
+	named, pathErr := os.Stat(seg.file)
+	if err != nil || pathErr != nil || !os.SameFile(owned, named) {
+		t.Fatalf("the held file was closed or removed under its write: %v, %v", err, pathErr)
+	}
+	select {
+	case err := <-stopped:
+		t.Fatalf("Stop returned during a held write: %v", err)
+	default:
+	}
+
+	unhold()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	waitForRecorderState(t, held, types.ProcessRunning)
 }
 
 func TestPCMRecordingReplacedDuringRecordingIsLeftAlone(t *testing.T) {
