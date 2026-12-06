@@ -18,7 +18,7 @@ func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := NewManager("/nonexistent/ffmpeg-test")
 		var events []string
-		m.SetEventCallback(func(_, _, _, event, _, _ string, _, _ int) { events = append(events, event) }, nil)
+		m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) { events = append(events, event) }, nil)
 		cfg := validStream()
 		old := &Stream{state: types.ProcessError, audioCh: make(chan []byte)}
 		old.writerWg.Add(1)

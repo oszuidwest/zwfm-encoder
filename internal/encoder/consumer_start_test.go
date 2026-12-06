@@ -429,7 +429,7 @@ func TestStreamThatFailsToStartIsRetried(t *testing.T) {
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.streamManager = streaming.NewManager(filepath.Join(t.TempDir(), "missing-ffmpeg"))
 	retrying := make(chan struct{}, 1)
-	e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _, _ int) {
+	e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
 		if event == "stream_retry" {
 			select {
 			case retrying <- struct{}{}:

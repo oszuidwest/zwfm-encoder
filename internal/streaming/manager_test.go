@@ -212,7 +212,7 @@ func TestStartReportsNotStartedOnValidationError(t *testing.T) {
 func TestStartKeepsFailedCallerLaunchForRetry(t *testing.T) {
 	m := NewManager("/nonexistent/ffmpeg-binary-for-test")
 	var events []string
-	m.SetEventCallback(func(_, _, _, event, _, errMsg string, _, _ int) { events = append(events, event+": "+errMsg) }, nil)
+	m.SetEventCallback(func(_, _, _, event, _, errMsg string, _ int) { events = append(events, event+": "+errMsg) }, nil)
 	stream := validStream()
 	started, err := m.Start(stream)
 	if err == nil || !started {
@@ -244,7 +244,7 @@ func TestCallerRetriesEncoderThatFailsToStart(t *testing.T) {
 	if err := entry.result.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	status := func() types.ProcessStatus { return m.Statuses(func(string) *types.Stream { return cfg })[cfg.ID] }
+	status := func() types.ProcessStatus { return m.Statuses()[cfg.ID] }
 	waitUntil(t, "a failed restart in error", func() bool { return strings.HasPrefix(status().Error, "start ffmpeg") })
 	if err := os.Rename(path+".old", path); err != nil {
 		t.Fatal(err)

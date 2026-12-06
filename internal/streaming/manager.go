@@ -330,7 +330,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		if !owned {
 			return nil, err
 		}
-		m.emitEventWithMode(stream.ID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0, 0)
+		m.emitEventWithMode(stream.ID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0)
 		return placeholder, err
 	}
 
