@@ -209,7 +209,10 @@ func TestCallerEndsEncoderBehindLauncher(t *testing.T) {
 				return pid
 			}
 			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType {
-				waitUntil(t, "the launcher's child", func() bool { return child() != 0 })
+				// No t here: a retry can arrive after the subtest; the test checks the child.
+				for deadline := time.Now().Add(15 * time.Second); child() == 0 && time.Now().Before(deadline); {
+					time.Sleep(10 * time.Millisecond)
+				}
 				if reject {
 					return srt.REJECT
 				}
