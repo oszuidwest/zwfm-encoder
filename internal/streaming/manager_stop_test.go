@@ -8,6 +8,7 @@ import (
 	"time"
 
 	srt "github.com/datarhei/gosrt"
+	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
@@ -213,7 +214,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 		{"pcm", types.CodecPCM, func(*testing.T) string { return noFFmpeg }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			port := freeUDPPort(t)
+			port := testnet.FreeUDPPort(t)
 			m := NewManager(tc.ffmpeg(t))
 			events := recordStreamEvents(m)
 			stream := &types.Stream{

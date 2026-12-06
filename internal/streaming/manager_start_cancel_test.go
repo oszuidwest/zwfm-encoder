@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
@@ -75,7 +76,7 @@ func TestStopCancelsReservedListenerEncoderRetry(t *testing.T) {
 func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
 	m := NewManager(fakeLongRunningExecutable(t))
 	cfg := validStream()
-	cfg.Mode, cfg.Host, cfg.Port = types.StreamModeListener, "127.0.0.1", freeUDPPort(t)
+	cfg.Mode, cfg.Host, cfg.Port = types.StreamModeListener, "127.0.0.1", testnet.FreeUDPPort(t)
 	if started, err := m.Start(cfg); err != nil || !started {
 		t.Fatalf("listener start = %t, %v", started, err)
 	}

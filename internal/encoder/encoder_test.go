@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"math/rand/v2"
-	"net"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -379,25 +377,6 @@ func TestApplySettingsEffectsKeepsOpenIncidents(t *testing.T) {
 	}
 }
 
-// freeUDPPort returns a port that was free, below the ephemeral ranges (32768
-// and up on Linux, 49152 and up elsewhere) so outgoing sockets do not take it
-// meanwhile. The port is not reserved.
-func freeUDPPort(t *testing.T) int {
-	t.Helper()
-	for range 100 {
-		port := 20000 + rand.IntN(12000) //nolint:gosec // G404: a test port needs no secure randomness
-		conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-		if err != nil {
-			continue
-		}
-		if err := conn.Close(); err != nil {
-			t.Fatalf("UDP Close() error = %v", err)
-		}
-		return port
-	}
-	t.Fatal("no free UDP port below the ephemeral range")
-	return 0
-}
 func newSourceLifecycleTestEncoder(t *testing.T) *Encoder {
 	t.Helper()
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))

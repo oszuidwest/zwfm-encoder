@@ -8,6 +8,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	ffmpegproc "github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
+	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"io"
 	"net"
@@ -36,7 +37,7 @@ func TestListenerPipeFanoutLateSubscriberReceivesMPEGTSBytes(t *testing.T) {
 			if !ffmpegHasEncoder(t, ffmpegPath, tt.encoder) && os.Getenv("REQUIRE_FFMPEG") == "" {
 				t.Skipf("ffmpeg encoder %s not available", tt.encoder)
 			}
-			port := freeUDPPort(t)
+			port := testnet.FreeUDPPort(t)
 			fanout, err := srtfanout.NewServer(srtfanout.Config{
 				StreamID: "listener-" + tt.name,
 				BindHost: "127.0.0.1",

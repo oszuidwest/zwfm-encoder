@@ -5,9 +5,9 @@ import (
 	"errors"
 	srt "github.com/datarhei/gosrt"
 	"github.com/datarhei/gosrt/packet"
+	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"io"
 	"log/slog"
-	"math/rand/v2"
 	"net"
 	"strconv"
 	"sync"
@@ -221,7 +221,7 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 	}
 }
 func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
-	port := freeUDPPort(t)
+	port := testnet.FreeUDPPort(t)
 	server, err := NewServer(Config{
 		StreamID:   "stream-1",
 		BindHost:   "127.0.0.1",
@@ -267,7 +267,7 @@ func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
 	}
 }
 func TestIntegrationRejectsSubscriberOverMaxClients(t *testing.T) {
-	port := freeUDPPort(t)
+	port := testnet.FreeUDPPort(t)
 	server, err := NewServer(Config{
 		StreamID:   "stream-1",
 		BindHost:   "127.0.0.1",
@@ -358,25 +358,6 @@ func readSRT(t *testing.T, conn srt.Conn) string {
 	return string(buf[:n])
 }
 
-// freeUDPPort returns a port that was free, below the ephemeral ranges (32768
-// and up on Linux, 49152 and up elsewhere) so outgoing sockets do not take it
-// meanwhile. The port is not reserved.
-func freeUDPPort(t *testing.T) int {
-	t.Helper()
-	for range 100 {
-		port := 20000 + rand.IntN(12000) //nolint:gosec // G404: a test port needs no secure randomness
-		conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-		if err != nil {
-			continue
-		}
-		if err := conn.Close(); err != nil {
-			t.Fatalf("UDP Close() error = %v", err)
-		}
-		return port
-	}
-	t.Fatal("no free UDP port below the ephemeral range")
-	return 0
-}
 func eventually(t *testing.T, fn func() bool, desc string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

@@ -3,7 +3,6 @@ package streaming
 import (
 	"bytes"
 	"errors"
-	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
+	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
@@ -249,7 +249,7 @@ func TestListenerStartFailureRemovesPlaceholder(t *testing.T) {
 				}()
 				port = conn.LocalAddr().(*net.UDPAddr).Port
 			} else {
-				port = freeUDPPort(t)
+				port = testnet.FreeUDPPort(t)
 			}
 			m := NewManager(tc.ffmpeg)
 			stream := &types.Stream{
@@ -282,7 +282,7 @@ func TestStartListenerWithFFmpegDoesNotRequireSRTProtocol(t *testing.T) {
 	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.
 		t.Skip("ffmpeg not available")
 	}
-	port := freeUDPPort(t)
+	port := testnet.FreeUDPPort(t)
 	m := NewManager(ffmpegPath)
 	stream := &types.Stream{
 		ID:      "listener-1",
@@ -307,7 +307,7 @@ func TestStartListenerWithFFmpegDoesNotRequireSRTProtocol(t *testing.T) {
 func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 	t.Parallel()
 	const id = "listener-1"
-	port := freeUDPPort(t)
+	port := testnet.FreeUDPPort(t)
 	fanout, err := srtfanout.NewServer(srtfanout.Config{
 		StreamID:    id,
 		BindHost:    "127.0.0.1",
@@ -493,7 +493,7 @@ func TestWriteAudioFanOutAllocationContract(t *testing.T) {
 
 func TestMonitorListenerEncoderRetriesAndStopsFanoutOnExhaustion(t *testing.T) {
 	ffmpegPath := fakeLongRunningExecutable(t)
-	port := freeUDPPort(t)
+	port := testnet.FreeUDPPort(t)
 	m := NewManager(ffmpegPath)
 	stream := &types.Stream{
 		ID:         "listener-retry",
@@ -561,7 +561,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 		encoderRunKillTimeout = origKillTimeout
 	})
 	ffmpegPath, closeStdoutPath := fakeBlockedListenerEncoderExecutable(t)
-	port := freeUDPPort(t)
+	port := testnet.FreeUDPPort(t)
 	m := NewManager(ffmpegPath)
 	var eventMu sync.Mutex
 	var events []streamEventForTest
@@ -691,25 +691,6 @@ func lastStreamEvent(events []streamEventForTest, eventName string) streamEventF
 	return streamEventForTest{}
 }
 
-// freeUDPPort returns a port that was free, below the ephemeral ranges (32768
-// and up on Linux, 49152 and up elsewhere) so outgoing sockets do not take it
-// meanwhile. The port is not reserved.
-func freeUDPPort(t *testing.T) int {
-	t.Helper()
-	for range 100 {
-		port := 20000 + rand.IntN(12000) //nolint:gosec // G404: a test port needs no secure randomness
-		conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-		if err != nil {
-			continue
-		}
-		if err := conn.Close(); err != nil {
-			t.Fatalf("UDP Close() error = %v", err)
-		}
-		return port
-	}
-	t.Fatal("no free UDP port below the ephemeral range")
-	return 0
-}
 func fakeLongRunningExecutable(t *testing.T) string {
 	t.Helper()
 	return writeFakeFFmpeg(t, "#!/bin/sh\ntrap 'exit 0' TERM INT\nwhile :; do sleep 1; done\n")

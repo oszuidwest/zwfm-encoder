@@ -13,6 +13,7 @@ import (
 
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
@@ -158,7 +159,7 @@ func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 
 func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	t.Parallel()
-	port := freeUDPPort(t)
+	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
 	m, events := startPCMStream(t, stream)
 	feedAudio(t, m)

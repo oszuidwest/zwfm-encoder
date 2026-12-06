@@ -18,6 +18,7 @@ import (
 
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/streaming"
+	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -46,7 +47,7 @@ func TestStopCancelsDelayedProductionConsumerStarts(t *testing.T) {
 			if tc.listener {
 				e.config.Streaming.Streams[1].Mode = types.StreamModeListener
 				e.config.Streaming.Streams[1].Host = "127.0.0.1"
-				e.config.Streaming.Streams[1].Port = freeUDPPort(t)
+				e.config.Streaming.Streams[1].Port = testnet.FreeUDPPort(t)
 			}
 			canceled := make(chan struct{})
 			e.sourceCancel = func() { close(canceled) }
