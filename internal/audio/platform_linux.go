@@ -2,47 +2,40 @@
 
 package audio
 
-import "regexp"
+import (
+	"context"
+	"log/slog"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/alsa"
+)
 
 func getPlatformConfig() CaptureConfig {
 	return CaptureConfig{
-		Command:       "arecord",
-		DefaultDevice: "default:CARD=sndrpihifiberry",
-		BuildArgs:     buildLinuxArgs,
+		DefaultDevice: alsa.DefaultDevice,
+		Open:          openALSA,
 	}
 }
 
-func buildLinuxArgs(device string) []string {
-	return []string{
-		"-D", device,
-		"-f", "S16_LE",
-		"-r", "48000",
-		"-c", "2",
-		"-t", "raw",
-		"-q",
-		"-",
+func openALSA(ctx context.Context, device string) (Source, error) {
+	c, err := alsa.Open(ctx, device)
+	if err != nil {
+		return nil, err // not a typed nil in the interface
 	}
+	return c, nil
 }
-
-var linuxDevicePattern = regexp.MustCompile(`card\s+(\d+):\s+(\w+)\s+\[([^\]]+)\]`)
 
 // Devices lists ALSA capture devices without using the device cache.
 func (cfg *CaptureConfig) Devices() []Device {
-	return parseDeviceList(DeviceListConfig{
-		Command:          []string{"arecord", "-l"},
-		AudioStartMarker: "", // No marker, parse all lines
-		DevicePattern:    linuxDevicePattern,
-		ParseDevice: func(matches []string) *Device {
-			if len(matches) < 4 {
-				return nil
-			}
-			return &Device{
-				ID:   "default:CARD=" + matches[2],
-				Name: matches[3],
-			}
-		},
-		FallbackDevices: []Device{
-			{ID: "default:CARD=sndrpihifiberry", Name: "HiFiBerry (default)"},
-		},
-	})
+	listed, err := alsa.Devices()
+	if len(listed) == 0 {
+		if err != nil {
+			slog.Error("failed to list audio devices", "error", err)
+		}
+		return []Device{{ID: alsa.DefaultDevice, Name: "HiFiBerry (default)"}}
+	}
+	devices := make([]Device, len(listed))
+	for i, d := range listed {
+		devices[i] = Device{ID: d.ID, Name: d.Name}
+	}
+	return devices
 }
