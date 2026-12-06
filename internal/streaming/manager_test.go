@@ -691,8 +691,9 @@ func lastStreamEvent(events []streamEventForTest, eventName string) streamEventF
 	return streamEventForTest{}
 }
 
-// freeUDPPort returns a free port below the ephemeral ranges (32768 and up on
-// Linux, 49152 and up elsewhere), so no dialer in the test run takes it first.
+// freeUDPPort returns a port that was free, below the ephemeral ranges (32768
+// and up on Linux, 49152 and up elsewhere) so outgoing sockets do not take it
+// meanwhile. The port is not reserved.
 func freeUDPPort(t *testing.T) int {
 	t.Helper()
 	for range 100 {

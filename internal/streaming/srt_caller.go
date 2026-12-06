@@ -87,7 +87,7 @@ func (c *srtCaller) connect(endpoint string, dial dialFunc, sinks chan<- io.Writ
 	defer func() { _ = conn.Close() }()
 	sinks <- payloadSink{Conn: conn, size: callerSRTPayloadSize}
 	close(c.connected)
-	// The peer sends no media, so Read returns only when the connection ends.
+	// Read only detects the end of the connection; anything the peer sends is ignored.
 	go func() {
 		buf := make([]byte, srt.MAX_PAYLOAD_SIZE)
 		for {
@@ -114,8 +114,9 @@ func (c *srtCaller) run(endpoint string, sinks <-chan io.Writer, mpegts bool) {
 	close(c.done)
 }
 
-// send discards output from before the connection, so no old audio goes out,
-// and starts a transport stream at a PAT so the receiver gets the tables first.
+// send discards output while no connection is up, so stale audio does not
+// queue, and starts a transport stream at a PAT so the receiver gets the tables
+// first.
 func (c *srtCaller) send(endpoint string, sinks <-chan io.Writer, mpegts bool) {
 	unit, started := 1, !mpegts
 	if mpegts {
