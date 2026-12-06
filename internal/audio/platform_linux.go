@@ -25,9 +25,5 @@ func (cfg *CaptureConfig) Devices() []Device {
 	if err != nil {
 		slog.Debug("some ALSA devices could not be read", "error", err)
 	}
-	devices := make([]Device, len(listed))
-	for i, d := range listed {
-		devices[i] = Device{ID: d.ID, Name: d.Name}
-	}
-	return devices
+	return listed
 }

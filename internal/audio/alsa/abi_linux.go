@@ -6,6 +6,7 @@ package alsa
 
 import (
 	"errors"
+	"os"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -147,6 +148,19 @@ var (
 	ioctlCtlPCMInfo     = ioc(iocRead|iocWrite, 'U', 0x31, unsafe.Sizeof(pcmInfo{}))
 	ioctlCtlPreferSubdv = ioc(iocWrite, 'U', 0x32, unsafe.Sizeof(int32(0)))
 )
+
+// control runs request on f, with arg as its uapi struct or nil.
+func control[T any](f *os.File, request uintptr, arg *T) error {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var opErr error
+	if err := rc.Control(func(fd uintptr) { opErr = ioctlArg(fd, request, arg) }); err != nil {
+		return err
+	}
+	return opErr
+}
 
 func ioctlArg[T any](fd, request uintptr, arg *T) error {
 	return ioctl(fd, request, unsafe.Pointer(arg)) //nolint:gosec // G103: the uapi struct the request is defined with

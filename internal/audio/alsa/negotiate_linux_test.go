@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 	"golang.org/x/sys/unix"
 )
 
@@ -187,7 +188,7 @@ func TestCheckParamsRejectsWrongRate(t *testing.T) {
 	t.Parallel()
 	var hw hwParams
 	hw.any()
-	hw.setInteger(hwParamRate, sampleRate)
+	hw.setInteger(hwParamRate, capture.SampleRate)
 	hw.setInteger(hwParamChannels, 2)
 	hw.setMask(hwParamFormat, pcmFormatS16LE)
 	hw.setInteger(hwParamPeriodSize, 960)

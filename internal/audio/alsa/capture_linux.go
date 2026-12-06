@@ -19,15 +19,14 @@ import (
 )
 
 const (
-	sampleRate    = 48000
 	outFrameBytes = 4 // s16le stereo
-	targetPeriod  = sampleRate / 50
-	targetBuffer  = sampleRate / 2
+	targetPeriod  = capture.SampleRate / 50
+	targetBuffer  = capture.SampleRate / 2
 	resumeRetry   = 100 * time.Millisecond
 
 	maxChannels    = 64
 	maxPeriodBytes = 16 << 20
-	maxBuffer      = 10 * sampleRate
+	maxBuffer      = 10 * capture.SampleRate
 )
 
 // Open starts capture from name. Cancelling ctx releases the device, unless
@@ -47,34 +46,26 @@ func Open(ctx context.Context, name string) (capture.Source, error) {
 }
 
 func start(ctx context.Context, p *pcm) *capture.Queue {
+	p.ctx = ctx
 	q := capture.NewQueue()
-	go func() {
-		stop := context.AfterFunc(ctx, p.interrupt)
-		err := p.pump(ctx, q)
-		// Decided before cleanup: a cancel during cleanup must not hide a failure.
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			err = nil
-		}
-		stop()
-		p.release()
-		q.End(err)
-	}()
+	go capture.Pump(ctx, q, p)
 	return q
 }
 
 type pcm struct {
-	f      *os.File
-	rc     syscall.RawConn
-	conv   converter
-	msbits uint32
-	period int // frames
-	buffer int // frames
-	xfer   func(fd uintptr, raw []byte) (frames int, err error)
-	cmd    func(request uintptr) error
-	hw     func(request uintptr, hw *hwParams) error // HW_REFINE or HW_PARAMS
-	sw     func(sw *swParams) error
-	// release closes the PCM; the kernel drops the stream on close.
-	release func()
+	ctx      context.Context // ends recovery
+	f        *os.File
+	rc       syscall.RawConn
+	conv     converter
+	msbits   uint32
+	period   int    // frames
+	buffer   int    // frames
+	raw      []byte // one period as read; nil until START
+	overruns int
+	xfer     func(fd uintptr, raw []byte) (frames int, err error)
+	cmd      func(request uintptr) error
+	hw       func(request uintptr, hw *hwParams) error // HW_REFINE or HW_PARAMS
+	sw       func(sw *swParams) error
 }
 
 func openPCM(ctx context.Context, addr pcmAddress) (*pcm, error) {
@@ -91,7 +82,7 @@ func openPCM(ctx context.Context, addr pcmAddress) (*pcm, error) {
 	defer c.close()
 	if addr.subdevice >= 0 {
 		sub := int32(addr.subdevice) //nolint:gosec // G115: parseNumber bounds it
-		if err := cardIoctl(c, ioctlCtlPreferSubdv, &sub); err != nil {
+		if err := control(c.f, ioctlCtlPreferSubdv, &sub); err != nil {
 			return nil, fmt.Errorf("select subdevice %d: %w", addr.subdevice, err)
 		}
 	}
@@ -137,30 +128,15 @@ func newPCM(f *os.File) (*pcm, error) {
 	}
 	p := &pcm{f: f, rc: rc}
 	p.xfer = p.readFrames
-	p.cmd = func(request uintptr) error {
-		var opErr error
-		if err := rc.Control(func(fd uintptr) { opErr = ioctl(fd, request, nil) }); err != nil {
-			return err
-		}
-		return opErr
-	}
-	p.hw = func(request uintptr, hw *hwParams) error { return pcmIoctl(p, request, hw) }
-	p.sw = func(sw *swParams) error { return pcmIoctl(p, ioctlSWParams, sw) }
-	p.release = func() { _ = f.Close() }
+	p.cmd = func(request uintptr) error { return control[byte](f, request, nil) }
+	p.hw = func(request uintptr, hw *hwParams) error { return control(f, request, hw) }
+	p.sw = func(sw *swParams) error { return control(f, ioctlSWParams, sw) }
 	return p, nil
-}
-
-func pcmIoctl[T any](p *pcm, request uintptr, arg *T) error {
-	var opErr error
-	if err := p.rc.Control(func(fd uintptr) { opErr = ioctlArg(fd, request, arg) }); err != nil {
-		return err
-	}
-	return opErr
 }
 
 func (p *pcm) checkSubdevice(want int) error {
 	var info pcmInfo
-	if err := pcmIoctl(p, ioctlPCMInfo, &info); err != nil {
+	if err := control(p.f, ioctlPCMInfo, &info); err != nil {
 		return fmt.Errorf("read PCM info: %w", err)
 	}
 	if int(info.subdevice) != want {
@@ -188,10 +164,10 @@ func (p *pcm) configure(ctx context.Context) error {
 	}
 	rates := *base.interval(hwParamRate)
 	withRate := base
-	withRate.setInteger(hwParamRate, sampleRate)
+	withRate.setInteger(hwParamRate, capture.SampleRate)
 	if ok, err := p.refine(&withRate); !ok {
 		return errors.Join(fmt.Errorf("device does not support %d Hz (it offers %d-%d Hz)",
-			sampleRate, rates.lowest(), rates.highest()), err)
+			capture.SampleRate, rates.lowest(), rates.highest()), err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -254,7 +230,7 @@ func (p *pcm) setHardware(withRate *hwParams) error {
 		}
 	}
 	return fmt.Errorf("device offers none of S16_LE, S32_LE, S24_LE, S24_3LE with 1-%d channels at %d Hz (it offers %d-%d channels)",
-		maxChannels, sampleRate, counts.lowest(), counts.highest())
+		maxChannels, capture.SampleRate, counts.lowest(), counts.highest())
 }
 
 // pickBuffer is best effort: HW_PARAMS chooses the smallest period time left,
@@ -292,8 +268,8 @@ func (p *pcm) checkParams(hw *hwParams, conv converter) error {
 		return iv.lowest(), iv.flags&intervalEmpty == 0 && iv.lowest() == iv.highest()
 	}
 	rate, okRate := single(hwParamRate)
-	if !okRate || rate != sampleRate || (hw.rateDen != 0 && uint64(hw.rateNum) != sampleRate*uint64(hw.rateDen)) {
-		return fmt.Errorf("device chose %d Hz (%d/%d), not %d Hz", rate, hw.rateNum, hw.rateDen, sampleRate)
+	if !okRate || rate != capture.SampleRate || (hw.rateDen != 0 && uint64(hw.rateNum) != capture.SampleRate*uint64(hw.rateDen)) {
+		return fmt.Errorf("device chose %d Hz (%d/%d), not %d Hz", rate, hw.rateNum, hw.rateDen, capture.SampleRate)
 	}
 	channels, okChannels := single(hwParamChannels)
 	if !okChannels || channels != uint32(conv.channels) { //nolint:gosec // G115: at most maxChannels
@@ -314,34 +290,30 @@ func (p *pcm) checkParams(hw *hwParams, conv converter) error {
 	return nil
 }
 
-func (p *pcm) pump(ctx context.Context, q *capture.Queue) error {
-	if err := p.cmd(ioctlStart); err != nil {
-		return fmt.Errorf("start capture: %w", err)
-	}
+// Next returns one converted period, starting the stream on the first call
+// and recovering from overruns and suspends on the way.
+func (p *pcm) Next() ([]byte, error) {
 	frameBytes := p.conv.frameBytes()
-	raw := make([]byte, p.period*frameBytes)
-	var chunk []byte
-	overruns := 0
-	for {
+	if p.raw == nil {
+		if err := p.cmd(ioctlStart); err != nil {
+			return nil, fmt.Errorf("start capture: %w", err)
+		}
+		p.raw = make([]byte, p.period*frameBytes)
+	}
+	chunk := make([]byte, 0, p.period*outFrameBytes)
+	for len(chunk) < cap(chunk) {
 		want := p.period - len(chunk)/outFrameBytes
-		frames, err := p.read(raw[:want*frameBytes])
+		frames, err := p.read(p.raw[:want*frameBytes])
 		if err == nil && (frames <= 0 || frames > want) {
 			err = fmt.Errorf("device returned %d frames for %d", frames, want)
 		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err := p.recover(ctx, err, &overruns); err != nil {
-				return err
-			}
-			continue
-		}
-		if chunk = p.conv.convert(chunk, raw[:frames*frameBytes]); len(chunk) == p.period*outFrameBytes {
-			q.Push(chunk)
-			chunk = nil
+		if err == nil {
+			chunk = p.conv.convert(chunk, p.raw[:frames*frameBytes])
+		} else if err := p.recover(err); err != nil {
+			return nil, err
 		}
 	}
+	return chunk, nil
 }
 
 func (p *pcm) readFrames(fd uintptr, raw []byte) (int, error) {
@@ -368,17 +340,19 @@ func (p *pcm) read(raw []byte) (int, error) {
 	return frames, opErr
 }
 
-func (p *pcm) recover(ctx context.Context, err error, overruns *int) error {
+// recover restarts the stream after an overrun or suspend. After a Wake the
+// read fails with a deadline error, which ends capture like any other.
+func (p *pcm) recover(err error) error {
 	switch {
 	case errors.Is(err, unix.EPIPE):
-		*overruns++
-		if *overruns == 1 || *overruns%100 == 0 {
-			slog.Warn("ALSA capture overrun, audio was lost", "overruns", *overruns)
+		p.overruns++
+		if p.overruns == 1 || p.overruns%100 == 0 {
+			slog.Warn("ALSA capture overrun, audio was lost", "overruns", p.overruns)
 		}
 	case errors.Is(err, unix.ESTRPIPE):
 		slog.Warn("ALSA capture device suspended, resuming")
 		// A resumed stream is running again; only a failed resume needs START.
-		if p.resume(ctx) == nil {
+		if p.resume() == nil {
 			return nil
 		}
 	case errors.Is(err, unix.ENODEV), errors.Is(err, unix.ENXIO):
@@ -386,7 +360,7 @@ func (p *pcm) recover(ctx context.Context, err error, overruns *int) error {
 	default:
 		return fmt.Errorf("read capture: %w", err)
 	}
-	if err := ctx.Err(); err != nil {
+	if err := p.ctx.Err(); err != nil {
 		return err
 	}
 	if err := p.cmd(ioctlPrepare); err != nil {
@@ -398,20 +372,26 @@ func (p *pcm) recover(ctx context.Context, err error, overruns *int) error {
 	return nil
 }
 
-func (p *pcm) resume(ctx context.Context) error {
+func (p *pcm) resume() error {
 	for {
 		err := p.cmd(ioctlResume)
 		if !errors.Is(err, unix.EAGAIN) {
 			return err
 		}
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-p.ctx.Done():
+			return p.ctx.Err()
 		case <-time.After(resumeRetry):
 		}
 	}
 }
 
-func (p *pcm) interrupt() {
+// Wake fails a pending or later read.
+func (p *pcm) Wake() {
 	_ = p.f.SetReadDeadline(time.Unix(1, 0))
+}
+
+// Close releases the PCM; the kernel drops the stream on close.
+func (p *pcm) Close() {
+	_ = p.f.Close()
 }

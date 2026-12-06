@@ -12,16 +12,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 	"golang.org/x/sys/unix"
 )
 
 var devDir = "/dev/snd"
-
-// Device is a capture PCM: ID is what Open takes.
-type Device struct {
-	ID   string
-	Name string
-}
 
 type card struct {
 	index int
@@ -35,7 +30,7 @@ func openCard(index int) (*card, error) {
 		return nil, err
 	}
 	c := &card{index: index, f: f}
-	if err := cardIoctl(c, ioctlCtlCardInfo, &c.info); err != nil {
+	if err := control(c.f, ioctlCtlCardInfo, &c.info); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("read card %d info: %w", index, err)
 	}
@@ -44,24 +39,12 @@ func openCard(index int) (*card, error) {
 
 func (c *card) close() { _ = c.f.Close() }
 
-func cardIoctl[T any](c *card, request uintptr, arg *T) error {
-	rc, err := c.f.SyscallConn()
-	if err != nil {
-		return err
-	}
-	var opErr error
-	if err := rc.Control(func(fd uintptr) { opErr = ioctlArg(fd, request, arg) }); err != nil {
-		return err
-	}
-	return opErr
-}
-
 func (c *card) id() string   { return cString(c.info.id[:]) }
 func (c *card) name() string { return cString(c.info.name[:]) }
 
 func (c *card) captureInfo(device int) (pcmInfo, bool, error) {
 	info := pcmInfo{device: uint32(device), stream: pcmStreamCapture} //nolint:gosec // G115: a kernel device number
-	err := cardIoctl(c, ioctlCtlPCMInfo, &info)
+	err := control(c.f, ioctlCtlPCMInfo, &info)
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENXIO) {
 		return pcmInfo{}, false, nil
 	}
@@ -72,7 +55,7 @@ func (c *card) pcmDevices() ([]int, error) {
 	var devices []int
 	next := int32(-1)
 	for {
-		if err := cardIoctl(c, ioctlCtlPCMNextDev, &next); err != nil {
+		if err := control(c.f, ioctlCtlPCMNextDev, &next); err != nil {
 			return devices, err
 		}
 		if next < 0 {
@@ -130,12 +113,12 @@ func findCard(name string) (*card, error) {
 
 // Devices lists every capture PCM of every card it can read, and why it
 // could not read the others.
-func Devices() ([]Device, error) {
+func Devices() ([]capture.Device, error) {
 	indexes, err := cardIndexes()
 	if err != nil {
 		return nil, err
 	}
-	var devices []Device
+	var devices []capture.Device
 	var errs []error
 	for _, n := range indexes {
 		c, err := openCard(n)
@@ -149,12 +132,12 @@ func Devices() ([]Device, error) {
 	return devices, errors.Join(errs...)
 }
 
-func (c *card) captureDevices(errs *[]error) []Device {
+func (c *card) captureDevices(errs *[]error) []capture.Device {
 	pcms, err := c.pcmDevices()
 	if err != nil {
 		*errs = append(*errs, fmt.Errorf("list PCM devices of card %d: %w", c.index, err))
 	}
-	var devices []Device
+	var devices []capture.Device
 	for _, dev := range pcms {
 		info, ok, err := c.captureInfo(dev)
 		if err != nil {
@@ -167,7 +150,7 @@ func (c *card) captureDevices(errs *[]error) []Device {
 		if dev != 0 {
 			name += ": " + cString(info.name[:])
 		}
-		devices = append(devices, Device{ID: deviceID(c.id(), dev), Name: name})
+		devices = append(devices, capture.Device{ID: deviceID(c.id(), dev), Name: name})
 	}
 	return devices
 }
