@@ -21,9 +21,9 @@ Audio streaming software for [ZuidWest FM](https://www.zuidwestfm.nl/) (Linux), 
 |----------|--------|---------------|
 | Linux (Raspberry Pi) | **Primary** | arecord (ALSA) or [Dante-compatible network input](#dante-compatible-input) |
 | macOS | Development only | FFmpeg (AVFoundation) |
-| Windows | Experimental | FFmpeg (DirectShow) |
+| Windows | Experimental | WASAPI (built in) |
 
-On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the event log. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
+On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. An input saved by an earlier version (`audio=<name>`) is looked up by name; if no input or several inputs match, select the input again. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
 
 On macOS the recording spool is `~/Library/Application Support/encoder/recordings`.
 

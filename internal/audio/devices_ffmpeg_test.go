@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin
 
 package audio
 
@@ -14,10 +14,9 @@ const fakeFFmpegEnv = "AUDIO_FAKE_FFMPEG"
 // configured binary that is not on PATH.
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeFFmpegEnv) == "1" {
-		// One device for each platform's parser; FFmpeg lists on stderr.
+		// FFmpeg lists AVFoundation devices on stderr.
 		_, _ = fmt.Fprint(os.Stderr, "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n"+
-			"[AVFoundation indev @ 0x1] [0] Fake Input\n"+
-			"[dshow @ 0x1] \"Fake Input\" (audio)\n")
+			"[AVFoundation indev @ 0x1] [0] Fake Input\n")
 		os.Exit(1)
 	}
 	os.Exit(m.Run())
