@@ -196,10 +196,18 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	assertUDPPortAvailable(t, port)
 }
 
-func TestCallerEndsEncoderBehindLauncher(t *testing.T) {
+func TestStopEndsEncoderBehindLauncher(t *testing.T) {
 	t.Parallel()
-	for _, reject := range []bool{false, true} {
-		t.Run("rejected="+strconv.FormatBool(reject), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   types.StreamMode
+		reject bool
+	}{
+		{"caller", types.StreamModeCaller, false},
+		{"caller rejected", types.StreamModeCaller, true},
+		{"listener", types.StreamModeListener, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			// Like a Chocolatey shim: killing the launcher leaves its child with the pipes.
 			launcher := writeFakeFFmpeg(t, "#!/bin/sh\ncat <&0 &\necho $! > \"$0.child\"\nwait\n")
@@ -213,16 +221,18 @@ func TestCallerEndsEncoderBehindLauncher(t *testing.T) {
 				for deadline := time.Now().Add(15 * time.Second); child() == 0 && time.Now().Before(deadline); {
 					time.Sleep(10 * time.Millisecond)
 				}
-				if reject {
+				if tc.reject {
 					return srt.REJECT
 				}
 				return srt.PUBLISH
 			}, func(conn srt.Conn) { _, _ = io.Copy(io.Discard, conn) })
 			stream := pcmCallerStream(port)
-			stream.Codec = types.CodecMP3
+			if stream.Codec, stream.Mode = types.CodecMP3, tc.mode; tc.mode == types.StreamModeListener {
+				stream.Port, stream.StreamID = testnet.FreeUDPPort(t), ""
+			}
 			m, events := startStreamWith(t, launcher, stream)
 			feedAudio(t, m)
-			if reject {
+			if tc.reject {
 				startMonitor(t, m, stream)
 			}
 			waitUntil(t, "the launcher's child", func() bool { return child() != 0 })
@@ -232,7 +242,7 @@ func TestCallerEndsEncoderBehindLauncher(t *testing.T) {
 					_ = p.Kill()
 				}
 			})
-			if reject {
+			if tc.reject {
 				events.waitFor(t, "stream_retry", 1)
 			}
 			stopped := make(chan struct{})
