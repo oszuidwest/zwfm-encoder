@@ -2,6 +2,7 @@ package encoder
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"log/slog"
@@ -247,16 +248,21 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name                            string
 		enabled, outage, backDuringStop bool
+		saveErr                         error
 	}{
 		{name: "disabled during outage", outage: true},
 		{name: "disabled as the input returns", outage: true, backDuringStop: true},
 		{name: "edited during outage", enabled: true, outage: true},
 		{name: "edited while running", enabled: true},
+		{name: "edited while running, sync failed", enabled: true, saveErr: config.ErrSaveCommitted},
 		{name: "edited as the input returns", enabled: true, outage: true, backDuringStop: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSourceLifecycleTestEncoder(t)
 			t.Cleanup(e.alertOrchestrator.Close)
+			if tc.saveErr != nil {
+				e.config = syncFailingConfig(t)
+			}
 			// Each start appends its PID and arguments to ffmpeg.args.
 			ffmpeg := filepath.Join(t.TempDir(), "ffmpeg")
 			if err := os.WriteFile(ffmpeg, []byte("#!/bin/sh\necho \"$$ $@\" >> \"$0.args\"\nexec sleep 60\n"), 0o700); err != nil { //nolint:gosec // Executable test stand-in.
@@ -288,17 +294,16 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 				e.mu.Unlock()
 			}
 
-			// The operator saves the stream, as handleUpdateStream does.
 			stream.Enabled, stream.Bitrate = tc.enabled, 256
-			if err := e.config.UpdateStream(&stream); err != nil {
-				t.Fatal(err)
-			}
 			publishRun2 := func() {
 				e.mu.Lock()
 				e.state, e.sourceRunID, e.sourceStdout = types.StateRunning, 2, strings.NewReader("")
 				e.mu.Unlock()
 			}
 			if tc.backDuringStop {
+				if err := e.config.UpdateStream(&stream); err != nil {
+					t.Fatal(err)
+				}
 				// Run 2 publishes after the state check, and its starter has
 				// skipped the stream that still ran: it will not start it.
 				restartWhileRunPublishes(t, e, "s1", publishRun2)
@@ -308,7 +313,10 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 					time.Sleep(types.StreamRestartDelay + 100*time.Millisecond)
 				}
 			} else {
-				e.RestartStream("s1")
+				// The operator saves the stream, as handleUpdateStream does.
+				if err := e.UpdateStream(&stream); !errors.Is(err, tc.saveErr) {
+					t.Fatalf("UpdateStream() = %v, want %v", err, tc.saveErr)
+				}
 				assertExited(t, savedProcess)
 				if tc.outage && tc.enabled {
 					// The delayed restart must not start the stream while the input is down.
@@ -337,6 +345,21 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// syncFailingConfig returns a config whose saves replace the file and then
+// fail to sync its directory: the rename works, opening the directory does not.
+func syncFailingConfig(t *testing.T) *config.Config {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("needs POSIX directory permissions as a regular user")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o300); err != nil { //nolint:gosec // An unreadable test directory is the point.
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // Restore for cleanup.
+	return config.New(filepath.Join(dir, "config.json"))
 }
 
 func acceptingSRTServer(t *testing.T) int {

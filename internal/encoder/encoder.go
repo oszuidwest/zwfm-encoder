@@ -681,6 +681,17 @@ func (e *Encoder) StartStream(streamID string) error {
 	return e.startStream(streamID, 0)
 }
 
+// UpdateStream saves a stream and restarts it. A save in the file but not
+// confirmed by storage is still a change, so the stream restarts with it.
+func (e *Encoder) UpdateStream(stream *types.Stream) error {
+	err := e.config.UpdateStream(stream)
+	if err != nil && !errors.Is(err, config.ErrSaveCommitted) {
+		return err
+	}
+	e.RestartStream(stream.ID)
+	return err
+}
+
 // RestartStream restarts a stream only if its current source run remains active.
 // While the input is being reopened it only stops the stream, so the old
 // process cannot outlive the edit; the next source run starts it again.

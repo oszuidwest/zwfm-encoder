@@ -400,14 +400,10 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persistence failures are server errors (not-found can happen on concurrent delete)
-	if err := s.config.UpdateStream(updated); err != nil {
+	if err := s.encoder.UpdateStream(updated); err != nil {
 		s.writeConfigError(w, err)
 		return
 	}
-
-	// Restart stream if encoder is running; the encoder owns the delay and
-	// binds the delayed start to the current source run.
-	s.encoder.RestartStream(id)
 
 	s.broadcastConfigChanged()
 	s.writeJSON(w, http.StatusOK, redactStream(updated))

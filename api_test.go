@@ -1416,7 +1416,12 @@ func TestHandleUpdateStreamPasswordKeepReplaceClear(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fixture := seededSensitiveServer(t)
-			fixture.server.encoder = &encoder.Encoder{}
+			enc, err := encoder.New(fixture.server.config, "", filepath.Join(t.TempDir(), "encoder.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = enc.Close() })
+			fixture.server.encoder = enc
 			rec := putStream(t, fixture.server, fixture.streamID, streamUpdateBody(t, tt.password, tt.clear))
 			assertStatus(t, rec, http.StatusOK)
 			stream := fixture.server.config.Stream(fixture.streamID)
