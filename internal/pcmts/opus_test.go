@@ -115,4 +115,8 @@ func TestOpusDrainError(t *testing.T) {
 	if ts, err := m.AppendPCM(nil, nil, true); err == nil || len(ts) != 0 {
 		t.Fatalf("failed drain emitted %d bytes, error %v", len(ts), err)
 	}
+	m.enc = nil // gopus panics
+	if ts, err := m.AppendPCM([]byte("done"), make([]byte, BlockBytes), false); err == nil || string(ts) != "done" {
+		t.Fatalf("panic returned %q, %v; want the earlier output and an error", ts, err)
+	}
 }

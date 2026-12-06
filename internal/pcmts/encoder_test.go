@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
@@ -116,16 +115,13 @@ func TestEncoderLifecycle(t *testing.T) {
 	}
 }
 
-type failingMuxer struct{ panics bool }
+type failingMuxer struct{}
 
 var errCodec = errors.New("codec failed")
 
-func (m *failingMuxer) AppendPCM(dst, _ []byte, end bool) ([]byte, error) {
+func (failingMuxer) AppendPCM(dst, _ []byte, end bool) ([]byte, error) {
 	if !end {
 		return append(dst, "first"...), nil
-	}
-	if m.panics {
-		panic(errCodec)
 	}
 	return append(dst, "done"...), errCodec
 }
@@ -134,16 +130,14 @@ func (m *failingMuxer) AppendPCM(dst, _ []byte, end bool) ([]byte, error) {
 // output it finished.
 func TestEncoderCodecFailureFailsTheRun(t *testing.T) {
 	t.Parallel()
-	for _, panics := range []bool{false, true} {
-		e := start(context.Background(), nil, &failingMuxer{panics: panics})
-		_, _ = e.WriteStdin(make([]byte, BlockBytes))
-		e.CloseStdin()
-		got, readErr := io.ReadAll(e.Stdout())
-		if err := e.Wait(); err == nil || !errors.Is(readErr, err) || !strings.Contains(err.Error(), errCodec.Error()) {
-			t.Fatalf("panics=%t: Wait() = %v, want the codec failure", panics, err)
-		}
-		if want := map[bool]string{false: "firstdone", true: "first"}[panics]; string(got) != want {
-			t.Fatalf("panics=%t: stdout lacks the finished output %q", panics, want)
-		}
+	e := start(context.Background(), nil, failingMuxer{})
+	_, _ = e.WriteStdin(make([]byte, BlockBytes))
+	e.CloseStdin()
+	got, readErr := io.ReadAll(e.Stdout())
+	if err := e.Wait(); !errors.Is(err, errCodec) || !errors.Is(readErr, err) {
+		t.Fatalf("Wait() = %v, want the codec failure", err)
+	}
+	if string(got) != "firstdone" {
+		t.Fatalf("stdout = %q, want the finished output", got)
 	}
 }

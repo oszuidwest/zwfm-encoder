@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 
 	"github.com/thesyncim/gopus"
 )
@@ -47,9 +49,15 @@ func NewOpusMuxer(kbit int) (*OpusMuxer, error) {
 // AppendPCM encodes the whole blocks of pcm and appends the PES packets that
 // complete. At the end it encodes the rest and silence until the encoder's
 // lookahead is out, marks that padding with an end trim and writes the last
-// PES; partial sample frames are dropped.
-func (m *OpusMuxer) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
-	var err error
+// PES; partial sample frames are dropped. A panic in gopus becomes an error
+// after the PES packets completed before it, as an FFmpeg crash would.
+func (m *OpusMuxer) AppendPCM(dst, pcm []byte, end bool) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("opus encoder panicked", "panic", r, "stack", string(debug.Stack()))
+			out, err = dst, fmt.Errorf("opus encoder panicked: %v", r)
+		}
+	}()
 	for ; len(pcm) >= BlockBytes && err == nil; pcm = pcm[BlockBytes:] {
 		dst, err = m.appendFrame(dst, pcm[:BlockBytes], 0)
 	}

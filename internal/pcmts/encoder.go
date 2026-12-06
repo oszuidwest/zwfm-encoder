@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
-	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -89,14 +87,7 @@ func start(ctx context.Context, out io.Writer, mux muxer) *Encoder {
 	return e
 }
 
-func (e *Encoder) encode(mux muxer, out io.Writer) (err error) {
-	// A codec panic fails this run only, as an FFmpeg crash would.
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Error("in-process encoder panicked", "panic", r, "stack", string(debug.Stack()))
-			err = fmt.Errorf("encoder panicked: %v", r)
-		}
-	}()
+func (e *Encoder) encode(mux muxer, out io.Writer) error {
 	buf := make([]byte, readBytes)
 	var ts []byte
 	pending := 0
