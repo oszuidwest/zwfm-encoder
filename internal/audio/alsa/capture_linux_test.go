@@ -6,10 +6,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,20 +169,81 @@ func TestCancelEndsPendingReadAndWait(t *testing.T) {
 	}
 }
 
-// Nobody reads, so the capture blocks handing over audio; Wait still returns
-// once ctx is cancelled (the encoder's unpublished-source path).
-func TestWaitWithoutReaderReturnsAfterCancel(t *testing.T) {
+func TestUnreadCaptureDropsAndStillEnds(t *testing.T) {
 	t.Parallel()
-	d, p := newFakeDevice(t)
+	_, p := newFakeDevice(t)
+	p.period = sampleRate / 10
+	var reads atomic.Int32
+	readMany := make(chan struct{})
+	p.xfer = func(_ uintptr, raw []byte) (int, error) {
+		if reads.Add(1) == 50 { // well past the one-second queue
+			close(readMany)
+		}
+		return len(raw) / 4, nil
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := start(ctx, p)
-	if _, err := d.dev.Write([]byte{1, 2, 3, 4}); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(50 * time.Millisecond)
+	<-readMany
 	cancel()
 	if err := waitDone(t, c); err != nil {
 		t.Fatalf("Wait = %v, want nil", err)
+	}
+	if got, err := io.ReadAll(c); err != nil || len(got) != cap(c.chunks)*sampleRate/10*4 {
+		t.Fatalf("ReadAll after cancel = %d bytes, %v; want the full queue", len(got), err)
+	}
+}
+
+func TestCancelDuringResume(t *testing.T) {
+	t.Parallel()
+	d, p := newFakeDevice(t)
+	resuming := make(chan struct{}, 1)
+	d.cmd = func(request uintptr) error {
+		if request == ioctlResume {
+			select {
+			case resuming <- struct{}{}:
+			default:
+			}
+			return unix.EAGAIN
+		}
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c := start(ctx, p)
+	d.fail(unix.ESTRPIPE)
+	<-resuming
+	cancel()
+	if err := waitDone(t, c); err != nil {
+		t.Fatalf("Wait = %v, want nil", err)
+	}
+	if slices.Contains(d.commands(), ioctlPrepare) {
+		t.Fatalf("commands %#x: cancelled resume must not prepare", d.commands())
+	}
+}
+
+func TestBadStartOrFrameCountEndsCapture(t *testing.T) {
+	t.Parallel()
+	t.Run("START fails", func(t *testing.T) {
+		t.Parallel()
+		d, p := newFakeDevice(t)
+		d.cmd = func(request uintptr) error {
+			if request == ioctlStart {
+				return unix.EIO
+			}
+			return nil
+		}
+		if err := waitDone(t, start(context.Background(), p)); !errors.Is(err, unix.EIO) {
+			t.Fatalf("Wait = %v, want EIO", err)
+		}
+	})
+	for _, frames := range []int{0, -1, 5} {
+		t.Run(fmt.Sprintf("%d frames", frames), func(t *testing.T) {
+			t.Parallel()
+			_, p := newFakeDevice(t)
+			p.xfer = func(uintptr, []byte) (int, error) { return frames, nil }
+			if err := waitDone(t, start(context.Background(), p)); err == nil || !strings.Contains(err.Error(), "frames") {
+				t.Fatalf("Wait = %v, want a frame count error", err)
+			}
+		})
 	}
 }
 
@@ -209,6 +273,10 @@ func TestDisconnectEndsCapture(t *testing.T) {
 			err := waitDone(t, c)
 			if !errors.Is(err, errno) || !errors.Is(readErr, errno) {
 				t.Fatalf("Wait = %v, Read = %v; want both to carry %v", err, readErr, errno)
+			}
+			unplugged := errors.Is(errno, unix.ENODEV) || errors.Is(errno, unix.ENXIO)
+			if strings.Contains(err.Error(), "disconnected") != unplugged {
+				t.Fatalf("Wait = %v; disconnected should be named only for ENODEV and ENXIO", err)
 			}
 		})
 	}

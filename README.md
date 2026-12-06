@@ -19,7 +19,7 @@ Audio streaming software for [ZuidWest FM](https://www.zuidwestfm.nl/) (Linux), 
 
 | Platform | Status | Audio Capture |
 |----------|--------|---------------|
-| Linux (Raspberry Pi) | **Primary** | arecord (ALSA) or [Dante-compatible network input](#dante-compatible-input) |
+| Linux (Raspberry Pi) | **Primary** | ALSA, read by the encoder itself, or [Dante-compatible network input](#dante-compatible-input) |
 | macOS | Development only | FFmpeg (AVFoundation) |
 | Windows | Experimental | FFmpeg (DirectShow) |
 
@@ -33,7 +33,7 @@ On macOS the recording spool is `~/Library/Application Support/encoder/recording
 - [HiFiBerry Digi+ I/O](https://www.hifiberry.com/shop/boards/hifiberry-digi-io/) or [HiFiBerry DAC+ ADC](https://www.hifiberry.com/shop/boards/dacplus-adc/) (not needed with a Dante-compatible input)
 - Raspberry Pi OS Trixie Lite (64-bit)
 - `ffmpeg` (for encoding; it needs no SRT support, because the encoder sends SRT itself)
-- `alsa-utils` (for audio capture via `arecord`)
+- `alsa-utils` (optional: capture needs no ALSA tools, but `alsamixer` sets the HiFiBerry input and its restore service keeps that setting across reboots)
 
 ## Installation
 
@@ -72,6 +72,8 @@ Back up the file before editing and restart with `sudo systemctl restart encoder
 ## Audio Input
 
 Connect the audio output of your audio processor to the HiFiBerry input. The encoder captures 48 kHz, 16-bit stereo.
+
+On Linux the encoder reads the sound card through the kernel's ALSA interface, without `arecord` or alsa-lib. The device list in Settings shows every capture device; `default:CARD=<card>` is the card's first device, as with alsa-lib's default. `hw:` and `plughw:` names with a card and device also work; names that only alsa-lib knows, such as `dsnoop` or devices from `asound.conf`, do not. The card must offer 48 kHz: the encoder converts 24- and 32-bit samples, mono and extra channels, but does not resample. It opens the device exclusively, so no other program can record from it at the same time.
 
 If the input fails or stops delivering audio (none within 30 seconds of opening, or a 10-second gap), the encoder reopens it every 3 to 15 seconds until it returns; streams and recorders keep running. The first failure logs `input_lost` and alerts every configured channel; `input_restored` follows after 10 seconds of steady audio, with the outage duration. An outage stays open across encoder stops and process restarts, so it alerts once. Changing the input in the web interface restarts the encoder. Recordings keep running through restarts and outages: after a second without audio a recorder writes silence, so a file keeps pace with the clock. Only stopping the encoder or the service ends them.
 

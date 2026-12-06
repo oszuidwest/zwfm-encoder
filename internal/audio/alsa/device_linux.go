@@ -41,36 +41,43 @@ func parseDevice(name string) (pcmAddress, error) {
 		keys = []string{"CARD"}
 	case "hw", "plughw":
 		keys = []string{"CARD", "DEV", "SUBDEV"}
-		if dev := os.Getenv("ALSA_PCM_DEVICE"); dev != "" {
-			n, err := parseNumber(dev, 0)
-			if err != nil {
-				return pcmAddress{}, fmt.Errorf("invalid ALSA_PCM_DEVICE %q", dev)
-			}
-			addr.device = n
-		}
 	default:
 		return pcmAddress{}, fmt.Errorf("unsupported ALSA device %q: use default:CARD=<card>, hw:<card>,<device> or plughw:<card>,<device>", name)
 	}
-	if !hasArgs {
-		return addr, nil
-	}
-	for i, arg := range strings.Split(args, ",") {
-		key, value, named := strings.Cut(arg, "=")
-		if !named {
-			if i >= len(keys) {
-				return pcmAddress{}, fmt.Errorf("ALSA device %q: too many arguments", name)
+	seen := map[string]bool{}
+	if hasArgs {
+		for i, arg := range strings.Split(args, ",") {
+			key, value, named := strings.Cut(arg, "=")
+			if !named {
+				if i >= len(keys) {
+					return pcmAddress{}, fmt.Errorf("ALSA device %q: too many arguments", name)
+				}
+				key, value = keys[i], arg
 			}
-			key, value = keys[i], arg
+			key = strings.TrimSpace(key)
+			if !slices.Contains(keys, key) || seen[key] {
+				return pcmAddress{}, fmt.Errorf("ALSA device %q: unsupported or repeated argument %q", name, arg)
+			}
+			seen[key] = true
+			if err := addr.set(key, unquote(strings.TrimSpace(value))); err != nil {
+				return pcmAddress{}, fmt.Errorf("ALSA device %q: %w", name, err)
+			}
 		}
-		key = strings.TrimSpace(key)
-		if !slices.Contains(keys, key) {
-			return pcmAddress{}, fmt.Errorf("ALSA device %q: unsupported argument %q", name, arg)
-		}
-		if err := addr.set(key, strings.Trim(strings.TrimSpace(value), `"'`)); err != nil {
-			return pcmAddress{}, fmt.Errorf("ALSA device %q: %w", name, err)
+	}
+	if dev := os.Getenv("ALSA_PCM_DEVICE"); kind != "default" && kind != "sysdefault" && !seen["DEV"] && dev != "" {
+		if err := addr.set("DEV", dev); err != nil {
+			return pcmAddress{}, fmt.Errorf("ALSA_PCM_DEVICE: %w", err)
 		}
 	}
 	return addr, nil
+}
+
+// unquote strips one pair of matching quotes.
+func unquote(s string) string {
+	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
+		return s[1 : len(s)-1]
+	}
+	return s
 }
 
 // set applies one CARD, DEV or SUBDEV argument.

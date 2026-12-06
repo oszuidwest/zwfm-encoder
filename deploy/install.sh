@@ -217,7 +217,8 @@ if [ "$DO_UPDATES" == "y" ]; then
   apt_update --silent
 fi
 
-# Install dependencies (including jq for config generation)
+# Install dependencies: jq for config generation; alsa-utils for alsamixer and
+# for restoring the HiFiBerry mixer settings at boot (capture needs no ALSA tools)
 echo -e "${BLUE}►► Installing FFmpeg, alsa-utils, and jq...${NC}"
 apt_install --silent ffmpeg alsa-utils jq
 

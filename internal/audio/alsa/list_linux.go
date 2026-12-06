@@ -137,8 +137,8 @@ func findCard(name string) (*card, error) {
 	return nil, errors.Join(append([]error{fmt.Errorf("ALSA card %q not found", name)}, errs...)...)
 }
 
-// Devices lists every capture PCM of every card. Cards that cannot be read
-// are skipped; the error reports why nothing could be listed.
+// Devices lists every capture PCM of every card it can read, and why it
+// could not read the others.
 func Devices() ([]Device, error) {
 	indexes, err := cardIndexes()
 	if err != nil {
@@ -155,10 +155,7 @@ func Devices() ([]Device, error) {
 		devices = append(devices, c.captureDevices(&errs)...)
 		c.close()
 	}
-	if len(devices) == 0 {
-		return nil, errors.Join(errs...)
-	}
-	return devices, nil
+	return devices, errors.Join(errs...)
 }
 
 func (c *card) captureDevices(errs *[]error) []Device {

@@ -27,10 +27,10 @@ func openALSA(ctx context.Context, device string) (Source, error) {
 // Devices lists ALSA capture devices without using the device cache.
 func (cfg *CaptureConfig) Devices() []Device {
 	listed, err := alsa.Devices()
+	if err != nil {
+		slog.Warn("could not list every audio device", "error", err)
+	}
 	if len(listed) == 0 {
-		if err != nil {
-			slog.Error("failed to list audio devices", "error", err)
-		}
 		return []Device{{ID: alsa.DefaultDevice, Name: "HiFiBerry (default)"}}
 	}
 	devices := make([]Device, len(listed))

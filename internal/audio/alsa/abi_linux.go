@@ -60,7 +60,7 @@ type hwParams struct {
 	rmask     uint32
 	_         uint32 // cmask
 	info      uint32
-	_         uint32 // msbits
+	msbits    uint32
 	rateNum   uint32
 	rateDen   uint32
 	fifoSize  uint
@@ -88,7 +88,7 @@ type swParams struct {
 // xferi is struct snd_xferi.
 type xferi struct {
 	result int
-	buf    uintptr
+	buf    unsafe.Pointer
 	frames uint
 }
 
