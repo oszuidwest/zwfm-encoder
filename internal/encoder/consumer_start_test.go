@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/streaming"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -37,7 +38,6 @@ func TestStopCancelsDelayedProductionConsumerStarts(t *testing.T) {
 			t.Cleanup(e.alertOrchestrator.Close)
 			e.state, e.sourceRunID = types.StateRunning, 1
 			e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
-			e.srtAvailable = true
 			e.streamManager = streaming.NewManager(nonexistentFFmpeg)
 			e.config.Streaming.Streams = []types.Stream{
 				{ID: "disabled", Host: "localhost", Port: 9000, Codec: types.CodecMP3},
@@ -260,10 +260,10 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.streamManager = streaming.NewManager(ffmpeg)
-			e.srtAvailable = true
-			// MP3 streams run the FFmpeg stand-in; PCM would run in-process.
-			stream := types.Stream{ID: "s1", Enabled: true, Host: "localhost", Port: 9000, Codec: types.CodecMP3}
-			unsaved := types.Stream{ID: "s2", Enabled: true, Host: "localhost", Port: 9100, Codec: types.CodecMP3}
+			// MP3 streams run the FFmpeg stand-in, whose bitrate tells them apart.
+			port := acceptingSRTServer(t)
+			stream := types.Stream{ID: "s1", Enabled: true, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3, Bitrate: 192}
+			unsaved := types.Stream{ID: "s2", Enabled: true, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3, Bitrate: 128}
 			e.config.Streaming.Streams = []types.Stream{stream, unsaved}
 
 			// Run 1 is live and both streams run.
@@ -276,8 +276,8 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			savedProcess := fakeFFmpegProcess(t, ffmpeg, ":9000?")
-			unsavedProcess := fakeFFmpegProcess(t, ffmpeg, ":9100?")
+			savedProcess := fakeFFmpegProcess(t, ffmpeg, "-b:a 192k")
+			unsavedProcess := fakeFFmpegProcess(t, ffmpeg, "-b:a 128k")
 
 			if tc.outage {
 				// Run 1 failed; runSourceLoop backs off in StateStarting.
@@ -287,7 +287,7 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 			}
 
 			// The operator saves the stream, as handleUpdateStream does.
-			stream.Enabled, stream.Port = tc.enabled, 9001
+			stream.Enabled, stream.Bitrate = tc.enabled, 256
 			if err := e.config.UpdateStream(&stream); err != nil {
 				t.Fatal(err)
 			}
@@ -327,7 +327,7 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 				if status, exists := e.streamManager.Statuses(e.config.Stream)["s1"]; exists {
 					t.Fatalf("disabled stream still has a process in state %q", status.State)
 				}
-			} else if err := fakeFFmpegProcess(t, ffmpeg, ":9001?").Signal(syscall.Signal(0)); err != nil {
+			} else if err := fakeFFmpegProcess(t, ffmpeg, "-b:a 256k").Signal(syscall.Signal(0)); err != nil {
 				t.Fatalf("the edited stream lost its FFmpeg process: %v", err)
 			}
 			if err := unsavedProcess.Signal(syscall.Signal(0)); err != nil {
@@ -335,6 +335,22 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// acceptingSRTServer returns the port of an SRT listener that keeps every caller connected.
+func acceptingSRTServer(t *testing.T) int {
+	t.Helper()
+	port := freeUDPPort(t)
+	cfg := srt.DefaultConfig()
+	server := &srt.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Config: &cfg,
+		HandleConnect: func(srt.ConnRequest) srt.ConnType { return srt.PUBLISH },
+		HandlePublish: func(conn srt.Conn) { _, _ = io.Copy(io.Discard, conn) }}
+	if err := server.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = server.Serve() }()
+	t.Cleanup(server.Shutdown)
+	return port
 }
 
 // restartWhileRunPublishes calls RestartStream and runs publish while the

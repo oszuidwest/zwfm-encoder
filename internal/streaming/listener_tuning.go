@@ -38,7 +38,7 @@ func listenerQueueChunks(stream *types.Stream) int {
 	}
 	bytesPerSec := listenerBytesPerSecond(stream)
 	targetBytes := bytesPerSec * int(listenerBufferDuration.Milliseconds()) / 1000
-	chunks := (targetBytes + listenerStdoutBufferSize - 1) / listenerStdoutBufferSize
+	chunks := (targetBytes + encoderStdoutBufferSize - 1) / encoderStdoutBufferSize
 	return min(max(chunks, minListenerQueueChunks), maxListenerQueueChunks)
 }
 

@@ -39,7 +39,7 @@ func TestListenerQueueBuffersTargetDurationWithinBounds(t *testing.T) {
 				t.Fatalf("listenerQueueChunks() = %d, want %d", chunks, tt.want)
 			}
 
-			bufferedBytes := chunks * listenerStdoutBufferSize
+			bufferedBytes := chunks * encoderStdoutBufferSize
 			targetBytes := listenerBytesPerSecond(stream) * int(listenerBufferDuration.Milliseconds()) / 1000
 			if chunks < maxListenerQueueChunks && bufferedBytes < targetBytes {
 				t.Fatalf("queue buffers %d bytes, want at least target %d bytes", bufferedBytes, targetBytes)

@@ -32,7 +32,7 @@ On macOS the recording spool is `~/Library/Application Support/encoder/recording
 - Raspberry Pi 4 or 5
 - [HiFiBerry Digi+ I/O](https://www.hifiberry.com/shop/boards/hifiberry-digi-io/) or [HiFiBerry DAC+ ADC](https://www.hifiberry.com/shop/boards/dacplus-adc/) (not needed with a Dante-compatible input)
 - Raspberry Pi OS Trixie Lite (64-bit)
-- `ffmpeg` (for encoding; SRT protocol support is only required for MP3 and Opus push streams)
+- `ffmpeg` (for encoding; it needs no SRT support, because the encoder sends SRT itself)
 - `alsa-utils` (for audio capture via `arecord`)
 
 ## Installation
@@ -95,7 +95,7 @@ This receive-only implementation is experimental and unofficial: it is not Dante
 
 ## Streaming
 
-- **Push to server** (`mode: "caller"`): the encoder connects to a remote SRT listener. MP3 and Opus require FFmpeg with SRT support; PCM is sent by the encoder itself.
+- **Push to server** (`mode: "caller"`): the encoder connects to a remote SRT listener and sends the stream itself, for every codec.
 - **Local pull listener** (`mode: "listener"`): the encoder opens a local SRT port that clients pull from, for example `srt://<encoder-ip>:9000?mode=caller`. Each stream uses its own port and accepts up to 16 clients.
 
 SRT encryption is optional: leave the password empty, or use 10-64 characters. Listener streams listen on all interfaces, so set a password or firewall their ports on untrusted networks.

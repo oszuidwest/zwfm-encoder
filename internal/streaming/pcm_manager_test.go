@@ -5,6 +5,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,27 @@ import (
 
 func pcmCallerStream(port int) *types.Stream {
 	return &types.Stream{ID: "pcm", Enabled: true, Host: "127.0.0.1", Port: port, StreamID: "studio", Codec: types.CodecPCM}
+}
+
+const callerPassword = "caller-secret"
+
+// callerCodecs covers both encoders behind a caller: the in-process PCM
+// encoder, and an FFmpeg process, here a stand-in that copies stdin to stdout.
+var callerCodecs = []struct {
+	name   string
+	codec  types.Codec
+	ffmpeg func(t *testing.T) string
+}{
+	{"pcm", types.CodecPCM, func(*testing.T) string { return noFFmpeg }},
+	{"mp3", types.CodecMP3, func(t *testing.T) string { return writeFakeFFmpeg(t, "#!/bin/sh\nexec cat\n") }},
+}
+
+// acceptEncrypted accepts publishers of stream id studio with callerPassword.
+func acceptEncrypted(req srt.ConnRequest) srt.ConnType {
+	if req.StreamId() != "studio" || !req.IsEncrypted() || req.SetPassphrase(callerPassword) != nil {
+		return srt.REJECT
+	}
+	return srt.PUBLISH
 }
 
 // Match the capture loop's 10 ms cadence.
@@ -40,7 +62,12 @@ func feedAudio(t *testing.T, m *Manager) {
 
 func startPCMStream(t *testing.T, stream *types.Stream) (*Manager, *streamEventRecorder) {
 	t.Helper()
-	m := NewManager(noFFmpeg)
+	return startStreamWith(t, noFFmpeg, stream)
+}
+
+func startStreamWith(t *testing.T, ffmpegPath string, stream *types.Stream) (*Manager, *streamEventRecorder) {
+	t.Helper()
+	m := NewManager(ffmpegPath)
 	events := recordStreamEvents(m)
 	if started, err := m.Start(stream); err != nil || !started {
 		t.Fatalf("Start() = %v, %v; want started", started, err)
@@ -48,71 +75,86 @@ func startPCMStream(t *testing.T, stream *types.Stream) (*Manager, *streamEventR
 	return m, events
 }
 
-func TestPCMCallerStreamLifecycle(t *testing.T) {
+func TestCallerStreamLifecycle(t *testing.T) {
 	t.Parallel()
-	var server atomic.Pointer[srt.Conn]
-	connClosed := make(chan struct{})
-	port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.PUBLISH }, func(conn srt.Conn) {
-		defer close(connClosed)
-		server.Store(&conn)
-		_, _ = io.Copy(io.Discard, conn)
-	})
-	stream := pcmCallerStream(port)
-	m, events := startPCMStream(t, stream)
-	monitorDone := startMonitor(t, m, stream)
-	feedAudio(t, m)
+	for _, tc := range callerCodecs {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var server atomic.Pointer[srt.Conn]
+			connClosed := make(chan struct{})
+			port := startTestSRTServer(t, acceptEncrypted, func(conn srt.Conn) {
+				defer close(connClosed)
+				server.Store(&conn)
+				_, _ = io.Copy(io.Discard, conn)
+			})
+			stream := pcmCallerStream(port)
+			stream.Codec, stream.Password = tc.codec, callerPassword
+			m, events := startStreamWith(t, tc.ffmpeg(t), stream)
+			monitorDone := startMonitor(t, m, stream)
+			feedAudio(t, m)
 
-	// Stats counts packets on arrival; Read waits for the caller's 2 s latency.
-	waitUntil(t, "transport stream at the listener", func() bool {
-		var stats srt.Statistics
-		if conn := server.Load(); conn != nil {
-			(*conn).Stats(&stats)
-		}
-		return stats.Accumulated.PktRecv > 0
-	})
-	status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]
-	if status.State != types.ProcessRunning || status.Error != "" || status.RetryCount != 0 {
-		t.Fatalf("status = %+v, want running without error or retries", status)
-	}
-	if started := events.last("stream_started"); started.mode != "caller" || started.message != "Connecting to "+stream.Endpoint() {
-		t.Fatalf("stream_started = %+v", started)
-	}
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatal(err)
-	}
-	waitMonitorDone(t, monitorDone)
-	waitDone(t, connClosed, "the SRT connection to close after Stop")
-	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) || m.current(stream.ID) != nil {
-		t.Fatalf("events = %v, entry left = %t; want started, stopped and no entry", got, m.current(stream.ID) != nil)
+			// Stats counts packets on arrival; Read waits for the caller's 2 s latency.
+			waitUntil(t, "the stream at the listener", func() bool {
+				var stats srt.Statistics
+				if conn := server.Load(); conn != nil {
+					(*conn).Stats(&stats)
+				}
+				return stats.Accumulated.PktRecv > 0
+			})
+			status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]
+			if status.State != types.ProcessRunning || status.Error != "" || status.RetryCount != 0 {
+				t.Fatalf("status = %+v, want running without error or retries", status)
+			}
+			if started := events.last("stream_started"); started.mode != "caller" || started.message != "Connecting to "+stream.Endpoint() {
+				t.Fatalf("stream_started = %+v", started)
+			}
+			if err := m.Stop(stream.ID); err != nil {
+				t.Fatal(err)
+			}
+			waitMonitorDone(t, monitorDone)
+			waitDone(t, connClosed, "the SRT connection to close after Stop")
+			if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) || m.current(stream.ID) != nil {
+				t.Fatalf("events = %v, entry left = %t; want started, stopped and no entry", got, m.current(stream.ID) != nil)
+			}
+		})
 	}
 }
 
-func TestPCMCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
+func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 	t.Parallel()
-	var connections atomic.Int32
-	port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.PUBLISH }, func(conn srt.Conn) {
-		if connections.Add(1) == 1 {
-			// Closing immediately after the handshake can lose shutdown and incur a 5 s idle timeout.
-			time.Sleep(200 * time.Millisecond)
-			_ = conn.Close()
-			return
-		}
-		_, _ = io.Copy(io.Discard, conn)
-	})
-	stream := pcmCallerStream(port)
-	m, events := startPCMStream(t, stream)
-	m.mu.Lock()
-	m.streams[stream.ID].backoff = util.NewBackoff(100*time.Millisecond, 100*time.Millisecond)
-	m.mu.Unlock()
-	startMonitor(t, m, stream)
+	for _, tc := range callerCodecs {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var connections atomic.Int32
+			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.PUBLISH }, func(conn srt.Conn) {
+				if connections.Add(1) == 1 {
+					// Closing immediately after the handshake can lose shutdown and incur a 5 s idle timeout.
+					time.Sleep(200 * time.Millisecond)
+					_ = conn.Close()
+					return
+				}
+				_, _ = io.Copy(io.Discard, conn)
+			})
+			stream := pcmCallerStream(port)
+			stream.Codec = tc.codec
+			m, events := startStreamWith(t, tc.ffmpeg(t), stream)
+			m.mu.Lock()
+			m.streams[stream.ID].backoff = util.NewBackoff(100*time.Millisecond, 100*time.Millisecond)
+			m.mu.Unlock()
+			startMonitor(t, m, stream)
 
-	// Dialing is concurrent, so the second connection can precede its event.
-	waitUntil(t, "a reconnect", func() bool { return connections.Load() == 2 && len(events.names()) >= 4 })
-	if got := events.names(); !slices.Equal(got[:4], []string{"stream_started", "stream_error", "stream_retry", "stream_started"}) {
-		t.Fatalf("events = %v, want started, error, retry, started", got)
-	}
-	if status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]; status.State != types.ProcessRunning || status.RetryCount != 1 {
-		t.Fatalf("status after reconnect = %+v, want running with 1 retry", status)
+			// Dialing is concurrent, so the second connection can precede its event.
+			waitUntil(t, "a reconnect", func() bool { return connections.Load() == 2 && len(events.names()) >= 4 })
+			if got := events.names(); !slices.Equal(got[:4], []string{"stream_started", "stream_error", "stream_retry", "stream_started"}) {
+				t.Fatalf("events = %v, want started, error, retry, started", got)
+			}
+			if err := events.last("stream_error").err; !strings.Contains(err, "srt connection to "+stream.Endpoint()+" closed") {
+				t.Fatalf("stream_error = %q, want the closed connection", err)
+			}
+			if status := m.Statuses(func(string) *types.Stream { return stream })[stream.ID]; status.State != types.ProcessRunning || status.RetryCount != 1 {
+				t.Fatalf("status after reconnect = %+v, want running with 1 retry", status)
+			}
+		})
 	}
 }
 

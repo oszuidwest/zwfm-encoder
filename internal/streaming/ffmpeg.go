@@ -1,10 +1,8 @@
-// Package streaming manages SRT streams using FFmpeg or an in-process PCM encoder.
+// Package streaming manages SRT streams. gosrt sends every stream; FFmpeg or
+// the in-process PCM encoder only encodes.
 package streaming
 
 import (
-	"fmt"
-	"net/url"
-	"strconv"
 	"time"
 
 	srt "github.com/datarhei/gosrt"
@@ -19,24 +17,12 @@ import (
 // this value to benefit.
 const callerSRTLatency = 2 * time.Second
 
-// buildEncodeArgs returns the shared FFmpeg input and codec arguments used by
-// both caller and listener encoding modes.
-func buildEncodeArgs(stream *types.Stream) []string {
-	codecArgs := types.BuildCodecArgs(stream.Codec, stream.Bitrate)
+// BuildPipeArgs returns FFmpeg arguments that encode stdin to stdout, for
+// callers and listeners alike.
+func BuildPipeArgs(stream *types.Stream) []string {
 	args := ffmpeg.BaseInputArgs()
 	args = append(args, "-hide_banner", "-loglevel", "warning", "-codec:a")
-	return append(args, codecArgs...)
-}
-
-// BuildCallerArgs returns FFmpeg arguments for caller-mode SRT streaming.
-func BuildCallerArgs(stream *types.Stream) []string {
-	args := buildEncodeArgs(stream)
-	return append(args, "-f", stream.Codec.Format(), BuildSRTURL(stream))
-}
-
-// BuildListenerPipeArgs returns FFmpeg arguments for listener-mode pipe encoding.
-func BuildListenerPipeArgs(stream *types.Stream) []string {
-	args := buildEncodeArgs(stream)
+	args = append(args, types.BuildCodecArgs(stream.Codec, stream.Bitrate)...)
 	format := stream.Codec.Format()
 	if format == "mpegts" {
 		args = append(args, "-pat_period", "0.1")
@@ -44,30 +30,14 @@ func BuildListenerPipeArgs(stream *types.Stream) []string {
 	return append(args, "-f", format, "pipe:1")
 }
 
-// Caller-mode SRT options shared by FFmpeg and gosrt.
+// Caller-mode SRT options, as FFmpeg's libsrt caller used them.
 const (
 	callerSRTPayloadSize = 1316 // pkt_size: 7 TS packets
 	srtPBKeyLen          = 16   // pbkeylen when a password is set
 )
 
-// BuildSRTURL constructs a caller-mode SRT streaming URL.
-func BuildSRTURL(stream *types.Stream) string {
-	params := url.Values{}
-	params.Set("pkt_size", strconv.Itoa(callerSRTPayloadSize))
-	params.Set("oheadbw", "100")
-	params.Set("maxbw", "-1")
-	params.Set("transtype", "live")
-	params.Set("latency", strconv.FormatInt(callerSRTLatency.Microseconds(), 10))
-	params.Set("mode", string(types.StreamModeCaller))
-	params.Set("streamid", stream.StreamID)
-	if stream.Password != "" {
-		params.Set("passphrase", stream.Password)
-		params.Set("pbkeylen", strconv.Itoa(srtPBKeyLen))
-	}
-	return fmt.Sprintf("srt://%s:%d?%s", stream.Host, stream.Port, params.Encode())
-}
-
-// gosrt latency sets both directions; v0.13 ignores OverheadBW and MaxBW.
+// callerSRTConfig sets latency in both directions, like libsrt. FFmpeg also
+// set oheadbw and maxbw, which gosrt v0.13 ignores.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
 	cfg.PayloadSize = callerSRTPayloadSize

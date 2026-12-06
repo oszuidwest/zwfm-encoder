@@ -27,7 +27,9 @@ var errStoppedByUser = errors.New("stopped by user")
 // At ~100ms per chunk, 5 chunks provides ~500ms of buffer.
 const audioBufferSize = 5
 
-const listenerStdoutBufferSize = 4 * 1024
+// encoderStdoutBufferSize is the read size for an encoder's output. It holds
+// a whole PCM block (at most 3008 bytes), which io.Pipe hands over in one read.
+const encoderStdoutBufferSize = 4 * 1024
 
 // Variables so lifecycle tests can shorten escalation without changing production defaults.
 var (
@@ -382,18 +384,21 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	return s, nil
 }
 
+// startCallerProcess starts a caller: the stream's encoder, whose output
+// gosrt sends to the listener.
 func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
-	if stream.Codec.StreamsInProcess() {
-		return asProcess(startPCMCaller(ctx, stream, callerSRTConfig(stream)))
-	}
-	return asProcess(ffmpeg.StartProcessContext(ctx, m.ffmpegPath, BuildCallerArgs(stream)))
+	return asProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), func(ctx context.Context) (encoderProcess, error) {
+		return m.startEncoder(ctx, stream)
+	}))
 }
 
-func (m *Manager) startListenerProcess(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
+// startEncoder starts the encoder that writes stream's codec to Stdout: the
+// in-process PCM encoder, or FFmpeg for other codecs.
+func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (encoderProcess, error) {
 	if stream.Codec.StreamsInProcess() {
-		return asProcess(startPCMListenerEncoder(ctx))
+		return asProcess(startPCMEncoder(ctx))
 	}
-	return asProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildListenerPipeArgs(stream)))
+	return asProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildPipeArgs(stream)))
 }
 
 // Return a nil interface on error, not an interface holding a typed nil.
@@ -484,7 +489,7 @@ func (m *Manager) startListenerEncoderRun(
 ) error {
 	slog.Info("starting listener encoder", "stream_id", streamID, "host", cfg.ListenerBindHost(), "port", cfg.Port, "codec", cfg.Codec)
 
-	result, err := m.startListenerProcess(ctx, cfg)
+	result, err := m.startEncoder(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -540,7 +545,7 @@ func (m *Manager) runListenerStdoutReader(streamID string, s *Stream, run *encod
 		return
 	}
 
-	buf := make([]byte, listenerStdoutBufferSize)
+	buf := make([]byte, encoderStdoutBufferSize)
 	for {
 		n, err := stdout.Read(buf)
 		if n > 0 && s.fanout != nil {

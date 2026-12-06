@@ -112,7 +112,7 @@ func TestPCMEncoderSamplesMatchFFmpegS302M(t *testing.T) {
 	// The FFmpeg pipeline PCM streams used before, from the same builder; it
 	// logs at warning level.
 	ffmpegTS := runTool(t, true, pcm, ffmpegPath,
-		BuildListenerPipeArgs(&types.Stream{Mode: types.StreamModeListener, Codec: types.CodecPCM})...)
+		BuildPipeArgs(&types.Stream{Mode: types.StreamModeListener, Codec: types.CodecPCM})...)
 	ourTS, _ := encodeWithPCMEncoder(t, pcm)
 
 	// Both streams go through FFmpeg's own demuxer, not a parser of ours.

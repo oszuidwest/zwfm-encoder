@@ -188,8 +188,6 @@ func (s *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 		// Recording
 		RecordingHasAPIKey:          cfg.RecordingAPIKey != "",
 		RecordingMaxDurationMinutes: cfg.RecordingMaxDurationMinutes,
-		SRTAvailable:                s.encoder.SRTAvailable(),
-		SRTError:                    s.encoder.SRTErrorMessage(),
 
 		// Entities
 		Streams:   redactSlice(cfg.Streams, redactStream),

@@ -126,7 +126,7 @@ confirmed remote output.
 
 - **Severity:** `error`
 - **UI Label:** Error
-- **Triggered:** When FFmpeg reports an error or the stream process exits unexpectedly. For local SRT listeners, subscriber disconnects are not stream errors; listener encoder exits are errors and retry through the normal backoff path while the fan-out listener remains bound.
+- **Triggered:** When the encoder (FFmpeg for MP3 and Opus) reports an error or exits unexpectedly, or when a push stream's SRT connection fails or closes. For local SRT listeners, subscriber disconnects are not stream errors; listener encoder exits are errors and retry through the normal backoff path while the fan-out listener remains bound.
 
 ```json
 {

@@ -161,6 +161,12 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
 			return NewManager(noFFmpeg), pcmCallerStream(port)
 		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
+		{"ffmpeg connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
+			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
+			stream := pcmCallerStream(port)
+			stream.Codec = types.CodecMP3
+			return NewManager(fakeLongRunningExecutable(t)), stream
+		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, stream := tc.setup(t)
