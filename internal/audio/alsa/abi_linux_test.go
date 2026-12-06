@@ -7,8 +7,7 @@ import (
 	"unsafe"
 )
 
-// The expected layouts follow include/uapi/sound/asound.h (Linux v6.12): 64
-// is amd64 and arm64 (LP64), 32 is arm EABI.
+// Layouts match asound.h (v6.12): LP64 on amd64 and arm64, ILP32 on arm EABI.
 func TestABILayout(t *testing.T) {
 	t.Parallel()
 	is64 := unsafe.Sizeof(uintptr(0)) == 8
@@ -86,7 +85,6 @@ func TestIoctlNumbers(t *testing.T) {
 		{"SNDRV_PCM_IOCTL_SW_PARAMS", ioctlSWParams, pick(0xC0884113, 0xC0684113)},
 		{"SNDRV_PCM_IOCTL_PREPARE", ioctlPrepare, 0x4140},
 		{"SNDRV_PCM_IOCTL_START", ioctlStart, 0x4142},
-		{"SNDRV_PCM_IOCTL_DROP", ioctlDrop, 0x4143},
 		{"SNDRV_PCM_IOCTL_RESUME", ioctlResume, 0x4147},
 		{"SNDRV_PCM_IOCTL_READI_FRAMES", ioctlReadIFrames, pick(0x80184151, 0x800C4151)},
 		{"SNDRV_CTL_IOCTL_CARD_INFO", ioctlCtlCardInfo, 0x81785501},

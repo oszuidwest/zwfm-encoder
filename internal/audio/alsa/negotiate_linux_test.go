@@ -16,17 +16,14 @@ type combo struct {
 	format   int
 }
 
-// fakeHardware plays the kernel's part in HW_REFINE and HW_PARAMS for a
-// device with a fixed set of rates, formats per channel count, and period
-// and buffer ranges. HW_PARAMS chooses like snd_pcm_hw_params_choose: first
-// format, fewest channels, lowest rate, smallest period, largest buffer.
+// fakeHardware approximates HW_REFINE and HW_PARAMS for the cases under test.
 type fakeHardware struct {
 	rates       []uint32
-	formats     map[uint32][]int // channel count -> formats
+	formats     map[uint32][]int // by channel count
 	period      [2]uint32
 	buffer      [2]uint32
-	failParams  int   // HW_PARAMS refuses this format although refine allows it
-	refineError error // an operational failure of every refine
+	failParams  int // HW_PARAMS refuses this format although refine allows it
+	refineError error
 }
 
 func (f *fakeHardware) apply(request uintptr, hw *hwParams) error {
@@ -44,7 +41,7 @@ func (f *fakeHardware) apply(request uintptr, hw *hwParams) error {
 		}
 	}
 	var combos []combo
-	for format := range 64 { // every format the device may offer, in mask order
+	for format := range 64 {
 		for channels, formats := range f.formats {
 			if hw.interval(hwParamChannels).contains(channels) && hw.hasFormat(format) && slices.Contains(formats, format) {
 				combos = append(combos, combo{channels, format})
@@ -75,9 +72,8 @@ func (f *fakeHardware) apply(request uintptr, hw *hwParams) error {
 	return nil
 }
 
-// choose settles every parameter like snd_pcm_hw_params_choose.
 func choose(hw *hwParams, combos []combo, rate uint32) {
-	c := combos[0] // the first format; its fewest channels
+	c := combos[0]
 	for _, o := range combos {
 		if o.format == c.format && o.channels < c.channels {
 			c = o
@@ -196,7 +192,7 @@ func TestCheckParamsRejectsWrongRate(t *testing.T) {
 	hw.setMask(hwParamFormat, pcmFormatS16LE)
 	hw.setInteger(hwParamPeriodSize, 960)
 	hw.setInteger(hwParamBufferSize, 24000)
-	hw.rateNum, hw.rateDen = 48001, 1 // a clock the driver reports as off
+	hw.rateNum, hw.rateDen = 48001, 1
 	var p pcm
 	if err := p.checkParams(&hw, converter{format: captureFormats[0], channels: 2}); err == nil {
 		t.Fatal("checkParams accepted 48001/1 Hz")

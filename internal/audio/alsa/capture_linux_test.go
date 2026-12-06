@@ -19,14 +19,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// fakeDevice is a pcm backed by a pipe: what the test writes to dev is
-// captured s16 stereo, read through the same netpoller path as a sound card.
+// fakeDevice uses a pipe to exercise the netpoller path without ALSA hardware.
 type fakeDevice struct {
 	dev *os.File
 
 	mu   sync.Mutex
 	cmds []uintptr
-	errs []error // returned by the next transfers, before reading the pipe
+	errs []error
 	cmd  func(request uintptr) error
 }
 
@@ -43,7 +42,7 @@ func newFakeDevice(t *testing.T) (*fakeDevice, *pcm) {
 	}
 	d := &fakeDevice{dev: w}
 	p.conv = converter{format: captureFormats[0], channels: 2}
-	p.period = 4
+	p.period = 1
 	p.xfer = func(fd uintptr, raw []byte) (int, error) {
 		d.mu.Lock()
 		if len(d.errs) > 0 {
@@ -58,7 +57,7 @@ func newFakeDevice(t *testing.T) (*fakeDevice, *pcm) {
 			return 0, err
 		}
 		if n == 0 {
-			return 0, unix.ENODEV // the test closed the device
+			return 0, unix.ENODEV
 		}
 		return n / 4, nil
 	}
@@ -137,13 +136,38 @@ func TestCaptureDeliversAudio(t *testing.T) {
 	if err := waitDone(t, c); err != nil {
 		t.Fatalf("Wait after cancel = %v, want nil", err)
 	}
-	if cmds := d.commands(); cmds[len(cmds)-1] != ioctlDrop {
-		t.Fatalf("commands %#x, want DROP last", cmds)
+}
+
+func TestPartialReadsMakeWholePeriods(t *testing.T) {
+	t.Parallel()
+	d, p := newFakeDevice(t)
+	p.period = 4
+	read := p.xfer
+	p.xfer = func(fd uintptr, raw []byte) (int, error) { return read(fd, raw[:4]) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := start(ctx, p)
+	if _, err := d.dev.Write(make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.Read(make([]byte, 64)); n != 16 || err != nil {
+		t.Fatalf("Read = %d, %v; want one whole period of 16 bytes", n, err)
 	}
 }
 
-// The encoder cancels while its distributor waits in Read with no audio
-// coming, then waits for both without a deadline.
+func TestCancelDuringCleanupKeepsFailure(t *testing.T) {
+	t.Parallel()
+	d, p := newFakeDevice(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	release := p.release
+	p.release = func() { cancel(); release() }
+	c := start(ctx, p)
+	d.fail(unix.EIO)
+	if err := waitDone(t, c); !errors.Is(err, unix.EIO) {
+		t.Fatalf("Wait = %v, want EIO", err)
+	}
+}
+
 func TestCancelEndsPendingReadAndWait(t *testing.T) {
 	t.Parallel()
 	_, p := newFakeDevice(t)
@@ -302,7 +326,7 @@ func TestSuspendResumes(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
-		resumes []error // results of successive RESUME calls
+		resumes []error
 		want    []uintptr
 	}{
 		{

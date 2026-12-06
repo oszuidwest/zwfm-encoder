@@ -15,23 +15,17 @@ import (
 // DefaultDevice is the HiFiBerry ADC of the reference Raspberry Pi setup.
 const DefaultDevice = "default:CARD=sndrpihifiberry"
 
-// pcmAddress names one PCM device on one card. card is an index or a card
-// ID; subdevice -1 takes any free subdevice.
+// pcmAddress uses subdevice -1 for any free subdevice.
 type pcmAddress struct {
 	card      string
 	device    int
 	subdevice int
 }
 
-// parseDevice maps an ALSA PCM name to the hardware device it opens.
-//
-// default and sysdefault open device 0 of the card. That is what alsa-lib's
-// generic pcm/default.conf does (plug over hw:CARD) unless the card's driver
-// ships its own configuration or asound.conf overrides it; the HiFiBerry
-// drivers ship none. hw and plughw take the card, device and subdevice
-// positionally or as CARD=, DEV= and SUBDEV=, without alsa-lib's quoting
-// rules; plughw converts formats here, not through alsa-lib's plug layer.
-// Other names, such as dsnoop or names from asound.conf, need alsa-lib.
+// parseDevice accepts a subset of ALSA names without reading alsa-lib's
+// configuration: default and sysdefault open device 0 of the card, which
+// alsa-lib's generic pcm.default also does unless a card or asound.conf
+// configuration overrides it.
 func parseDevice(name string) (pcmAddress, error) {
 	addr := pcmAddress{card: defaultCard(), device: 0, subdevice: -1}
 	kind, args, hasArgs := strings.Cut(strings.TrimSpace(name), ":")
@@ -72,7 +66,6 @@ func parseDevice(name string) (pcmAddress, error) {
 	return addr, nil
 }
 
-// unquote strips one pair of matching quotes.
 func unquote(s string) string {
 	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
 		return s[1 : len(s)-1]
@@ -80,7 +73,6 @@ func unquote(s string) string {
 	return s
 }
 
-// set applies one CARD, DEV or SUBDEV argument.
 func (a *pcmAddress) set(key, value string) error {
 	var err error
 	switch key {
@@ -100,7 +92,6 @@ func (a *pcmAddress) set(key, value string) error {
 	return nil
 }
 
-// parseNumber parses a decimal integer of at least lowest.
 func parseNumber(s string, lowest int) (int, error) {
 	n, err := strconv.Atoi(s)
 	if err != nil || n < lowest || n > math.MaxInt32 {
@@ -109,8 +100,8 @@ func parseNumber(s string, lowest int) (int, error) {
 	return n, nil
 }
 
-// defaultCard follows alsa-lib's pcm.default: ALSA_PCM_CARD, then ALSA_CARD,
-// then card 0 (defaults.pcm.card).
+// defaultCard uses ALSA_PCM_CARD, then ALSA_CARD, then card 0, like
+// alsa-lib's pcm.default with the stock defaults.pcm.card.
 func defaultCard() string {
 	for _, env := range []string{"ALSA_PCM_CARD", "ALSA_CARD"} {
 		if card := os.Getenv(env); card != "" {
@@ -120,9 +111,7 @@ func defaultCard() string {
 	return "0"
 }
 
-// deviceID is the name a listed capture device is stored under: device 0
-// keeps the default:CARD= form the arecord listing produced, so saved
-// configurations still match.
+// deviceID keeps the default:CARD= form of saved configurations for device 0.
 func deviceID(cardID string, device int) string {
 	if device == 0 {
 		return "default:CARD=" + cardID

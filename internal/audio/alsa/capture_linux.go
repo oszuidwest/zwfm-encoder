@@ -19,13 +19,14 @@ import (
 )
 
 const (
-	sampleRate   = 48000
-	targetPeriod = sampleRate / 50 // 20 ms
-	targetBuffer = sampleRate / 2  // 500 ms, arecord's default
-	resumeRetry  = 100 * time.Millisecond
+	sampleRate    = 48000
+	outFrameBytes = 4 // s16le stereo
+	targetPeriod  = sampleRate / 50
+	targetBuffer  = sampleRate / 2
+	resumeRetry   = 100 * time.Millisecond
 
-	// queueDuration is how much converted audio waits for Read before
-	// capture drops it, so a slow reader never stalls the device.
+	// queueDuration bounds the audio waiting for Read; a slow reader loses
+	// audio instead of stalling capture.
 	queueDuration = time.Second
 
 	maxChannels    = 64
@@ -41,9 +42,8 @@ type Capture struct {
 	terminal error
 }
 
-// Open starts capturing from the named PCM (see parseDevice). Cancelling ctx
-// stops the capture and releases the device. Setup uses non-blocking calls,
-// but a driver can still block inside the kernel.
+// Open starts capture from name. Cancelling ctx releases the device, unless
+// the driver blocks inside the kernel.
 func Open(ctx context.Context, name string) (*Capture, error) {
 	addr, err := parseDevice(name)
 	if err != nil {
@@ -68,9 +68,8 @@ func start(ctx context.Context, p *pcm) *Capture {
 	return c
 }
 
-// Read returns captured s16le stereo PCM. Once capture has ended and the
-// queued audio is read, it returns io.EOF after cancellation and the
-// capture's error after a failure. Read is not safe for concurrent use.
+// Read drains queued audio, then returns io.EOF after cancellation or the
+// capture's error. It is not safe for concurrent use.
 func (c *Capture) Read(b []byte) (int, error) {
 	if len(c.pending) == 0 {
 		chunk, ok := <-c.chunks
@@ -98,11 +97,12 @@ func (c *Capture) Wait() error {
 func (c *Capture) run(ctx context.Context, p *pcm) {
 	stop := context.AfterFunc(ctx, p.interrupt)
 	err := c.pump(ctx, p)
-	stop()
-	p.close()
-	if ctx.Err() != nil {
+	// Decided before cleanup: a cancel during cleanup must not hide a failure.
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		err = nil
 	}
+	stop()
+	p.release()
 	c.terminal = err
 	close(c.done)
 	close(c.chunks)
@@ -114,6 +114,7 @@ func (c *Capture) pump(ctx context.Context, p *pcm) error {
 	}
 	frameBytes := p.conv.frameBytes()
 	raw := make([]byte, p.period*frameBytes)
+	var chunk []byte
 	overruns, drops := 0, 0
 	for {
 		frames, err := p.read(raw)
@@ -129,9 +130,15 @@ func (c *Capture) pump(ctx context.Context, p *pcm) error {
 			}
 			continue
 		}
+		// Whole periods keep the queue at queueDuration however reads split.
+		if chunk = p.conv.convert(chunk, raw[:frames*frameBytes]); len(chunk) < p.period*outFrameBytes {
+			continue
+		}
 		select {
-		case c.chunks <- p.conv.convert(nil, raw[:frames*frameBytes]):
+		case c.chunks <- chunk:
+			chunk = nil
 		default:
+			chunk = chunk[:0]
 			drops++
 			if drops == 1 || drops%100 == 0 {
 				slog.Warn("ALSA capture is not being read, dropping audio", "drops", drops)
@@ -140,8 +147,6 @@ func (c *Capture) pump(ctx context.Context, p *pcm) error {
 	}
 }
 
-// pcm is an open, configured capture PCM. The function fields are the
-// kernel calls; tests replace them.
 type pcm struct {
 	f      *os.File
 	rc     syscall.RawConn
@@ -153,6 +158,8 @@ type pcm struct {
 	cmd    func(request uintptr) error
 	hw     func(request uintptr, hw *hwParams) error // HW_REFINE or HW_PARAMS
 	sw     func(sw *swParams) error
+	// release closes the PCM; the kernel drops the stream on close.
+	release func()
 }
 
 func openPCM(ctx context.Context, addr pcmAddress) (*pcm, error) {
@@ -204,8 +211,7 @@ func openPCM(ctx context.Context, addr pcmAddress) (*pcm, error) {
 	return p, nil
 }
 
-// newPCM wraps an open PCM. Cancellation interrupts reads through the read
-// deadline, so the file must be registered with the netpoller.
+// newPCM requires a pollable file so a read deadline can interrupt capture.
 func newPCM(f *os.File) (*pcm, error) {
 	if err := f.SetReadDeadline(time.Time{}); err != nil {
 		return nil, fmt.Errorf("device cannot be polled: %w", err)
@@ -225,6 +231,7 @@ func newPCM(f *os.File) (*pcm, error) {
 	}
 	p.hw = func(request uintptr, hw *hwParams) error { return pcmIoctl(p, request, hw) }
 	p.sw = func(sw *swParams) error { return pcmIoctl(p, ioctlSWParams, sw) }
+	p.release = func() { _ = f.Close() }
 	return p, nil
 }
 
@@ -247,7 +254,8 @@ func (p *pcm) checkSubdevice(want int) error {
 	return nil
 }
 
-// refine narrows hw in place. Only EINVAL means the device cannot do it.
+// refine treats EINVAL as an unsupported configuration; other errors are
+// operational.
 func (p *pcm) refine(hw *hwParams) (bool, error) {
 	hw.rmask = ^uint32(0)
 	err := p.hw(ioctlHWRefine, hw)
@@ -257,7 +265,6 @@ func (p *pcm) refine(hw *hwParams) (bool, error) {
 	return err == nil, err
 }
 
-// configure sets up 48 kHz interleaved capture and prepares the stream.
 func (p *pcm) configure(ctx context.Context) error {
 	var base hwParams
 	base.any()
@@ -284,7 +291,7 @@ func (p *pcm) configure(ctx context.Context) error {
 		periodStep:     1,
 		availMin:       uint(p.period), //nolint:gosec // G115: checkParams bounds it
 		startThreshold: 1,              // pump starts the stream itself
-		stopThreshold:  uint(p.buffer), //nolint:gosec // G115: a full buffer is an overrun
+		stopThreshold:  uint(p.buffer), //nolint:gosec // G115: checkParams bounds it
 	}
 	if err := p.sw(&sw); err != nil {
 		return fmt.Errorf("set software parameters: %w", err)
@@ -295,9 +302,8 @@ func (p *pcm) configure(ctx context.Context) error {
 	return nil
 }
 
-// setHardware tries channel counts (2, 1, then 3 up) and formats in
-// captureFormats order until HW_PARAMS accepts one. A refined range does not
-// promise that every value in it combines, so each try starts from withRate.
+// setHardware starts every channel and format try from withRate: a refined
+// range does not promise that every value in it combines.
 func (p *pcm) setHardware(withRate *hwParams) error {
 	counts := *withRate.interval(hwParamChannels)
 	candidates := []uint32{2, 1}
@@ -338,9 +344,8 @@ func (p *pcm) setHardware(withRate *hwParams) error {
 		maxChannels, sampleRate, counts.lowest(), counts.highest())
 }
 
-// pickBuffer asks for a period of at least targetPeriod (else the largest)
-// and a buffer of at most targetBuffer. HW_PARAMS then picks the smallest
-// period time and, for it, the largest buffer, so both are best effort.
+// pickBuffer is best effort: HW_PARAMS chooses the smallest period time left,
+// then the largest buffer for it.
 func (p *pcm) pickBuffer(hw *hwParams) error {
 	sizes := *hw.interval(hwParamPeriodSize)
 	try := *hw
@@ -368,7 +373,6 @@ func (p *pcm) pickBuffer(hw *hwParams) error {
 	return nil
 }
 
-// checkParams verifies what HW_PARAMS chose.
 func (p *pcm) checkParams(hw *hwParams, conv converter) error {
 	single := func(param int) (uint32, bool) {
 		iv := hw.interval(param)
@@ -397,7 +401,6 @@ func (p *pcm) checkParams(hw *hwParams, conv converter) error {
 	return nil
 }
 
-// readFrames is one non-blocking READI_FRAMES into raw.
 func (p *pcm) readFrames(fd uintptr, raw []byte) (int, error) {
 	var pin runtime.Pinner
 	pin.Pin(&raw[0]) // the kernel writes here through a pointer inside x
@@ -409,8 +412,6 @@ func (p *pcm) readFrames(fd uintptr, raw []byte) (int, error) {
 	return x.result, nil
 }
 
-// read waits on the netpoller until the device has frames, or until
-// interrupt passes the read deadline.
 func (p *pcm) read(raw []byte) (int, error) {
 	var frames int
 	var opErr error
@@ -424,8 +425,6 @@ func (p *pcm) read(raw []byte) (int, error) {
 	return frames, opErr
 }
 
-// recover restarts the stream after an overrun or suspend; other errors end
-// the capture.
 func (p *pcm) recover(ctx context.Context, err error, overruns *int) error {
 	switch {
 	case errors.Is(err, unix.EPIPE):
@@ -456,7 +455,6 @@ func (p *pcm) recover(ctx context.Context, err error, overruns *int) error {
 	return nil
 }
 
-// resume retries RESUME while the driver answers EAGAIN.
 func (p *pcm) resume(ctx context.Context) error {
 	for {
 		err := p.cmd(ioctlResume)
@@ -473,9 +471,4 @@ func (p *pcm) resume(ctx context.Context) error {
 
 func (p *pcm) interrupt() {
 	_ = p.f.SetReadDeadline(time.Unix(1, 0))
-}
-
-func (p *pcm) close() {
-	_ = p.cmd(ioctlDrop)
-	_ = p.f.Close()
 }

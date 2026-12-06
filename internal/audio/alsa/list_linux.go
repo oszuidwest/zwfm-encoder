@@ -15,7 +15,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// devDir holds the ALSA device nodes; tests point it elsewhere.
 var devDir = "/dev/snd"
 
 // Device is a capture PCM: ID is what Open takes.
@@ -24,14 +23,12 @@ type Device struct {
 	Name string
 }
 
-// card is one sound card's control device.
 type card struct {
 	index int
 	f     *os.File
 	info  ctlCardInfo
 }
 
-// openCard opens the control device of card index and reads its info.
 func openCard(index int) (*card, error) {
 	f, err := os.OpenFile(filepath.Join(devDir, fmt.Sprintf("controlC%d", index)), os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: an ALSA device node by number
 	if err != nil {
@@ -47,7 +44,6 @@ func openCard(index int) (*card, error) {
 
 func (c *card) close() { _ = c.f.Close() }
 
-// cardIoctl runs a control request on the card.
 func cardIoctl[T any](c *card, request uintptr, arg *T) error {
 	rc, err := c.f.SyscallConn()
 	if err != nil {
@@ -63,10 +59,8 @@ func cardIoctl[T any](c *card, request uintptr, arg *T) error {
 func (c *card) id() string   { return cString(c.info.id[:]) }
 func (c *card) name() string { return cString(c.info.name[:]) }
 
-// captureInfo reads the capture stream info of device, or reports that the
-// device has none.
 func (c *card) captureInfo(device int) (pcmInfo, bool, error) {
-	info := pcmInfo{device: uint32(device), stream: pcmStreamCapture} //nolint:gosec // G115: device comes from the kernel or a parsed non-negative int
+	info := pcmInfo{device: uint32(device), stream: pcmStreamCapture} //nolint:gosec // G115: a kernel device number
 	err := cardIoctl(c, ioctlCtlPCMInfo, &info)
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENXIO) {
 		return pcmInfo{}, false, nil
@@ -74,7 +68,6 @@ func (c *card) captureInfo(device int) (pcmInfo, bool, error) {
 	return info, err == nil, err
 }
 
-// pcmDevices returns the card's PCM device numbers in kernel order.
 func (c *card) pcmDevices() ([]int, error) {
 	var devices []int
 	next := int32(-1)
@@ -89,7 +82,6 @@ func (c *card) pcmDevices() ([]int, error) {
 	}
 }
 
-// cardIndexes lists the cards that have a control device.
 func cardIndexes() ([]int, error) {
 	paths, err := filepath.Glob(filepath.Join(devDir, "controlC*"))
 	if err != nil {
@@ -105,8 +97,7 @@ func cardIndexes() ([]int, error) {
 	return indexes, nil
 }
 
-// findCard opens the card named by an index or a card ID, which alsa-lib
-// matches exactly (snd_card_get_index).
+// findCard matches card IDs exactly, as snd_card_get_index does.
 func findCard(name string) (*card, error) {
 	if n, err := strconv.Atoi(name); err == nil {
 		if n < 0 {
@@ -126,7 +117,7 @@ func findCard(name string) (*card, error) {
 	for _, n := range indexes {
 		c, err := openCard(n)
 		if err != nil {
-			errs = append(errs, err) // a card being removed, or one we may not open
+			errs = append(errs, err)
 			continue
 		}
 		if c.id() == name {

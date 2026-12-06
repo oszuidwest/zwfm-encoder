@@ -48,7 +48,7 @@ type interval struct {
 	flags    uint32
 }
 
-// hwParams is struct snd_pcm_hw_params. uint matches snd_pcm_uframes_t
+// hwParams mirrors snd_pcm_hw_params; uint matches snd_pcm_uframes_t
 // (unsigned long) on every Linux GOARCH.
 type hwParams struct {
 	_         uint32 // flags
@@ -140,7 +140,6 @@ var (
 	ioctlSWParams       = ioc(iocRead|iocWrite, 'A', 0x13, unsafe.Sizeof(swParams{}))
 	ioctlPrepare        = ioc(iocNone, 'A', 0x40, 0)
 	ioctlStart          = ioc(iocNone, 'A', 0x42, 0)
-	ioctlDrop           = ioc(iocNone, 'A', 0x43, 0)
 	ioctlResume         = ioc(iocNone, 'A', 0x47, 0)
 	ioctlReadIFrames    = ioc(iocRead, 'A', 0x51, unsafe.Sizeof(xferi{}))
 	ioctlCtlCardInfo    = ioc(iocRead, 'U', 0x01, unsafe.Sizeof(ctlCardInfo{}))
@@ -149,12 +148,10 @@ var (
 	ioctlCtlPreferSubdv = ioc(iocWrite, 'U', 0x32, unsafe.Sizeof(int32(0)))
 )
 
-// ioctlArg runs request on fd with a kernel struct, retrying EINTR.
 func ioctlArg[T any](fd, request uintptr, arg *T) error {
 	return ioctl(fd, request, unsafe.Pointer(arg)) //nolint:gosec // G103: the uapi struct the request is defined with
 }
 
-// ioctl runs request on fd with arg, retrying EINTR.
 func ioctl(fd, request uintptr, arg unsafe.Pointer) error {
 	for {
 		_, _, errno := unix.Syscall(unix.SYS_IOCTL, fd, request, uintptr(arg))
@@ -169,8 +166,6 @@ func ioctl(fd, request uintptr, arg unsafe.Pointer) error {
 	}
 }
 
-// any initialises p to every configuration, like alsa-lib's
-// snd_pcm_hw_params_any and tinyalsa's param_init.
 func (p *hwParams) any() {
 	*p = hwParams{}
 	for i := range p.masks {
@@ -199,17 +194,14 @@ func (p *hwParams) interval(param int) *interval {
 	return &p.intervals[param-hwParamFirstInterval]
 }
 
-// setInteger pins param to v.
 func (p *hwParams) setInteger(param int, v uint32) {
 	*p.interval(param) = interval{min: v, max: v, flags: intervalInteger}
 }
 
-// setRange limits param to the closed range [lo, hi].
 func (p *hwParams) setRange(param int, lo, hi uint32) {
 	*p.interval(param) = interval{min: lo, max: hi, flags: intervalInteger}
 }
 
-// contains reports whether integer v lies in the interval.
 func (i *interval) contains(v uint32) bool {
 	if i.flags&intervalEmpty != 0 {
 		return false
@@ -224,7 +216,6 @@ func (i *interval) contains(v uint32) bool {
 	return lo <= v && v <= hi
 }
 
-// lowest is the smallest integer the interval admits.
 func (i *interval) lowest() uint32 {
 	if i.flags&intervalOpenMin != 0 {
 		return i.min + 1
@@ -232,7 +223,6 @@ func (i *interval) lowest() uint32 {
 	return i.min
 }
 
-// highest is the largest integer the interval admits.
 func (i *interval) highest() uint32 {
 	if i.flags&intervalOpenMax != 0 {
 		return i.max - 1
@@ -240,7 +230,6 @@ func (i *interval) highest() uint32 {
 	return i.max
 }
 
-// cString returns b up to its first NUL.
 func cString(b []byte) string {
 	for i, c := range b {
 		if c == 0 {
