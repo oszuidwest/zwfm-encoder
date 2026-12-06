@@ -16,6 +16,7 @@ import (
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -215,8 +216,8 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 
 			var got []byte
 			for i, msg := range conn.messages() {
-				if len(msg) == 0 || len(msg) > callerSRTPayloadSize {
-					t.Fatalf("message %d has %d bytes, want 1 to %d", i, len(msg), callerSRTPayloadSize)
+				if len(msg) == 0 || len(msg) > srtfanout.PayloadSize {
+					t.Fatalf("message %d has %d bytes, want 1 to %d", i, len(msg), srtfanout.PayloadSize)
 				}
 				if tc.codec != types.CodecMP3 && len(msg)%pcmts.PacketSize != 0 {
 					t.Fatalf("message %d has %d bytes, want whole TS packets", i, len(msg))
@@ -429,9 +430,9 @@ func TestSRTCallerLoopback(t *testing.T) {
 		got, gotLargest = bytes.Clone(received), largest
 		return len(got) >= len(want)
 	})
-	if !bytes.Equal(got, want) || gotLargest != callerSRTPayloadSize {
+	if !bytes.Equal(got, want) || gotLargest != srtfanout.PayloadSize {
 		t.Fatalf("received %d bytes in messages of up to %d; want the %d-byte muxer output in messages of up to %d",
-			len(got), gotLargest, len(want), callerSRTPayloadSize)
+			len(got), gotLargest, len(want), srtfanout.PayloadSize)
 	}
 	c.CloseStdin()
 	if err := c.Wait(); err != nil {

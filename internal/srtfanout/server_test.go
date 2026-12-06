@@ -266,6 +266,36 @@ func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
 		t.Fatalf("conn2 read = %q, want hello subscribers", got)
 	}
 }
+func TestIntegrationCapsMessagesAtPayloadSize(t *testing.T) {
+	port := testnet.FreeUDPPort(t)
+	server, err := NewServer(Config{BindHost: "127.0.0.1", Port: port, Latency: 50 * time.Millisecond, Logger: testLogger()})
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	if err := server.Start(); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	defer func() { server.Shutdown(); _ = server.Wait() }()
+	conn := dialSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), "")
+	defer func() { _ = conn.Close() }()
+	eventually(t, func() bool { return server.ClientCount() == 1 }, "subscriber count to reach 1")
+
+	chunk := bytes.Repeat([]byte{0x47}, 4136)
+	server.Write(chunk)
+	timer := time.AfterFunc(2*time.Second, func() { _ = conn.Close() })
+	defer timer.Stop()
+	buf := make([]byte, 2048)
+	for got := 0; got < len(chunk); {
+		n, err := conn.Read(buf)
+		if err != nil {
+			t.Fatalf("Read() after %d bytes error = %v", got, err)
+		}
+		if n > 1316 { // libsrt's default pkt_size
+			t.Fatalf("message has %d bytes, want at most 1316", n)
+		}
+		got += n
+	}
+}
 func TestIntegrationRejectsSubscriberOverMaxClients(t *testing.T) {
 	port := testnet.FreeUDPPort(t)
 	server, err := NewServer(Config{

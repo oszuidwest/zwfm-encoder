@@ -14,6 +14,7 @@ import (
 
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -65,8 +66,8 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			mu.Lock()
 			received := slices.Concat(msgs...)
 			for i, msg := range msgs {
-				if len(msg) > callerSRTPayloadSize || tc.transportPackets && len(msg)%pcmts.PacketSize != 0 {
-					t.Errorf("message %d has %d bytes, want at most %d (whole TS packets: %t)", i, len(msg), callerSRTPayloadSize, tc.transportPackets)
+				if len(msg) > srtfanout.PayloadSize || tc.transportPackets && len(msg)%pcmts.PacketSize != 0 {
+					t.Errorf("message %d has %d bytes, want at most %d (whole TS packets: %t)", i, len(msg), srtfanout.PayloadSize, tc.transportPackets)
 				}
 			}
 			mu.Unlock()

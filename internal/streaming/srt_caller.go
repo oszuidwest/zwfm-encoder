@@ -11,6 +11,7 @@ import (
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -21,15 +22,12 @@ import (
 // this value to benefit.
 const callerSRTLatency = 2 * time.Second
 
-const (
-	callerSRTPayloadSize = 1316 // pkt_size: 7 TS packets
-	srtPBKeyLen          = 16   // pbkeylen when a password is set
-)
+const srtPBKeyLen = 16 // pbkeylen when a password is set
 
 // callerSRTConfig sets the latency for both directions; gosrt v0.13 ignores OverheadBW and MaxBW.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
-	cfg.PayloadSize = callerSRTPayloadSize
+	cfg.PayloadSize = srtfanout.PayloadSize
 	cfg.TransmissionType = "live"
 	cfg.Latency = callerSRTLatency
 	cfg.StreamId = stream.StreamID
@@ -108,7 +106,7 @@ func (c *srtCaller) connect(endpoint string, dial dialFunc, sinks chan<- io.Writ
 		return
 	}
 	defer func() { _ = conn.Close() }()
-	sinks <- payloadSink{Conn: conn, size: callerSRTPayloadSize}
+	sinks <- srtfanout.PayloadSink{Conn: conn}
 	// Read only detects the end of the connection; anything the peer sends is ignored.
 	go func() {
 		buf := make([]byte, srt.MAX_PAYLOAD_SIZE)
@@ -185,26 +183,6 @@ func fromPAT(ts []byte) ([]byte, bool) {
 		}
 	}
 	return nil, false
-}
-
-// payloadSink caps messages at pkt_size (1316 bytes): gosrt sets a larger payload
-// size for a peer MSS between 1361 and 1499, and libsrt receivers can truncate it.
-type payloadSink struct {
-	srt.Conn
-	size int
-}
-
-func (s payloadSink) Write(p []byte) (int, error) {
-	written := 0
-	for len(p) > 0 {
-		n, err := s.Conn.Write(p[:min(len(p), s.size)])
-		written += n
-		if err != nil {
-			return written, err
-		}
-		p = p[n:]
-	}
-	return written, nil
 }
 
 // Wait returns the run's failure, or the encoder's exit error when its output ended first.
