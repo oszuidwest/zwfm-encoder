@@ -66,6 +66,29 @@ func (c *fakeCapture) feed(chunks int) {
 	}
 }
 
+// fakeOpen opens a fake capture: "exit" fails at once, "pcm" delivers silence
+// until cancelled, "burst" delivers PCM spanning 3.2 s with a 2.5 s pause and
+// then nothing, and any other mode delivers nothing until cancelled.
+func fakeOpen(mode string) func(context.Context, string) (audio.Source, error) {
+	return func(ctx context.Context, _ string) (audio.Source, error) {
+		c := openFakeCapture(ctx)
+		switch mode {
+		case "exit":
+			c.end(errors.New("capture failed"))
+		case "pcm":
+			go c.feed(0)
+		case "burst":
+			go func() {
+				for _, pause := range []time.Duration{100, 100, 2500, 100, 100, 100, 100, 100, 100} {
+					c.Push(make([]byte, audio.BytesPerSecond/10))
+					time.Sleep(pause * time.Millisecond)
+				}
+			}()
+		}
+		return c, nil
+	}
+}
+
 type captureOpener struct {
 	attempts atomic.Int32
 	mu       sync.Mutex
@@ -92,11 +115,7 @@ func (o *captureOpener) opened() []*fakeCapture {
 
 func newNativeCaptureTestEncoder(t *testing.T, opener *captureOpener) (e *Encoder, logPath string) {
 	t.Helper()
-	e = newSourceLifecycleTestEncoder(t, "exit")
-	e.buildCaptureCommand = func(string, string) (string, []string, error) {
-		t.Error("buildCaptureCommand called despite native capture")
-		return "", nil, errors.New("unexpected")
-	}
+	e = newSourceLifecycleTestEncoder(t)
 	e.openNativeCapture = opener.Open
 	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
 	return e, attachEventLog(t, e)
@@ -143,7 +162,7 @@ func TestNativeCaptureFailureIsReopenedAndRestored(t *testing.T) {
 	errUnplugged := errors.New("device unplugged")
 	opener := &captureOpener{open: func(ctx context.Context, attempt int) (*fakeCapture, error) {
 		c := openFakeCapture(ctx)
-		if attempt == 1 {
+		if attempt <= 3 {
 			go func() { c.feed(2); c.end(errUnplugged) }()
 		} else {
 			go c.feed(0)
@@ -159,22 +178,22 @@ func TestNativeCaptureFailureIsReopenedAndRestored(t *testing.T) {
 	waitForCondition(t, 10*time.Second, "input_restored logged", func() bool {
 		return countEvents(t, e, logPath, eventlog.InputRestored) == 1
 	})
-	if got := countEvents(t, e, logPath, eventlog.InputLost); got != 1 {
-		t.Fatalf("input_lost events = %d, want 1", got)
-	}
-	events, _, err := eventlog.ReadLast(logPath, eventlog.MaxReadLimit, 0, eventlog.FilterAll)
+	events, _, err := eventlog.ReadLast(logPath, eventlog.MaxReadLimit, 0, eventlog.FilterInput)
 	if err != nil {
 		t.Fatalf("ReadLast() error = %v", err)
 	}
-	var lostError any
-	for i := range events {
-		if events[i].Type == eventlog.InputLost {
-			details, _ := events[i].Details.(map[string]any)
-			lostError = details["error"]
-		}
+	if len(events) != 2 || events[0].Type != eventlog.InputRestored || events[1].Type != eventlog.InputLost {
+		t.Fatalf("input events = %+v, want input_restored after one input_lost", events)
 	}
-	if lostError != errUnplugged.Error() {
-		t.Fatalf("input_lost error = %v, want the capture's failure %q", lostError, errUnplugged)
+	restored, _ := events[0].Details.(map[string]any)
+	if lost, _ := events[1].Details.(map[string]any); lost["error"] != errUnplugged.Error() {
+		t.Fatalf("input_lost error = %v, want the capture's failure %q", lost["error"], errUnplugged)
+	}
+	if restored["input"] != "test-device" {
+		t.Fatalf("input_restored input = %v, want test-device", restored["input"])
+	}
+	if duration, _ := restored["duration_ms"].(float64); duration <= 0 {
+		t.Fatalf("input_restored duration_ms = %v, want > 0", restored["duration_ms"])
 	}
 	if status := e.Status(); status.SourceRetryCount != 0 || !status.InputReady {
 		t.Fatalf("after recovery: SourceRetryCount = %d, InputReady = %t; want 0, true", status.SourceRetryCount, status.InputReady)
@@ -212,6 +231,7 @@ func TestNativeCaptureWithoutAudioIsReopened(t *testing.T) {
 		return openFakeCapture(ctx), nil
 	}}
 	e, logPath := newNativeCaptureTestEncoder(t, opener)
+	e.inputStableDelay = time.Millisecond
 	e.inputStartupTimeout = 300 * time.Millisecond
 
 	if err := e.Start(); err != nil {
@@ -222,8 +242,8 @@ func TestNativeCaptureWithoutAudioIsReopened(t *testing.T) {
 		defer e.mu.RUnlock()
 		return e.retryCount >= 2
 	})
-	if got := e.Status().LastError; got != "no audio from input within 300ms" {
-		t.Fatalf("LastError = %q, want the startup timeout", got)
+	if status := e.Status(); status.LastError != "no audio from input within 300ms" || status.InputReady {
+		t.Fatalf("Status() LastError = %q, InputReady = %t; want the startup timeout, false", status.LastError, status.InputReady)
 	}
 	captures := opener.opened()
 	for i, c := range captures[:len(captures)-1] {
@@ -233,6 +253,9 @@ func TestNativeCaptureWithoutAudioIsReopened(t *testing.T) {
 	}
 	if got := countEvents(t, e, logPath, eventlog.InputLost); got != 1 {
 		t.Fatalf("input_lost events = %d, want 1", got)
+	}
+	if got := countEvents(t, e, logPath, eventlog.InputRestored); got != 0 {
+		t.Fatalf("input_restored events = %d, want 0 for a source that never delivered audio", got)
 	}
 }
 

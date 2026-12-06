@@ -15,8 +15,8 @@ func getPlatformConfig() CaptureConfig {
 	}
 }
 
-// Devices lists ALSA capture devices without using the device cache.
-func (cfg *CaptureConfig) Devices() []Device {
+// platformDevices lists ALSA capture devices without using the device cache.
+func platformDevices() []Device {
 	listed, err := alsa.Devices()
 	if len(listed) == 0 {
 		slog.Warn("no ALSA capture device found", "error", err)

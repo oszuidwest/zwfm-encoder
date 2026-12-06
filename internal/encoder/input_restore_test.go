@@ -26,8 +26,7 @@ func TestInputOutageRestoredFromPreparedLog(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = e.Stop(); _ = e.Close() })
-			e.openNativeCapture = nil // capture with the helper command on every platform
-			e.buildCaptureCommand = helperCaptureCommand("pcm")
+			e.openNativeCapture = fakeOpen("pcm")
 			e.inputStableDelay = 100 * time.Millisecond
 			wantRecovery := mode == "open" || mode == "rotated"
 			if wantRecovery && !e.inputLostAt.Equal(lostAt) {
@@ -168,7 +167,7 @@ func TestTruncatedLogDoesNotRepeatInputRecoveryAfterReopen(t *testing.T) {
 }
 
 func TestRestoredOutageFromAheadClockHasNoNegativeDuration(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	logPath := attachEventLog(t, e)
 	e.state, e.sourceRunID = types.StateRunning, 1
 	// The logged loss is ahead of a clock that has not synchronized yet.

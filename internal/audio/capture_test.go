@@ -29,7 +29,7 @@ func TestDevicesBoundsAHungList(t *testing.T) {
 		defer releaseList() // also when a check fails, so the bubble can end
 		var lists atomic.Int32
 		old := listPlatformDevices
-		listPlatformDevices = func(string) []Device {
+		listPlatformDevices = func() []Device {
 			if lists.Add(1) == 1 {
 				<-release
 				return []Device{{ID: "before"}}

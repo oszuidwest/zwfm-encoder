@@ -34,7 +34,7 @@ func TestStopCancelsDelayedProductionConsumerStarts(t *testing.T) {
 		{name: "automatic dump manager", message: "audio incident dump manager started"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newSourceLifecycleTestEncoder(t, "exit")
+			e := newSourceLifecycleTestEncoder(t)
 			t.Cleanup(e.alertOrchestrator.Close)
 			e.state, e.sourceRunID = types.StateRunning, 1
 			e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
@@ -138,7 +138,7 @@ func TestConsumerStartAllowed(t *testing.T) {
 
 // A consumer stop that blocks must not keep capture running.
 func TestStopCancelsSourceBeforeStoppingConsumers(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.state, e.sourceRunID = types.StateRunning, 1
 	e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
@@ -177,7 +177,7 @@ func TestStopCancelsSourceBeforeStoppingConsumers(t *testing.T) {
 
 // Recordings finalize while the source tears down, not after it.
 func TestStopEndsRecordingsWhileSourceStops(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t, "exit")
+	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	loopDone := make(chan struct{})
 	e.state, e.sourceRunID, e.sourceLoopDone = types.StateRunning, 1, loopDone
@@ -252,7 +252,7 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 		{name: "edited as the input returns", enabled: true, outage: true, backDuringStop: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newSourceLifecycleTestEncoder(t, "exit")
+			e := newSourceLifecycleTestEncoder(t)
 			t.Cleanup(e.alertOrchestrator.Close)
 			// Each start appends its PID and arguments to ffmpeg.args.
 			ffmpeg := filepath.Join(t.TempDir(), "ffmpeg")

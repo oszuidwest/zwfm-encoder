@@ -15,8 +15,8 @@ func getPlatformConfig() CaptureConfig {
 	}
 }
 
-// Devices lists CoreAudio inputs, the system default first when known.
-func (cfg *CaptureConfig) Devices() []Device {
+// platformDevices lists CoreAudio inputs, the system default first when known.
+func platformDevices() []Device {
 	devices, err := coreaudio.Devices()
 	if err != nil {
 		slog.Error("failed to list audio devices", "error", err)

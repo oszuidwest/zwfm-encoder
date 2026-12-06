@@ -406,7 +406,7 @@ When the encoder stops capture during an imbalance, it writes a `channel_imbalan
 ```json
 {
   "input": "default:CARD=sndrpihifiberry",
-  "error": "arecord: main:850: audio open error: No such device"
+  "error": "capture device disconnected: no such device"
 }
 ```
 
@@ -430,7 +430,7 @@ When the encoder stops capture during an imbalance, it writes a `channel_imbalan
   "type": "input_lost",
   "details": {
     "input": "default:CARD=sndrpihifiberry",
-    "error": "arecord: main:850: audio open error: No such device"
+    "error": "capture device disconnected: no such device"
   }
 }
 ```
