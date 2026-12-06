@@ -1,5 +1,7 @@
 package audio
 
+import "github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
+
 // SilenceLevel represents the silence detection state.
 type SilenceLevel string
 
@@ -35,7 +37,4 @@ type AudioLevels struct {
 }
 
 // Device represents an available audio input device.
-type Device struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
+type Device = capture.Device

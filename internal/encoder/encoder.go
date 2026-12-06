@@ -72,6 +72,8 @@ type Encoder struct {
 	ffmpegPath          string
 	buildCaptureCommand func(device, ffmpegPath string) (string, []string, error)
 	openDanteSource     func(context.Context, string) (source, error)
+	openNativeCapture   func(context.Context, string) (audio.Source, error) // nil: non-Dante inputs use buildCaptureCommand
+	abandonedOpen       chan struct{}                                       // closed when an abandoned open and any source it returned have ended; source loop only
 	streamRestartDelay  time.Duration
 	inputStableDelay    time.Duration
 	inputStartupTimeout time.Duration
@@ -121,10 +123,7 @@ type Encoder struct {
 }
 
 // source provides S16LE stereo PCM and waits for input shutdown.
-type source interface {
-	io.Reader
-	Wait() error
-}
+type source = audio.Source
 
 type captureProcess struct {
 	io.Reader
@@ -177,6 +176,7 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 		config:              cfg,
 		ffmpegPath:          ffmpegPath,
 		buildCaptureCommand: audio.BuildCaptureCommand,
+		openNativeCapture:   audio.NativeCapture(),
 		openDanteSource: func(ctx context.Context, input string) (source, error) {
 			return dante.Open(ctx, input)
 		},
@@ -960,11 +960,15 @@ func (e *Encoder) superviseSource(runID uint64, src source, cancel context.Cance
 	}
 }
 
-// openSource selects native Dante or platform capture from the input URI.
+// openSource opens Dante, in-process platform capture or a capture command.
 func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, error) {
 	if dante.IsInput(audioInput) {
 		slog.Info("starting native Dante audio capture", "input", audioInput)
 		return e.openDanteSource(ctx, audioInput)
+	}
+	if e.openNativeCapture != nil {
+		slog.Info("starting native audio capture", "input", audioInput)
+		return e.openNative(ctx, audioInput)
 	}
 
 	cmdName, args, err := e.buildCaptureCommand(audioInput, e.ffmpegPath)
@@ -990,6 +994,57 @@ func (e *Encoder) openSource(ctx context.Context, audioInput string) (source, er
 		return nil, err
 	}
 	return process, nil
+}
+
+// openNative bounds Open by the startup timeout, also when Open ignores ctx,
+// and refuses another open until an abandoned one and any source it returned
+// have ended, so calls do not pile up on a hung device.
+func (e *Encoder) openNative(ctx context.Context, audioInput string) (_ source, err error) {
+	if e.abandonedOpen != nil {
+		select {
+		case <-e.abandonedOpen:
+			e.abandonedOpen = nil
+		default:
+			return nil, errors.New("audio input is still opening from an earlier attempt")
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		if err != nil {
+			cancel() // On success the source keeps ctx until the run ends.
+		}
+	}()
+	type opened struct {
+		src audio.Source
+		err error
+	}
+	result := make(chan opened, 1)
+	go func() {
+		src, err := e.openNativeCapture(ctx, audioInput)
+		result <- opened{src, err}
+	}()
+	timer := time.NewTimer(e.inputStartupTimeout)
+	defer timer.Stop()
+	select {
+	case r := <-result:
+		if r.err != nil {
+			return nil, r.err // not a typed nil in the interface
+		}
+		return r.src, nil
+	case <-timer.C:
+		err = fmt.Errorf("audio input did not open within %s", e.inputStartupTimeout)
+	case <-ctx.Done():
+		err = context.Cause(ctx)
+	}
+	abandoned := make(chan struct{})
+	e.abandonedOpen = abandoned
+	go func() {
+		defer close(abandoned)
+		if r := <-result; r.err == nil && r.src != nil {
+			_ = r.src.Wait()
+		}
+	}()
+	return nil, err
 }
 
 // reserveSource makes setup cancellable unless shutdown has begun.

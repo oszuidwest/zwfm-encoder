@@ -34,8 +34,8 @@ func TestRefreshDevicesUsesConfiguredFFmpeg(t *testing.T) {
 		devicesMu.Unlock()
 	})
 
-	devices := RefreshDevices()
-	if len(devices) != 1 || devices[0].Name != "Fake Input" {
+	devices, err := RefreshDevices()
+	if err != nil || len(devices) != 1 || devices[0].Name != "Fake Input" {
 		t.Fatalf("RefreshDevices() = %+v, want only Fake Input from the configured FFmpeg", devices)
 	}
 }

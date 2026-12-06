@@ -26,6 +26,7 @@ func TestInputOutageRestoredFromPreparedLog(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = e.Stop(); _ = e.Close() })
+			e.openNativeCapture = nil // capture with the helper command on every platform
 			e.buildCaptureCommand = helperCaptureCommand("pcm")
 			e.inputStableDelay = 100 * time.Millisecond
 			wantRecovery := mode == "open" || mode == "rotated"

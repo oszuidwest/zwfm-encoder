@@ -1,13 +1,19 @@
 package audio
 
-import "errors"
+import (
+	"cmp"
+	"context"
+	"errors"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
+)
 
 // Audio format constants for PCM capture and encoding.
 const (
 	// SampleRate is the audio sample rate in Hz.
-	SampleRate = 48000
+	SampleRate = capture.SampleRate
 	// Channels is the number of audio channels (stereo).
-	Channels = 2
+	Channels = capture.Channels
 	// BytesPerSecond is the PCM byte rate for 16-bit samples (192000).
 	BytesPerSecond = SampleRate * Channels * 2
 )
@@ -29,6 +35,26 @@ type CaptureConfig struct {
 	// BuildArgs returns the command arguments for audio capture.
 	// The device parameter is the audio input device identifier.
 	BuildArgs func(device string) []string
+
+	// Open, when set, captures in-process instead of running Command. It
+	// returns a non-nil Source or an error, releasing what it acquired. It must
+	// honour ctx, also in a Source it returns after ctx was cancelled.
+	Open func(ctx context.Context, device string) (Source, error)
+}
+
+// Source is in-process capture; see [capture.Source] for its contract.
+type Source = capture.Source
+
+// NativeCapture returns the platform's in-process capture, or nil when the
+// platform captures with a command (see [BuildCaptureCommand]).
+func NativeCapture() func(ctx context.Context, device string) (Source, error) {
+	cfg := getPlatformConfig()
+	if cfg.Open == nil {
+		return nil
+	}
+	return func(ctx context.Context, device string) (Source, error) {
+		return cfg.Open(ctx, cmp.Or(device, cfg.DefaultDevice))
+	}
 }
 
 // BuildCaptureCommand returns the command and arguments for audio capture.
