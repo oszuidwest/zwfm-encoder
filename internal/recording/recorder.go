@@ -252,7 +252,7 @@ func closedChannel() <-chan struct{} {
 	return c
 }
 
-// WriteAudio queues pcm for the encoder without blocking.
+// WriteAudio queues pcm for the encoder without waiting for buffer space.
 // The caller must not mutate pcm after the call. Full buffers drop the newest
 // chunk and increment AudioDrops.
 func (r *GenericRecorder) WriteAudio(pcm []byte) {

@@ -131,7 +131,8 @@ func (e *pcmEncoder) Wait() error {
 }
 
 // WaitEscalating closes stdin after signalTimeout and cancels after another
-// killTimeout. A file write the kernel holds still delays the end.
+// killTimeout while the encoder still runs. A file write the kernel holds still
+// delays the end.
 func (e *pcmEncoder) WaitEscalating(signalTimeout, killTimeout time.Duration, onSignal, onKill func()) error {
 	ffmpeg.Escalate(e.done, signalTimeout, killTimeout,
 		func() { onSignal(); e.CloseStdin() },
