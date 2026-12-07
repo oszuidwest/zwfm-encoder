@@ -231,10 +231,9 @@ func (s *Server) levelsMessage(from int) types.WSLevelsResponse {
 }
 
 func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
-	cfg := s.config.Snapshot()
+	cfg, streamStatuses, recorderStatuses := s.outputStatuses()
 	status := s.encoder.Status()
 	status.StreamCount = len(cfg.Streams)
-	streamStatuses, recorderStatuses := s.outputStatuses(cfg.Streams, cfg.Recorders)
 
 	return types.WSRuntimeStatus{
 		Type:               "status",
@@ -566,8 +565,7 @@ func (s *Server) Start() {
 	// drop window do not start over when someone looks.
 	go func() {
 		for range time.Tick(3 * time.Second) {
-			cfg := s.config.Snapshot()
-			s.outputStatuses(cfg.Streams, cfg.Recorders)
+			s.outputStatuses()
 		}
 	}()
 	go func() {

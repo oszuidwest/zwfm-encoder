@@ -988,8 +988,7 @@ func buildHealthResponse(in *healthInputs) (resp HealthResponse, httpStatus int)
 
 // handleReady returns broadcast-readiness status for production monitoring.
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
-	cfg := s.config.Snapshot()
-	streamStatuses, recorderStatuses := s.outputStatuses(cfg.Streams, cfg.Recorders)
+	cfg, streamStatuses, recorderStatuses := s.outputStatuses()
 	resp, httpStatus := buildReadyResponse(&readyInputs{
 		mp3Available:       s.encoder.MP3Available(),
 		recordingAvailable: s.encoder.RecordingAvailable(),

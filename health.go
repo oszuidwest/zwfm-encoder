@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -135,15 +136,15 @@ func recorderHealth(recorder *types.Recorder, st *types.ProcessStatus, stoppedLo
 	return types.HealthPending
 }
 
-// outputStatuses returns the stream and recorder statuses with their health.
-func (s *Server) outputStatuses(streams []types.Stream, recorders []types.Recorder) (
-	streamStatuses, recorderStatuses map[string]types.ProcessStatus,
-) {
+// outputStatuses returns the configuration and the stream and recorder
+// statuses with their health, all read in order with other observations.
+func (s *Server) outputStatuses() (cfg config.Snapshot, streamStatuses, recorderStatuses map[string]types.ProcessStatus) {
 	s.health.mu.Lock()
 	defer s.health.mu.Unlock()
-	streamStatuses = s.encoder.StreamStatuses(streams)
+	cfg = s.config.Snapshot()
+	streamStatuses = s.encoder.StreamStatuses(cfg.Streams)
 	recorderStatuses = s.encoder.RecorderStatuses()
 	encoderUp := time.Duration(s.encoder.Status().UptimeSeconds) * time.Second
-	s.health.judge(time.Now(), encoderUp, streams, streamStatuses, recorders, recorderStatuses)
-	return streamStatuses, recorderStatuses
+	s.health.judge(time.Now(), encoderUp, cfg.Streams, streamStatuses, cfg.Recorders, recorderStatuses)
+	return cfg, streamStatuses, recorderStatuses
 }
