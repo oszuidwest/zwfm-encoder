@@ -262,7 +262,6 @@ func TestListenerStartFailureIsRetried(t *testing.T) {
 }
 
 func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
-	t.Parallel()
 	const id = "listener-1"
 	port := testnet.FreeUDPPort(t)
 	fanout, err := srtfanout.NewServer(srtfanout.Config{

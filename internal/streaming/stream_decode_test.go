@@ -111,7 +111,6 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 }
 
 func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
-	t.Parallel()
 	lametest.Require(t)
 	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "mp3-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3}
