@@ -107,11 +107,11 @@ func TestRestartFailureIsPublishedToStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newSourceLifecycleTestEncoder(t)
 		t.Cleanup(e.alertOrchestrator.Close)
-		e.ffmpegPath = ""
-		if err := e.Restart(); !errors.Is(err, ErrFFmpegNotAvailable) {
-			t.Fatalf("Restart = %v, want missing FFmpeg", err)
+		e.config.Audio.Input = ""
+		if err := e.Restart(); !errors.Is(err, ErrNoAudioInput) {
+			t.Fatalf("Restart = %v, want no audio input", err)
 		}
-		if got := e.Status().LastError; !strings.Contains(got, "restart") || !strings.Contains(got, "ffmpeg") {
+		if got := e.Status().LastError; !strings.Contains(got, "restart") || !strings.Contains(got, ErrNoAudioInput.Error()) {
 			t.Fatalf("operator-visible error = %q, want failed restart reason", got)
 		}
 	})

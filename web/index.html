@@ -40,11 +40,11 @@
          data-variant="danger"
          role="alert"
          aria-live="assertive"
-         x-show="!ffmpegAvailable"
+         x-show="!ffmpegAvailable && (config.silence_dump?.enabled || [...streams, ...recorders].some(o => o.codec === 'mp3'))"
          x-transition:enter="banner-enter"
          x-transition:leave="banner-leave"
          x-cloak>
-        <span class="message">FFmpeg not found. Install FFmpeg and restart the application.</span>
+        <span class="message">FFmpeg not found. MP3 streams, MP3 recorders and incident dumps need FFmpeg: install it and restart the application.</span>
     </div>
 
     <!-- Recording not available banner - persistent, non-dismissable -->
@@ -52,7 +52,7 @@
          data-variant="warning"
          role="alert"
          aria-live="assertive"
-         x-show="ffmpegAvailable && !recordingAvailable"
+         x-show="!recordingAvailable"
          x-transition:enter="banner-enter"
          x-transition:leave="banner-leave"
          x-cloak>
@@ -187,8 +187,6 @@
                 <div class="actions">
                     <span class="badge" x-text="streams.length"></span>
                     <button class="add-btn" type="button" tabindex="0" aria-label="Add stream"
-                                            :disabled="!ffmpegAvailable"
-                                            :title="!ffmpegAvailable ? 'FFmpeg not available' : ''"
                                             @click="showStreamForm()">
                         <span class="icon-container" x-html="icons.plus"></span>
                         Add
@@ -235,8 +233,8 @@
                 <div class="actions">
                     <span class="badge" x-text="recorders.length" x-show="recorders.length > 0"></span>
                     <button class="add-btn" type="button" tabindex="0" aria-label="Add recorder"
-                            :disabled="!ffmpegAvailable || !recordingAvailable"
-                            :title="!ffmpegAvailable ? 'FFmpeg not available' : !recordingAvailable ? 'Recording not available' : ''"
+                            :disabled="!recordingAvailable"
+                            :title="!recordingAvailable ? 'Recording not available' : ''"
                             @click="showRecorderForm()">
                         <span class="icon-container" x-html="icons.plus"></span>
                         Add
@@ -1021,7 +1019,7 @@
                                 <div class="group">
                                     <label for="stream-codec">Codec</label>
                                     <select id="stream-codec" x-model="streamForm.codec" @change="streamForm.bitrate = 0; markStreamFormDirty()">
-                                        <option value="mp3">MP3</option>
+                                        <option value="mp3" :disabled="!ffmpegAvailable" x-text="ffmpegAvailable ? 'MP3' : 'MP3 (needs FFmpeg)'">MP3</option>
                                         <option value="opus">Opus</option>
                                         <option value="pcm">PCM (uncompressed)</option>
                                     </select>
@@ -1114,7 +1112,7 @@
                                 <div class="group">
                                     <label for="recorder-codec">Codec</label>
                                     <select id="recorder-codec" x-model="recorderForm.codec" @change="recorderForm.bitrate = 0; markRecorderFormDirty()">
-                                        <option value="mp3">MP3</option>
+                                        <option value="mp3" :disabled="!ffmpegAvailable" x-text="ffmpegAvailable ? 'MP3' : 'MP3 (needs FFmpeg)'">MP3</option>
                                         <option value="opus">Opus</option>
                                         <option value="pcm">PCM (uncompressed)</option>
                                     </select>

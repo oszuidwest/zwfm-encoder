@@ -303,7 +303,7 @@ func streamRequestDefaults(req *StreamRequest) (types.StreamMode, types.Codec, s
 	mode := req.Mode.OrDefault()
 	codec := req.Codec
 	if mode == types.StreamModeListener && codec == "" {
-		codec = types.CodecMP3
+		codec = types.CodecOpus
 	}
 	host := strings.TrimSpace(req.Host)
 	if mode == types.StreamModeListener && host == "" {
@@ -938,11 +938,10 @@ const readinessMaxStorageAge = 3 * time.Minute
 
 // handleHealth returns the health status of the encoder.
 // It returns 200 OK if healthy, 503 Service Unavailable if unhealthy.
-// Health is defined as: encoder running AND FFmpeg available.
+// Health is defined as: encoder running.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config.Snapshot()
 	resp, httpStatus := buildHealthResponse(&healthInputs{
-		ffmpegAvailable:  s.encoder.FFmpegAvailable(),
 		encoderStatus:    s.encoder.Status(),
 		streams:          cfg.Streams,
 		streamStatuses:   s.encoder.StreamStatuses(cfg.Streams),
@@ -954,7 +953,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 type healthInputs struct {
-	ffmpegAvailable  bool
 	encoderStatus    types.EncoderStatus
 	streams          []types.Stream
 	streamStatuses   map[string]types.ProcessStatus
@@ -966,7 +964,7 @@ type healthInputs struct {
 // buildHealthResponse assembles /health without treating audio conditions as failures.
 // Use /ready for broadcast-impacting conditions such as silence or imbalance.
 func buildHealthResponse(in *healthInputs) (resp HealthResponse, httpStatus int) {
-	isHealthy := in.ffmpegAvailable && in.encoderStatus.State == types.StateRunning
+	isHealthy := in.encoderStatus.State == types.StateRunning
 
 	status := "healthy"
 	httpStatus = http.StatusOK
@@ -1052,9 +1050,6 @@ func readyProcess(ffmpegAvailable bool, status *types.EncoderStatus) ReadyCompon
 	details := map[string]any{
 		"ffmpeg_available": ffmpegAvailable,
 		"encoder_state":    status.State,
-	}
-	if !ffmpegAvailable {
-		return ReadyComponent{OK: false, Message: "ffmpeg is not available", Details: details}
 	}
 	if status.State != types.StateRunning {
 		return ReadyComponent{OK: false, Message: "encoder is not running", Details: details}

@@ -11,8 +11,6 @@ const (
 	StatusStopped Status = iota
 	// StatusRunning indicates the encoder is actively processing audio.
 	StatusRunning
-	// StatusFFmpegMissing indicates FFmpeg was not found - encoder cannot start.
-	StatusFFmpegMissing
 )
 
 // Config carries the callbacks and metadata that the tray menu needs. All

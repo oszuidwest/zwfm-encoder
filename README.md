@@ -32,7 +32,7 @@ On macOS the recording spool is `~/Library/Application Support/encoder/recording
 - Raspberry Pi 4 or 5
 - [HiFiBerry Digi+ I/O](https://www.hifiberry.com/shop/boards/hifiberry-digi-io/) or [HiFiBerry DAC+ ADC](https://www.hifiberry.com/shop/boards/dacplus-adc/) (not needed with a Dante-compatible input)
 - Raspberry Pi OS Trixie Lite (64-bit)
-- `ffmpeg` (the encoder does not start without it; it encodes MP3, while SRT, Opus and PCM are built in)
+- `ffmpeg` (only for MP3 streams, MP3 recordings and incident dumps; SRT, Opus and PCM are built in)
 - `alsa-utils` (optional; provides `alsamixer` and restores mixer settings at boot)
 
 ## Installation
@@ -205,13 +205,13 @@ With `notifications.heartbeat.url` set to a push monitor URL (for example an Upt
 
 Both endpoints are public (no login) and return JSON.
 
-`GET /health` returns `200` while the encoder is running and FFmpeg is available, otherwise `503`. Stream, silence, imbalance and recorder problems do not affect it. During an input outage it returns `503` between reopen attempts, but it can return `200` while an open input delivers no audio. The body reports the encoder state, stream and recorder counts, uptime, and whether silence or imbalance is detected.
+`GET /health` returns `200` while the encoder is running, otherwise `503`. Stream, silence, imbalance and recorder problems do not affect it. During an input outage it returns `503` between reopen attempts, but it can return `200` while an open input delivers no audio. The body reports the encoder state, stream and recorder counts, uptime, and whether silence or imbalance is detected.
 
 `GET /ready` returns `200` only when every component is ready, otherwise `503`:
 
 | Component | Ready when |
 |-----------|------------|
-| `process` | Encoder running, FFmpeg available |
+| `process` | Encoder running |
 | `input` | Encoder running, audio received within the last 2 seconds, no open input outage |
 | `streams` | Enabled push streams are stable (listener streams are excluded) |
 | `silence` | No silence alarm |

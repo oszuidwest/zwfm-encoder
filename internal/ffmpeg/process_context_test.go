@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,6 +16,13 @@ func TestCanceledContextPreventsProcessCreation(t *testing.T) {
 	result, err := StartProcessWithStdoutContext(ctx, "/nonexistent/ffmpeg-test", nil)
 	if result != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled start = %v, %v; want cancellation before exec", result, err)
+	}
+}
+
+func TestMissingFFmpegNamesMP3(t *testing.T) {
+	t.Parallel()
+	if _, err := StartProcess("", nil); err == nil || !strings.Contains(err.Error(), "MP3") {
+		t.Fatalf("start without FFmpeg = %v, want an error naming MP3", err)
 	}
 }
 

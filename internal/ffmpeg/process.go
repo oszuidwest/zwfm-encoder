@@ -83,6 +83,9 @@ func StartProcessWithStdoutContext(ctx context.Context, ffmpegPath string, args 
 }
 
 func startProcess(ctx context.Context, ffmpegPath string, args []string, captureStdout bool) (*StartResult, error) {
+	if ffmpegPath == "" {
+		return nil, errors.New("ffmpeg not found; MP3 needs FFmpeg")
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	cmd := util.CommandContext(ctx, ffmpegPath, args...)
 

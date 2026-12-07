@@ -75,9 +75,9 @@ func main() {
 	slog.Info("shutdown complete")
 }
 
-// startApp wires config, encoder, and HTTP server. It starts the encoder (if
-// FFmpeg is available) and the HTTP listener, and returns the handles for the
-// platform shell and shutdown to use.
+// startApp wires config, encoder, and HTTP server. It starts the encoder and
+// the HTTP listener, and returns the handles for the platform shell and
+// shutdown to use.
 func startApp(configPath string) (*app, error) {
 	cfg := config.New(configPath)
 	if err := cfg.Load(); err != nil {
@@ -102,11 +102,8 @@ func startApp(configPath string) (*app, error) {
 		slog.Error("failed to initialize recording", "error", err)
 	}
 
-	// The degraded-mode warning above already covers the FFmpeg-missing case.
-	if enc.FFmpegAvailable() {
-		if err := enc.Start(); err != nil {
-			slog.Error("failed to start encoder", "error", err)
-		}
+	if err := enc.Start(); err != nil {
+		slog.Error("failed to start encoder", "error", err)
 	}
 
 	srv.Start()

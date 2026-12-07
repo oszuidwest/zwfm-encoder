@@ -79,10 +79,6 @@ func installMenu(cfg Config, done <-chan struct{}, handlers *sync.WaitGroup) {
 			startItem.Enable()
 			stopItem.Enable()
 			systray.SetTooltip(cfg.AppName + " - stopped")
-		case StatusFFmpegMissing:
-			startItem.Disable()
-			stopItem.Disable()
-			systray.SetTooltip(cfg.AppName + " - FFmpeg missing")
 		}
 		systray.SetIcon(iconICO[s])
 	}
