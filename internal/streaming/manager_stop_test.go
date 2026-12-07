@@ -164,35 +164,29 @@ func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
 
 func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		setup func(t *testing.T) (StartEncoderFunc, *types.Stream)
-		// wantErr is text the error event and status must contain.
-		wantErr func(stream *types.Stream) string
+		name        string
+		rejectCodec types.Codec // The empty codec exercises an encoder exit without a rejecting server.
+		start       StartEncoderFunc
 	}{
-		{"encoder exits", func(t *testing.T) (StartEncoderFunc, *types.Stream) {
-			return fakeStart(exitsAtOnce), validStream()
-		}, func(*types.Stream) string { return "exit status 1" }},
-		{"pcm connection rejected", func(t *testing.T) (StartEncoderFunc, *types.Stream) {
-			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
-			return nil, pcmCallerStream(port)
-		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
-		{"mp3 connection rejected", func(t *testing.T) (StartEncoderFunc, *types.Stream) {
-			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
-			stream := pcmCallerStream(port)
-			stream.Codec = types.CodecMP3
-			return fakeStart(longRunning), stream
-		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
+		{"encoder exits", "", fakeStart(exitsAtOnce)},
+		{"pcm connection rejected", types.CodecPCM, nil},
+		{"mp3 connection rejected", types.CodecMP3, fakeStart(longRunning)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			start, stream := tc.setup(t)
-			m, events := startStreamWith(t, start, stream)
+			stream, wantErr := validStream(), "exit status 1"
+			if tc.rejectCodec != "" {
+				port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
+				stream = pcmCallerStream(port)
+				stream.Codec = tc.rejectCodec
+				wantErr = "connect to " + stream.Endpoint()
+			}
+			m, events := startStreamWith(t, tc.start, stream)
 			m.mu.Lock()
 			m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
 			m.mu.Unlock()
 			done := startMonitor(t, m, stream)
 
 			events.waitFor(t, "stream_retry", 1)
-			wantErr := tc.wantErr(stream)
 			if got := events.last("stream_error").err; !strings.Contains(got, wantErr) {
 				t.Fatalf("stream_error = %q, want it to contain %q", got, wantErr)
 			}
