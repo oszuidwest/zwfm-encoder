@@ -1028,8 +1028,8 @@ func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	}
 	s := &Server{config: cfg, encoder: &encoder.Encoder{}}
 	var update *config.SettingsUpdate
-	for pass := range 2 {
-		update = populatedAPISettingsUpdate(t, pass == 1)
+	for pass := range 3 {
+		update = populatedAPISettingsUpdate(t, pass)
 		body, err := json.Marshal(update)
 		if err != nil {
 			t.Fatalf("marshal SettingsUpdate: %v", err)
@@ -1094,14 +1094,14 @@ func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	}
 }
 
-func populatedAPISettingsUpdate(t *testing.T, invertBools bool) *config.SettingsUpdate {
+func populatedAPISettingsUpdate(t *testing.T, pass int) *config.SettingsUpdate {
 	t.Helper()
 	value := reflect.New(reflect.TypeFor[config.SettingsUpdate]()).Elem()
-	populateAPISettingsValue(t, value, "SettingsUpdate", invertBools)
+	populateAPISettingsValue(t, value, "SettingsUpdate", pass, new(int))
 	return value.Addr().Interface().(*config.SettingsUpdate)
 }
 
-func populateAPISettingsValue(t *testing.T, value reflect.Value, path string, invertBools bool) {
+func populateAPISettingsValue(t *testing.T, value reflect.Value, path string, pass int, flags *int) {
 	t.Helper()
 	valueType := value.Type()
 	for i := range value.NumField() {
@@ -1119,9 +1119,10 @@ func populateAPISettingsValue(t *testing.T, value reflect.Value, path string, in
 
 		switch field.Kind() {
 		case reflect.Struct:
-			populateAPISettingsValue(t, field, fieldPath, invertBools)
+			populateAPISettingsValue(t, field, fieldPath, pass, flags)
 		case reflect.Bool:
-			field.SetBool(validAPISettingsBool(fieldPath, invertBools))
+			*flags++
+			field.SetBool(validAPISettingsBool(fieldPath, *flags, pass))
 		case reflect.String:
 			field.SetString(validAPISettingsString(fieldInfo.Name))
 		case reflect.Int, reflect.Int64:
@@ -1134,8 +1135,13 @@ func populateAPISettingsValue(t *testing.T, value reflect.Value, path string, in
 	}
 }
 
-func validAPISettingsBool(fieldPath string, invert bool) bool {
-	return (len(fieldPath)%2 == 1) != invert
+// validAPISettingsBool gives every flag both values in passes 0 and 1 and
+// alternates neighbouring flags in pass 2, so swapping any two Zabbix flags fails.
+func validAPISettingsBool(fieldPath string, n, pass int) bool {
+	if pass == 2 {
+		return n%2 == 1
+	}
+	return (len(fieldPath)%2 == 1) != (pass == 1)
 }
 
 func validAPISettingsString(fieldName string) string {
