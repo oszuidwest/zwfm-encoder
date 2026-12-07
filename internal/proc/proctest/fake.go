@@ -111,9 +111,6 @@ func (f *Fake) Wait() error {
 	return f.err
 }
 
-// Done returns a channel that closes when the run ends.
-func (f *Fake) Done() <-chan struct{} { return f.done }
-
 // Ended reports whether the run has ended.
 func (f *Fake) Ended() bool {
 	select {

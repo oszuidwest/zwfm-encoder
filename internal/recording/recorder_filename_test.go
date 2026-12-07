@@ -75,10 +75,7 @@ func TestHourlyStartKeepsEarlierRecordingOfSameMinute(t *testing.T) {
 
 	cfg := localOnDemandRecorder(t, "Studio")
 	cfg.RecordingMode = types.RecordingHourly
-	recorder := newTestRecorder(t, GenericRecorderConfig{
-		Recorder: cfg,
-		SpoolDir: t.TempDir(),
-	})
+	recorder := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 
 	// Cover both minutes the start can fall in.
 	start := time.Now()
@@ -117,10 +114,7 @@ func TestRestartDoesNotReuseDeletedRecordingName(t *testing.T) {
 	t.Parallel()
 
 	cfg := localOnDemandRecorder(t, "Studio")
-	recorder := newTestRecorder(t, GenericRecorderConfig{
-		Recorder: cfg,
-		SpoolDir: t.TempDir(),
-	})
+	recorder := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 
 	// Three runs: at most one minute change fits in them, so two share a minute.
 	seen := map[string]bool{}

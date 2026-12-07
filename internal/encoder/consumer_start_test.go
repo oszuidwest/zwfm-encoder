@@ -384,9 +384,7 @@ func restartWhileRunPublishes(t *testing.T, e *Encoder, streamID string, publish
 // for it, so it must be gone once RestartStream returns.
 func assertExited(t *testing.T, run *proctest.Fake) {
 	t.Helper()
-	select {
-	case <-run.Done():
-	case <-time.After(3 * time.Second):
+	if !run.Ended() {
 		t.Fatal("the saved stream's old encoder still runs")
 	}
 }

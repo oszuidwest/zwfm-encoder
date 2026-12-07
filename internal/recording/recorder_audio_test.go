@@ -90,7 +90,7 @@ func TestWriteAudioNoopWhenNotRecording(t *testing.T) {
 func TestCaptureRecordingFlagFollowsLifecycle(t *testing.T) {
 	t.Setenv(fakeEncoderFailWriteEnv, "1")
 	r := newTestRecorder(t, GenericRecorderConfig{
-		Recorder: localOnDemandRecorder(t, "capture-state"), SpoolDir: t.TempDir(),
+		Recorder: localOnDemandRecorder(t, "capture-state"),
 	})
 	t.Cleanup(func() { r.Stop() })
 	for range 2 {

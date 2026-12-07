@@ -13,7 +13,7 @@ import (
 func TestLiveRenameKeepsStableNewObjectKeyAndAudio(t *testing.T) {
 	store, cfg := newIdentityStore(t)
 	cfg.Name, cfg.RecordingMode = "Before", types.RecordingOnDemand
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	file := startCaptureTestRecorder(t, r)
 	pcm := bytes.Repeat([]byte{1, 2, 3, 4}, 1024)
 	r.WriteAudio(pcm)

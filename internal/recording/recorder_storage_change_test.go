@@ -23,7 +23,7 @@ func TestChangedStorageIsPreparedBeforeEncoderLaunch(t *testing.T) {
 			if rotation {
 				cfg.RecordingMode = types.RecordingHourly
 			}
-			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
+			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 			store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				t.Error("empty storage-change test attempted an upload")
 				w.WriteHeader(http.StatusForbidden)

@@ -13,7 +13,7 @@ func TestModeChangesRescheduleRecordingBounds(t *testing.T) {
 	cfg := localOnDemandRecorder(t, "mode-bounds")
 	cfg.RecordingMode = types.RecordingHourly
 	r := newTestRecorder(t, GenericRecorderConfig{
-		Recorder: cfg, SpoolDir: t.TempDir(), MaxDurationMinutes: 60,
+		Recorder: cfg, MaxDurationMinutes: 60,
 	})
 	t.Cleanup(func() { r.Stop() })
 	startCaptureTestRecorder(t, r)

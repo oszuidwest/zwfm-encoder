@@ -238,7 +238,7 @@ func errorTestRecorder(t *testing.T, cfg *types.Recorder) (recorder *GenericReco
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = logger.Close() })
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir(), EventLogger: logger})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, EventLogger: logger})
 	t.Cleanup(func() { r.Stop() })
 	return r, path
 }
