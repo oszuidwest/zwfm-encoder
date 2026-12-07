@@ -430,3 +430,15 @@ func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 		})
 	}
 }
+
+// One deadline covers all channels: a later one does not get a fresh budget.
+func TestAwaitStoppedSharesOneDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, never := make(chan struct{}), make(chan struct{})
+		time.AfterFunc(recorderCloseTimeout/2, func() { close(first) })
+		start := time.Now()
+		if err := awaitStopped(first, never); !errors.Is(err, errStillFinalizing) || time.Since(start) != recorderCloseTimeout {
+			t.Fatalf("awaitStopped returned %v at %v", err, time.Since(start))
+		}
+	})
+}
