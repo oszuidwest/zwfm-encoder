@@ -41,8 +41,7 @@ func callerSRTConfig(stream *types.Stream) srt.Config {
 // errCallerEnded marks the end of the encoder's output, which releases the connection.
 var errCallerEnded = errors.New("srt caller ended")
 
-// srtCaller sends a pipe encoder's stdout to an SRT listener. The connection
-// opens after start returns, and losing it fails the run.
+// srtCaller dials asynchronously. A connection failure ends the encoder run.
 type srtCaller struct {
 	proc.Process // its WriteStdin, CloseStdin, EscalateUntil and Kill serve the caller
 
@@ -81,7 +80,7 @@ func startSRTCaller(
 	endpoint := stream.Endpoint()
 	sinks := make(chan io.Writer, 1)
 	c.dialing.Go(func() { c.connect(endpoint, dial, sinks) })
-	go c.run(endpoint, sinks, stream.Codec.Format() == "mpegts")
+	go c.run(endpoint, sinks, stream.Codec != types.CodecMP3)
 	return c, nil
 }
 

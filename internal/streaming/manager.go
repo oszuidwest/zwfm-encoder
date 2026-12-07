@@ -206,7 +206,7 @@ func (m *Manager) runWriter(streamID string, s *Stream) {
 	}
 }
 
-// Start launches a stream and reports whether it created a process, or an entry
+// Start launches a stream and reports whether it started an encoder, or an entry
 // kept in error for retry because the stream failed to start; the latter comes
 // with that error.
 //
@@ -300,7 +300,7 @@ func (m *Manager) claimStream(
 	}
 
 	// The placeholder has no result, audioCh, or writer - those are created
-	// after the process or fanout starts successfully.
+	// after the encoder or fanout starts successfully.
 	ctx, cancel := context.WithCancelCause(context.Background())
 	placeholder = &Stream{
 		cancel:     cancel,
@@ -463,12 +463,6 @@ func (m *Manager) startListenerEncoderRun(
 	result, err := m.startEncoder(ctx, cfg)
 	if err != nil {
 		return err
-	}
-	if result.Stdout() == nil {
-		result.Cancel(errStoppedByUser)
-		result.CloseStdin()
-		_ = result.Wait()
-		return fmt.Errorf("listener encoder stdout pipe unavailable")
 	}
 	run := &encoderRun{
 		result:     result,

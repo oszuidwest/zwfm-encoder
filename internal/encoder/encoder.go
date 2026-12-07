@@ -378,7 +378,7 @@ func (e *Encoder) StreamStatuses(streams []types.Stream) map[string]types.Proces
 	return result
 }
 
-// Start starts audio capture, stream processes and recordings.
+// Start starts recording and launches capture. Enabled streams start once capture opens.
 func (e *Encoder) Start() error {
 	return errors.Join(e.start(nil), e.syncRecording())
 }
@@ -422,7 +422,7 @@ func (e *Encoder) start(expectedGeneration *uint64) error {
 	return nil
 }
 
-// Stop shuts down all processes, recordings included.
+// Stop shuts down capture, streams and recordings.
 func (e *Encoder) Stop() error {
 	return e.stop(nil)
 }

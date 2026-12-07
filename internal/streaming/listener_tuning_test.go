@@ -15,7 +15,7 @@ func TestListenerFanoutConfigTuning(t *testing.T) {
 		queue   int
 		latency time.Duration
 	}{
-		// The PCM encoder writes one chunk per 10 ms block: 2 s / 10 ms.
+		// Each PCM block represents 10 ms.
 		{codec: types.CodecPCM, queue: 200, latency: listenerLatencyPCM},
 		// Opus: ceil(2 s / 60 ms), at any bitrate.
 		{codec: types.CodecOpus, queue: 34, latency: srtfanout.DefaultLatency},

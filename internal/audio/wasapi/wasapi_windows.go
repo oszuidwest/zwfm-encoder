@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
-	"strings"
 	"time"
 	"unsafe"
 
@@ -18,10 +17,13 @@ const (
 	// event may never fire again.
 	packetWait      = 500 * time.Millisecond
 	maxDrainPackets = 10
+
+	// DefaultDevice selects the console role's default capture endpoint at open time.
+	DefaultDevice = "default"
 )
 
-// Open starts shared-mode capture of 48 kHz s16le stereo from an endpoint ID,
-// [DefaultDevice] or a [LegacyPrefix] name, with Windows converting the format.
+// Open starts shared-mode capture from an endpoint ID or [DefaultDevice].
+// Windows supplies 48 kHz, 16-bit little-endian stereo PCM.
 func Open(ctx context.Context, device string) (capture.Source, error) {
 	return start(ctx, func() (capture.Session, error) { return openSession(device) })
 }
@@ -95,21 +97,7 @@ func findDevice(enumerator *comObject, device string) (*comObject, error) {
 		}
 		return d, nil
 	}
-	id := device
-	if name, ok := strings.CutPrefix(device, LegacyPrefix); ok {
-		devices, err := listEndpoints(enumerator)
-		if err != nil {
-			return nil, err
-		}
-		d, truncated, err := FindByDirectShowName(devices, name)
-		if err != nil {
-			return nil, err
-		}
-		slog.Info("audio input from a DirectShow name; select it again to store its endpoint ID",
-			"name", name, "endpoint", d.Name, "endpoint_id", d.ID, "truncated", truncated)
-		id = d.ID
-	}
-	d, err := getDevice(enumerator, id)
+	d, err := getDevice(enumerator, device)
 	if err != nil {
 		return nil, fmt.Errorf("audio input %q: %w", device, err)
 	}
@@ -198,10 +186,6 @@ func Devices() ([]capture.Device, error) {
 		return nil, err
 	}
 	defer enumerator.release()
-	return listEndpoints(enumerator)
-}
-
-func listEndpoints(enumerator *comObject) ([]capture.Device, error) {
 	collection, err := enumCaptureEndpoints(enumerator)
 	if err != nil {
 		return nil, err

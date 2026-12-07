@@ -17,7 +17,7 @@ func TestStorageIncidentsGroupedByPathAndIndependentOfUploads(t *testing.T) {
 	base := time.Date(2026, 10, 18, 10, 0, 0, 0, time.UTC)
 	events := decorateNewestFirst(
 		testEvent(base, 4, RecordingStorageRestored, map[string]any{"path": "/spool", "available_bytes": 2147483648, "threshold_bytes": 1073741824}),
-		testEvent(base, 3, UploadAbandoned, map[string]any{"recorder_name": "/spool", "filename": "audio.mp3", "error": "S3 down"}),
+		testEvent(base, 3, UploadFailed, map[string]any{"recorder_name": "/spool", "filename": "audio.mp3", "error": "S3 down"}),
 		testEvent(base, 2, RecordingStorageLow, map[string]any{"path": "/archive", "error": "offline"}),
 		testEvent(base, 1, RecordingStorageLow, map[string]any{"path": "/spool", "available_bytes": 0, "threshold_bytes": 1073741824}),
 	)

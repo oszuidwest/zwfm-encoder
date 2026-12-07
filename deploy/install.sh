@@ -83,12 +83,10 @@ fi
 # DETECT EXISTING INSTALLATION
 # =============================================================================
 
-if [ -f "$CONFIG_FILE" ] || [ -f "${INSTALL_DIR}/encoder" ]; then
+if [ -f "$CONFIG_FILE" ]; then
   echo -e "${YELLOW}►► Existing installation detected${NC}\n"
 
-  if [ -f "$CONFIG_FILE" ]; then
-    echo -e "Found configuration at: ${BOLD}${CONFIG_FILE}${NC}"
-  fi
+  echo -e "Found configuration at: ${BOLD}${CONFIG_FILE}${NC}"
   if [ -f "${INSTALL_DIR}/encoder" ]; then
     CURRENT_VERSION=$("${INSTALL_DIR}/encoder" -version 2>&1 | sed -n 's/.*version=\([^ ]*\).*/\1/p' || true)
     CURRENT_VERSION="${CURRENT_VERSION:-unknown}"
@@ -269,22 +267,16 @@ echo -e "${GREEN}✓ Version: ${LATEST_RELEASE}${NC}"
 
 # Download encoder binary
 ENCODER_ASSET_INFO=$(printf '%s' "$RELEASE_JSON" | jq -r \
-  --arg versioned "encoder-${LATEST_RELEASE}-linux-arm64" \
-  --arg legacy "encoder-linux-arm64" '
-    def asset_rank:
-      if .name == $versioned then 0
-      elif .name == $legacy then 1
-      elif (.name | test("^encoder-.+-linux-arm64$")) then 2
-      else 99
-      end;
-
-    (.assets // [] | map(select(asset_rank < 99)) | sort_by(asset_rank) | .[0] // empty) as $asset
-    | if $asset == "" then empty else [$asset.name, $asset.browser_download_url] | @tsv end
+  --arg versioned "encoder-${LATEST_RELEASE}-linux-arm64" '
+    (.assets // []) as $assets
+    | first($assets[] | select(.name == $versioned))
+      // first($assets[] | select(.name | test("^encoder-.+-linux-arm64$")))
+    | [.name, .browser_download_url] | @tsv
   ')
 if [ -z "$ENCODER_ASSET_INFO" ]; then
   AVAILABLE_ASSETS=$(printf '%s' "$RELEASE_JSON" | jq -r '(.assets // []) | map(.name) | join(", ")')
   echo -e "${RED}Error: release ${LATEST_RELEASE} does not include a Linux ARM64 encoder asset.${NC}" >&2
-  echo -e "Expected one of: ${BOLD}encoder-${LATEST_RELEASE}-linux-arm64${NC} or ${BOLD}encoder-linux-arm64${NC}" >&2
+  echo -e "Expected: ${BOLD}encoder-${LATEST_RELEASE}-linux-arm64${NC}" >&2
   echo -e "Available assets: ${BOLD}${AVAILABLE_ASSETS:-none}${NC}" >&2
   exit 1
 fi
@@ -317,16 +309,6 @@ echo -e "${BLUE}►► Setting up configuration directory...${NC}"
 mkdir -p "$CONFIG_DIR"
 chown encoder:encoder "$CONFIG_DIR"
 chmod 700 "$CONFIG_DIR"
-
-# Migrate config from old location if it exists
-OLD_CONFIG="${INSTALL_DIR}/config.json"
-if [ -f "$OLD_CONFIG" ] && [ ! -f "$CONFIG_FILE" ]; then
-  echo -e "${BLUE}►► Migrating config from old location...${NC}"
-  mv "$OLD_CONFIG" "$CONFIG_FILE"
-  chown encoder:encoder "$CONFIG_FILE"
-  chmod 600 "$CONFIG_FILE"
-  echo -e "${GREEN}✓ Config migrated to ${CONFIG_FILE}${NC}"
-fi
 
 # Handle configuration based on update vs fresh install
 if [ "$KEEP_CONFIG" == "y" ]; then

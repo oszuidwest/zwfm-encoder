@@ -13,6 +13,11 @@ func TestGroupEventsPairsProblemsAndPartitionsEvents(t *testing.T) {
 	t.Parallel()
 
 	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
+	streamStarted := testEvent(base, 2, StreamStarted, map[string]any{
+		"stream_name": "Main",
+		"mode":        "caller",
+	})
+	streamStarted.StreamID = "main"
 	events := decorateNewestFirst(
 		testEvent(base, 8, CleanupCompleted, nil),
 		testEvent(base, 7, UploadCompleted, map[string]any{
@@ -25,19 +30,20 @@ func TestGroupEventsPairsProblemsAndPartitionsEvents(t *testing.T) {
 			"error":         "s3 unavailable",
 		}),
 		testEvent(base, 5, AudioDumpReady, map[string]any{
+			"trigger":       "silence",
+			"incident_id":   1,
 			"dump_filename": "silence.mp3",
 		}),
 		testEvent(base, 4, SilenceEnd, map[string]any{
+			"incident_id": 1,
 			"duration_ms": 3000,
 		}),
 		testEvent(base, 3, SilenceStart, map[string]any{
+			"incident_id":    1,
 			"level_left_db":  -64.2,
 			"level_right_db": -63.8,
 		}),
-		testEvent(base, 2, StreamStarted, map[string]any{
-			"stream_name": "Main",
-			"mode":        "caller",
-		}),
+		streamStarted,
 		testEvent(base, 1, ChannelImbalanceEnd, map[string]any{
 			"duration_ms": 1200,
 		}),
@@ -229,9 +235,8 @@ func TestGroupEventsClosesIncidentsForRemovedStreams(t *testing.T) {
 		event.StreamID = streamID
 		return event
 	}
-	legacy := testEvent(base, 4, StreamRetry, map[string]any{"stream_name": "legacy"})
 	events := decorateNewestFirst(
-		legacy,
+		testEvent(base, 4, SilenceStart, map[string]any{"incident_id": 1}),
 		retry(3, "deleted"),
 		retry(2, "configured"),
 		retry(1, "deleted"),
@@ -243,13 +248,13 @@ func TestGroupEventsClosesIncidentsForRemovedStreams(t *testing.T) {
 
 	attention := itemsByStreamID(groups.Attention)
 	if len(attention) != 2 {
-		t.Fatalf("attention = %d items, want configured and legacy stream", len(attention))
+		t.Fatalf("attention = %d items, want configured stream and silence", len(attention))
 	}
 	if item, ok := attention["configured"]; !ok || item.StatusText != "Ongoing" {
 		t.Fatalf("configured stream incident = %+v, want Ongoing", item)
 	}
 	if _, ok := attention[""]; !ok {
-		t.Fatal("legacy incident without stream ID must stay ongoing")
+		t.Fatal("audio incident without stream ID must stay ongoing")
 	}
 	if len(groups.Resolved) != 1 {
 		t.Fatalf("resolved len = %d, want 1", len(groups.Resolved))
@@ -331,7 +336,7 @@ func FuzzGroupEvents(f *testing.F) {
 		UploadCompleted,
 		UploadFailed,
 		UploadRetry,
-		UploadAbandoned,
+		UploadOverdue,
 		CleanupCompleted,
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -368,6 +373,8 @@ func TestGroupEventsKeepsOrphanAudioDumpInActivity(t *testing.T) {
 	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
 	events := decorateNewestFirst(
 		testEvent(base, 1, AudioDumpReady, map[string]any{
+			"trigger":       "silence",
+			"incident_id":   1,
 			"dump_filename": "orphan.mp3",
 		}),
 	)
@@ -545,9 +552,9 @@ func TestGroupEventsDoesNotMergeAudioIncidentLeftOpenByRestart(t *testing.T) {
 	// during silence, so its incident 1 never ended.
 	base := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	events := decorateNewestFirst(
-		testEvent(base, 600, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 60000}),
-		testEvent(base, 540, SilenceStart, map[string]any{"incident_id": 1}),
-		testEvent(base, 0, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("b", base, 600, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 60000}),
+		runEvent("b", base, 540, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("a", base, 0, SilenceStart, map[string]any{"incident_id": 1}),
 	)
 
 	groups := GroupEvents(events, nil)
@@ -568,26 +575,19 @@ func TestGroupEventsDoesNotMergeAudioIncidentLeftOpenByRestart(t *testing.T) {
 func TestGroupEventsKeepsLaterRunsDumpOffEarlierIncidents(t *testing.T) {
 	t.Parallel()
 
-	// Three runs each had a silence with incident ID 1. The second stopped
-	// during it, and the third run's silence_end was dropped but its dump
-	// was logged.
+	// Both runs had a silence with incident ID 1. The second run's
+	// silence_end was dropped but its dump was logged.
 	base := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	events := decorateNewestFirst(
-		testEvent(base, 600, AudioDumpReady, map[string]any{"trigger": "silence", "incident_id": 1, "duration_ms": 60000}),
-		testEvent(base, 540, SilenceStart, map[string]any{"incident_id": 1}),
-		testEvent(base, 0, SilenceStart, map[string]any{"incident_id": 1}),
-		testEvent(base, -590, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 10000}),
-		testEvent(base, -600, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("b", base, 600, AudioDumpReady, map[string]any{"trigger": "silence", "incident_id": 1, "duration_ms": 60000}),
+		runEvent("b", base, 540, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("a", base, 10, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 10000}),
+		runEvent("a", base, 0, SilenceStart, map[string]any{"incident_id": 1}),
 	)
 
 	groups := GroupEvents(events, nil)
-	if len(groups.Resolved) != 2 {
-		t.Fatalf("resolved = %+v, want the first run's and the stopped incident", groups.Resolved)
-	}
-	for _, item := range groups.Resolved {
-		if slices.Contains(item.Chips, "audio dump") {
-			t.Fatalf("%s incident = %+v, want no dump from a later run", item.StatusText, item)
-		}
+	if len(groups.Resolved) != 1 || slices.Contains(groups.Resolved[0].Chips, "audio dump") {
+		t.Fatalf("resolved = %+v, want the first run's incident without the later dump", groups.Resolved)
 	}
 	assertPartition(t, events, &groups)
 }
@@ -742,71 +742,6 @@ func TestGroupEventsRecorderErrorIsUnresolved(t *testing.T) {
 	assertPartition(t, events, &groups)
 }
 
-func TestGroupEventsUploadAbandonedIsFailed(t *testing.T) {
-	t.Parallel()
-
-	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
-	upload := func(offset int, eventType EventType, errText string, retry int) Event {
-		return testEvent(base, offset, eventType, map[string]any{
-			"recorder_name": "hourly",
-			"filename":      "hourly.mp3",
-			"error":         errText,
-			"retry":         retry,
-		})
-	}
-	tests := []struct {
-		name       string
-		events     []EventView
-		wantChip   string
-		wantDetail string
-	}{
-		{
-			// No open upload incident: the abandon starts its own.
-			name:       "lone abandon",
-			events:     decorateNewestFirst(upload(1, UploadAbandoned, "s3 offline", 4)),
-			wantChip:   "gave up after 4",
-			wantDetail: "s3 offline",
-		},
-		{
-			// An open failed/retry incident is closed by the abandon.
-			name: "abandon closes open upload incident",
-			events: decorateNewestFirst(
-				upload(3, UploadAbandoned, "final timeout", 24),
-				upload(2, UploadRetry, "still offline", 2),
-				upload(1, UploadFailed, "s3 offline", 1),
-			),
-			wantChip:   "gave up after 24",
-			wantDetail: "final timeout",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			groups := GroupEvents(tt.events, nil)
-			if len(groups.Attention) != 1 {
-				t.Fatalf("attention len = %d, want 1", len(groups.Attention))
-			}
-			item := groups.Attention[0]
-			if item.StatusText != "Failed" {
-				t.Fatalf("status = %q, want Failed", item.StatusText)
-			}
-			if item.Title != "Upload abandoned" {
-				t.Fatalf("title = %q, want Upload abandoned", item.Title)
-			}
-			if !containsString(item.Chips, tt.wantChip) {
-				t.Fatalf("chips = %v, want %s", item.Chips, tt.wantChip)
-			}
-			if item.Detail != tt.wantDetail {
-				t.Fatalf("detail = %q, want %s", item.Detail, tt.wantDetail)
-			}
-			if len(item.Events) != len(tt.events) {
-				t.Fatalf("incident events = %d, want %d", len(item.Events), len(tt.events))
-			}
-			assertPartition(t, tt.events, &groups)
-		})
-	}
-}
-
 func TestGroupEventsLabelsMultipleRoutineRecorders(t *testing.T) {
 	t.Parallel()
 
@@ -850,15 +785,9 @@ func TestGroupEventsKeepsKeysUniqueWhenTheClockRepeats(t *testing.T) {
 
 	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
 	silence := func(run string, second int, eventType EventType) Event {
-		event := testEvent(base, second, eventType, map[string]any{"incident_id": 1})
-		event.Run = run
-		return event
+		return runEvent(run, base, second, eventType, map[string]any{"incident_id": 1})
 	}
-	abandoned := testEvent(base, 0, UploadAbandoned, map[string]any{"recorder_name": "hourly", "filename": "hourly.mp3"})
 	events := decorateNewestFirst(
-		abandoned,
-		abandoned,
-		abandoned,
 		silence("c", 9, SilenceEnd),
 		silence("c", 0, SilenceStart),
 		silence("b", 7, SilenceEnd),
@@ -868,14 +797,13 @@ func TestGroupEventsKeepsKeysUniqueWhenTheClockRepeats(t *testing.T) {
 	)
 
 	groups := GroupEvents(events, nil)
-	for name, items := range map[string][]EventGroupItem{"attention": groups.Attention, "resolved": groups.Resolved} {
-		if len(items) != 3 {
-			t.Fatalf("%s len = %d, want 3", name, len(items))
-		}
-		for i := 1; i < len(items); i++ {
-			if want := fmt.Sprintf("%s#%d", items[0].Key, i+1); items[i].Key != want {
-				t.Errorf("%s key %d = %q, want %q", name, i, items[i].Key, want)
-			}
+	items := groups.Resolved
+	if len(items) != 3 {
+		t.Fatalf("resolved len = %d, want 3", len(items))
+	}
+	for i := 1; i < len(items); i++ {
+		if want := fmt.Sprintf("%s#%d", items[0].Key, i+1); items[i].Key != want {
+			t.Errorf("resolved key %d = %q, want %q", i, items[i].Key, want)
 		}
 	}
 	assertPartition(t, events, &groups)
@@ -887,6 +815,12 @@ func testEvent(base time.Time, second int, eventType EventType, details map[stri
 		Type:      eventType,
 		Details:   details,
 	}
+}
+
+func runEvent(run string, base time.Time, second int, eventType EventType, details map[string]any) Event {
+	event := testEvent(base, second, eventType, details)
+	event.Run = run
+	return event
 }
 
 func decorateNewestFirst(events ...Event) []EventView {
@@ -946,12 +880,10 @@ func TestGroupEventsInputLossOngoingThenResolved(t *testing.T) {
 	t.Parallel()
 
 	base := time.Date(2026, 10, 16, 3, 0, 0, 0, time.UTC)
-	lost := testEvent(base, 0, InputLost, map[string]any{
+	lost := runEvent("before", base, 0, InputLost, map[string]any{
 		"input": "default:CARD=sndrpihifiberry",
 		"error": "audio open error: No such device",
 	})
-
-	lost.Run = "before"
 	ongoing := decorateNewestFirst(Event{Type: StreamStarted, Run: "after"}, lost)
 	groups := GroupEvents(ongoing, nil)
 	if len(groups.Attention) != 1 {

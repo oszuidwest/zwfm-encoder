@@ -109,24 +109,6 @@ func TestValidateBitrate(t *testing.T) {
 		})
 	}
 }
-func TestCodecFormat(t *testing.T) {
-	tests := []struct {
-		codec Codec
-		want  string
-	}{
-		{codec: CodecMP3, want: "mp3"},
-		{codec: CodecOpus, want: "mpegts"},
-		{codec: CodecPCM, want: "mpegts"},
-		{codec: Codec("aac"), want: "mpegts"},
-	}
-	for _, tt := range tests {
-		t.Run(string(tt.codec), func(t *testing.T) {
-			if got := tt.codec.Format(); got != tt.want {
-				t.Fatalf("Format() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
 func TestStreamValidateModeAware(t *testing.T) {
 	tests := []streamValidateCase{
 		streamCase("legacy caller with empty password remains valid", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3}),
