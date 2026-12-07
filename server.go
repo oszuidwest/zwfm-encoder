@@ -243,6 +243,8 @@ func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
 		GraphSecretExpiry:  s.encoder.GraphSecretExpiry(),
 		Version:            s.version.Info(),
 		EventSeq:           s.encoder.EventSeq(),
+		Uploads:            s.encoder.UploadBacklog(),
+		RecordingStorage:   s.encoder.RecordingStorageStatuses(),
 	}
 }
 

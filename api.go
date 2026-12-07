@@ -1014,7 +1014,7 @@ type readyInputs struct {
 	recorders          []types.Recorder
 	recorderStatuses   map[string]types.ProcessStatus
 	audioLevels        audio.AudioLevels
-	uploads            recording.UploadBacklog
+	uploads            types.UploadBacklog
 	recordingStorage   []types.RecordingStorageStatus
 }
 
@@ -1159,7 +1159,7 @@ func readyRecorders(
 
 // readyUploads is not ready only for recordings that need attention: a
 // pending upload is normal, an overdue, failed or lost recording is not.
-func readyUploads(b recording.UploadBacklog) ReadyComponent {
+func readyUploads(b types.UploadBacklog) ReadyComponent {
 	details := map[string]any{
 		"pending": b.Pending,
 		"overdue": b.Overdue,

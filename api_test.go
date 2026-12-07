@@ -18,7 +18,6 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/encoder"
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
-	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -545,7 +544,7 @@ func readyFixture() readyInputs {
 			},
 		},
 		audioLevels:      audio.AudioLevels{},
-		uploads:          recording.UploadBacklog{Pending: 2}, // Waiting for an upload is healthy.
+		uploads:          types.UploadBacklog{Pending: 2}, // Waiting for an upload is healthy.
 		recordingStorage: []types.RecordingStorageStatus{{Path: "/recordings", CheckedAt: time.Now()}},
 	}
 }

@@ -16,16 +16,6 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// UploadBacklog counts recordings that are not delivered yet. Pending ones
-// wait for or are in an upload; overdue ones (a subset) wait longer than two
-// hours; failed and lost ones need the operator.
-type UploadBacklog struct {
-	Pending int
-	Overdue int
-	Failed  int
-	Lost    int
-}
-
 // Manager coordinates multiple GenericRecorders.
 type Manager struct {
 	mu          sync.RWMutex
@@ -161,8 +151,8 @@ func (m *Manager) Close() {
 
 // UploadBacklog counts undelivered recordings, including those of removed
 // recorders. A ticket that could not be read at startup counts as lost.
-func (m *Manager) UploadBacklog() UploadBacklog {
-	b := UploadBacklog{Lost: m.outbox.unreadable}
+func (m *Manager) UploadBacklog() types.UploadBacklog {
+	b := types.UploadBacklog{Lost: m.outbox.unreadable}
 	now := m.uploader.clock()
 	tickets := m.outbox.snapshot()
 	for i := range tickets {

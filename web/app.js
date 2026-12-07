@@ -278,6 +278,41 @@ window.formatCodecBitrate = (codec, bitrate) => {
     return `${label} ${br}k`;
 };
 
+// Go joins errors with newlines. A numeric codec error needs its operation name.
+const errorCause = (message) => {
+    const shorten = (line) => {
+        const parts = line.trim().split(': ');
+        let cause = parts.pop();
+        if (!/[a-z]/i.test(cause) && parts.length > 0) cause = `${parts.pop()}: ${cause}`;
+        return /^[a-z]+(\s|$)/.test(cause) ? cause.charAt(0).toUpperCase() + cause.slice(1) : cause;
+    };
+    return (message || '').split('\n').filter(line => line.trim()).map(shorten).join('; ');
+};
+
+// Enabled outputs can briefly report stopped during startup or restart.
+const STOP_GRACE_MS = 10_000;
+
+const DROP_WINDOW_MS = 60_000;
+
+const formatBytes = (bytes) => {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let value = bytes || 0;
+    let unit = 0;
+    while (value >= 1000 && unit < units.length - 1) {
+        value /= 1000;
+        unit++;
+    }
+    return `${value.toFixed(unit === 0 || value >= 10 ? 0 : 1)} ${units[unit]}`;
+};
+
+const STATION_LEVEL_CLASS = {
+    ok: 'state-success',
+    warning: 'state-warning',
+    danger: 'state-danger',
+    pending: 'state-stopped',
+    idle: 'state-stopped',
+};
+
 const deepClone = (obj) => typeof structuredClone === 'function'
     ? structuredClone(obj)
     : JSON.parse(JSON.stringify(obj));
@@ -327,11 +362,15 @@ document.addEventListener('alpine:init', () => {
             state: 'connecting',
             uptime: '',
             sourceRetryCount: 0,
-            lastError: ''
+            lastError: '',
+            inputReady: false,
+            inputWasReady: false
         },
 
         streams: [],
         streamStatuses: {},
+        stoppedSince: {},
+        dropSamples: {},
         previousStreamStatuses: {},
         deletingStreams: {},
         connectingAnimations: {},
@@ -339,6 +378,8 @@ document.addEventListener('alpine:init', () => {
         recorders: [],
         recorderStatuses: {},
         deletingRecorders: {},
+        uploads: { pending: 0, overdue: 0, failed: 0, lost: 0 },
+        recordingStorage: [],
         recorderForm: { ...DEFAULT_RECORDER, id: '' },
         recorderFormDirty: false,
 
@@ -362,6 +403,8 @@ document.addEventListener('alpine:init', () => {
         vuModeLabels: { peak: 'Peak', rms: 'RMS', wave: 'Wave' },
         clipActive: false,
         clipTimeout: null,
+        // During recovery, levels messages still report active silence but omit its duration.
+        silenceLastMs: 0,
 
         // Configuration from REST API (fetched once, updated on config_changed)
         config: {
@@ -481,7 +524,8 @@ document.addEventListener('alpine:init', () => {
         banner: {
             visible: false,
             message: '',
-            type: 'info' // info, warning, danger
+            type: 'info', // info, warning, danger
+            source: ''
         },
 
         toasts: [],
@@ -499,6 +543,179 @@ document.addEventListener('alpine:init', () => {
 
         get encoderRunning() {
             return this.encoder.state === 'running';
+        },
+
+        get stationStatus() {
+            const status = (level, label, issues = []) => ({ level, label, issues, cls: STATION_LEVEL_CLASS[level] });
+            const encoder = this.encoder;
+
+            if (!this.configLoaded) return status('pending', 'Loading...');
+            if (encoder.state === 'connecting') return status('pending', 'Reconnecting...');
+            if (!this.config.audio_input) return status('idle', 'No input');
+
+            // The encoder also reports starting while it retries a failed capture.
+            const inputFailing = encoder.sourceRetryCount > 0 || Boolean(encoder.lastError);
+            if (encoder.state === 'starting' && !inputFailing) return status('pending', 'Starting...');
+            if (encoder.state === 'stopping' && !encoder.lastError) return status('pending', 'Stopping...');
+            if (this.encoderRunning && !encoder.inputReady && !encoder.inputWasReady && !inputFailing) {
+                return status('pending', 'Waiting for audio');
+            }
+
+            const streams = this.streams.map(stream => ({ stream, health: this.streamHealth(stream) }))
+                .filter(s => s.health !== 'off');
+            const recorders = this.recorders.map(recorder => ({ recorder, health: this.recorderHealth(recorder) }))
+                .filter(r => r.health !== 'off');
+            // A listener can be ready with no clients, so enabled push streams take precedence.
+            const pushes = streams.filter(s => !this.isListenerStream(s.stream));
+            const deciding = pushes.length > 0 ? pushes : streams;
+            const decidingUp = deciding.filter(s => s.health === 'up').length;
+            const decidingPending = deciding.filter(s => s.health === 'pending').length;
+
+            const issues = [];
+            const cause = errorCause(encoder.lastError);
+            if (encoder.state === 'stopped') {
+                issues.push({ key: 'encoder', severity: 'danger', title: 'Encoder stopped', detail: cause });
+            } else if (encoder.state === 'stopping') {
+                issues.push({ key: 'encoder', severity: 'danger', title: 'Input restart stalled', detail: cause });
+            } else if (inputFailing) {
+                const attempt = encoder.sourceRetryCount > 0 ? `Reconnecting, attempt ${encoder.sourceRetryCount}` : '';
+                issues.push({
+                    key: 'input',
+                    severity: 'danger',
+                    title: 'Input lost',
+                    detail: [attempt, cause].filter(Boolean).join(' · ')
+                });
+            } else if (!encoder.inputReady) {
+                issues.push({ key: 'input', severity: 'danger', title: 'Input lost', detail: 'The input stopped delivering audio' });
+            }
+
+            const silence = this.getSilenceState();
+            if (silence) {
+                const durationMs = this.levels.silence_duration_ms;
+                issues.push({
+                    key: 'silence',
+                    severity: silence === 'critical' ? 'danger' : 'warning',
+                    title: 'Silence on input',
+                    detail: durationMs
+                        ? `No audio for ${EVENT_HELPERS.formatSmartDuration(durationMs)}`
+                        : `Audio returning after ${EVENT_HELPERS.formatSmartDuration(this.silenceLastMs)}`
+                });
+            }
+            if (this.levels.channel_imbalance_level === 'active') {
+                issues.push({
+                    key: 'imbalance',
+                    severity: 'warning',
+                    title: 'Channel imbalance',
+                    detail: this.levels.channel_imbalance_duration_ms
+                        ? `Left and right differ by ${Math.abs(this.levels.imbalance_db || 0).toFixed(1)} dB`
+                        : 'Channels returning to balance'
+                });
+            }
+
+            for (const { stream } of streams.filter(s => s.health === 'down')) {
+                const s = this.streamStatuses[stream.id] || {};
+                const id = !this.isListenerStream(stream) && stream.stream_id ? ` #${stream.stream_id}` : '';
+                const retry = s.retry_count > 0 ? ` · retry ${s.retry_count}` : '';
+                issues.push({
+                    key: `stream:${stream.id}`,
+                    severity: 'danger',
+                    title: `Stream down: ${this.streamEndpoint(stream)}${id}`,
+                    detail: `${errorCause(s.error) || 'Not running'}${retry}`
+                });
+            }
+            for (const { stream, health } of streams.filter(s => s.health !== 'down')) {
+                const endpoint = this.streamEndpoint(stream);
+                const audio = this.recentDrops(`stream:${stream.id}:audio`);
+                const listener = this.recentDrops(`stream:${stream.id}:listener`);
+                if (audio > 0 && health === 'up') {
+                    issues.push({
+                        key: `drops:stream:${stream.id}`,
+                        severity: 'warning',
+                        title: `Gaps in stream: ${endpoint}`,
+                        detail: `${audio} audio chunks dropped in the last minute`
+                    });
+                }
+                if (listener > 0) {
+                    issues.push({
+                        key: `drops:listener:${stream.id}`,
+                        severity: 'warning',
+                        title: `Clients missing audio: ${endpoint}`,
+                        detail: `${listener} chunks dropped for slow clients in the last minute`
+                    });
+                }
+            }
+
+            for (const { recorder, health } of recorders) {
+                const st = this.recorderStatuses[recorder.id] || {};
+                if (health === 'down' || health === 'degraded') {
+                    issues.push({
+                        key: `recorder:${recorder.id}`,
+                        severity: health === 'down' ? 'danger' : 'warning',
+                        title: `${health === 'down' ? 'Recorder failed' : 'Recording degraded'}: ${recorder.name}`,
+                        detail: errorCause(st.error) || 'Not recording'
+                    });
+                }
+                const drops = this.recentDrops(`recorder:${recorder.id}:audio`);
+                if (drops > 0) {
+                    issues.push({
+                        key: `drops:recorder:${recorder.id}`,
+                        severity: 'warning',
+                        title: `Gaps in recording: ${recorder.name}`,
+                        detail: `${drops} audio chunks dropped in the last minute`
+                    });
+                }
+            }
+
+            if (!this.recordingAvailable && recorders.length > 0) {
+                issues.push({
+                    key: 'recording',
+                    severity: 'warning',
+                    title: 'Recording unavailable',
+                    detail: 'Check the logs for initialization errors'
+                });
+            }
+            const { overdue, failed, lost } = this.uploads;
+            if (overdue + failed + lost > 0) {
+                issues.push({
+                    key: 'uploads',
+                    severity: 'warning',
+                    title: 'Uploads need attention',
+                    detail: [
+                        overdue && `${overdue} waiting more than 2 hours`,
+                        failed && `${failed} failed, kept on disk`,
+                        lost && `${lost} lost before upload`
+                    ].filter(Boolean).join(' · ')
+                });
+            }
+            for (const disk of this.recordingStorage) {
+                if (disk.error) {
+                    issues.push({
+                        key: `storage:${disk.path}`,
+                        severity: 'warning',
+                        title: `Recording disk unavailable: ${disk.path}`,
+                        detail: errorCause(disk.error)
+                    });
+                } else if (disk.low) {
+                    issues.push({
+                        key: `storage:${disk.path}`,
+                        severity: 'warning',
+                        title: `Recording disk low: ${disk.path}`,
+                        detail: `${formatBytes(disk.available_bytes)} free`
+                    });
+                }
+            }
+            issues.sort((a, b) => (a.severity === 'danger' ? 0 : 1) - (b.severity === 'danger' ? 0 : 1));
+
+            const inputDown = issues.some(i => i.key === 'encoder' || i.key === 'input');
+            const offAir = inputDown || (deciding.length > 0 && decidingUp === 0 && decidingPending === 0);
+            if (offAir) return status('danger', 'Off air', issues);
+            if (issues.length > 0) {
+                return status(issues[0].severity, issues.length === 1 ? '1 problem' : `${issues.length} problems`, issues);
+            }
+            if (deciding.length > 0 && decidingUp === 0) return status('pending', 'Connecting...');
+            if (decidingUp > 0) return status('ok', 'On air');
+            if (recorders.some(r => r.health === 'up')) return status('ok', 'Recording');
+            return status('ok', 'Running');
         },
 
         get isEditMode() {
@@ -733,6 +950,7 @@ document.addEventListener('alpine:init', () => {
             updateHold(levels.display_right, this.levels.hold_right ?? -60, this.levels.hold_right_time ?? 0, 'right');
 
             this.levels = levels;
+            this.silenceLastMs = levels.silence_level ? (levels.silence_duration_ms || this.silenceLastMs) : 0;
             const newSilenceState = this.getSilenceState();
 
             if (newSilenceState !== prevSilenceState) {
@@ -740,7 +958,7 @@ document.addEventListener('alpine:init', () => {
             }
 
             // Update banner message with current duration if silence banner is showing
-            if (this.banner.visible && this.banner.type !== 'info' && levels.silence_duration_ms) {
+            if (this.banner.visible && this.banner.source === 'silence' && levels.silence_duration_ms) {
                 const duration = EVENT_HELPERS.formatSmartDuration(levels.silence_duration_ms);
                 if (newSilenceState === 'critical') {
                     this.banner.message = `Critical silence: ${duration}`;
@@ -758,12 +976,12 @@ document.addEventListener('alpine:init', () => {
         },
 
         handleSilenceTransition(prev, next) {
-            const duration = EVENT_HELPERS.formatSmartDuration(this.levels.silence_duration_ms || 0);
+            const duration = EVENT_HELPERS.formatSmartDuration(this.levels.silence_duration_ms || this.silenceLastMs);
             if (next === 'warning' && prev === 'active') {
-                this.showBanner(`Silence detected: ${duration}`, 'warning', false);
+                this.showBanner(`Silence detected: ${duration}`, 'warning', false, 'silence');
             } else if (next === 'critical') {
-                this.showBanner(`Critical silence: ${duration}`, 'danger', true);
-            } else if (next === '' && prev !== '') {
+                this.showBanner(`Critical silence: ${duration}`, 'danger', true, 'silence');
+            } else if (next === '' && prev !== '' && this.banner.source === 'silence') {
                 this.hideBanner();
             }
         },
@@ -771,7 +989,7 @@ document.addEventListener('alpine:init', () => {
         // The server confirms silence; the UI escalates at 2x and 4x its duration threshold.
         getSilenceState() {
             if (!this.levels.silence_level) return '';
-            const durationMs = this.levels.silence_duration_ms || 0;
+            const durationMs = this.levels.silence_duration_ms || this.silenceLastMs;
             const thresholdMs = this.config.silence_duration_ms || 15000;
             if (durationMs >= thresholdMs * 4) return 'critical';
             if (durationMs >= thresholdMs * 2) return 'warning';
@@ -802,6 +1020,9 @@ document.addEventListener('alpine:init', () => {
             this.encoder.uptime = msg.encoder.uptime || '';
             this.encoder.sourceRetryCount = msg.encoder.source_retry_count || 0;
             this.encoder.lastError = msg.encoder.last_error || '';
+            this.encoder.inputReady = Boolean(msg.encoder.input_ready);
+            this.encoder.inputWasReady = this.encoderRunning &&
+                (this.encoder.inputWasReady || this.encoder.inputReady);
 
             if (!this.encoderRunning) {
                 this.resetVuMeter();
@@ -826,6 +1047,9 @@ document.addEventListener('alpine:init', () => {
             this.streamStatuses = newStreamStatuses;
 
             this.recorderStatuses = msg.recorder_statuses || {};
+            this.uploads = { pending: 0, overdue: 0, failed: 0, lost: 0, ...msg.uploads };
+            this.recordingStorage = msg.recording_storage || [];
+            this.trackRuntimeHistory(Date.now());
 
             // Refresh visible history only when event_seq signals a new logged event.
             this.eventSeq = msg.event_seq ?? 0;
@@ -1498,6 +1722,72 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
+        trackRuntimeHistory(now) {
+            const stoppedSince = {};
+            const dropSamples = {};
+            const track = (key, state, drops) => {
+                if (!state || state === 'stopped') stoppedSince[key] = this.stoppedSince[key] ?? now;
+                for (const [kind, total] of Object.entries(drops)) {
+                    const id = `${key}:${kind}`;
+                    let samples = (this.dropSamples[id] || []).filter(sample => now - sample.t <= DROP_WINDOW_MS);
+                    // Drop counters can reset when an output restarts.
+                    if (samples.length > 0 && total < samples[samples.length - 1].total) samples = [];
+                    dropSamples[id] = [...samples, { t: now, total: total || 0 }];
+                }
+            };
+            for (const stream of this.streams) {
+                const st = this.streamStatuses[stream.id] || {};
+                track(`stream:${stream.id}`, st.state, { audio: st.audio_drops, listener: st.listener_drops });
+            }
+            for (const recorder of this.recorders) {
+                const st = this.recorderStatuses[recorder.id] || {};
+                track(`recorder:${recorder.id}`, st.state, { audio: st.audio_drops });
+            }
+            this.stoppedSince = stoppedSince;
+            this.dropSamples = dropSamples;
+        },
+
+        stoppedTooLong(key) {
+            const since = this.stoppedSince[key];
+            return since !== undefined && Date.now() - since >= STOP_GRACE_MS;
+        },
+
+        recentDrops(key) {
+            const samples = this.dropSamples[key];
+            return samples?.length > 1 ? samples[samples.length - 1].total - samples[0].total : 0;
+        },
+
+        streamHealth(stream) {
+            const status = this.streamStatuses[stream.id] || {};
+            if (stream.enabled === false || status.state === 'disabled') return 'off';
+            switch (status.state) {
+                case 'error':
+                    return 'down';
+                case 'starting':
+                case 'stopping':
+                    return 'pending';
+                case 'running':
+                    if (!this.isListenerStream(stream)) return status.stable ? 'up' : 'pending';
+                    if (status.encoder_running) return 'up';
+                    // A listener can stay running with an encoder error and a zero retry count.
+                    return status.retry_count > 0 || status.error ? 'down' : 'pending';
+                default:
+                    return this.stoppedTooLong(`stream:${stream.id}`) ? 'down' : 'pending';
+            }
+        },
+
+        recorderHealth(recorder) {
+            const status = this.recorderStatuses[recorder.id] || {};
+            if (recorder.enabled === false || status.state === 'disabled') return 'off';
+            if (status.state === 'error') return 'down';
+            // Rotation can fail while recording continues, and finalization can fail during stop.
+            if (status.error) return 'degraded';
+            if (status.state === 'running') return 'up';
+            if (recorder.recording_mode === 'ondemand') return 'idle';
+            if (status.state === 'starting' || status.state === 'stopping') return 'pending';
+            return this.encoderRunning && this.stoppedTooLong(`recorder:${recorder.id}`) ? 'degraded' : 'pending';
+        },
+
         getRecorderDisplayData(recorder) {
             const status = this.recorderStatuses[recorder.id] || {};
             const isDeleting = this.deletingRecorders[recorder.id] === recorder.created_at;
@@ -1634,6 +1924,7 @@ document.addEventListener('alpine:init', () => {
 
         resetVuMeter() {
             this.levels = { ...DEFAULT_LEVELS };
+            this.silenceLastMs = 0;
         },
 
         /**
@@ -1911,13 +2202,13 @@ document.addEventListener('alpine:init', () => {
         },
 
         /** @param {boolean} persistent - Keep visible until dismissed or replaced. */
-        showBanner(message, type = 'info', persistent = false) {
+        showBanner(message, type = 'info', persistent = false, source = '') {
             // Clear existing timeout to prevent premature hiding of new banner
             if (this._bannerTimeout) {
                 clearTimeout(this._bannerTimeout);
                 this._bannerTimeout = null;
             }
-            this.banner = { visible: true, message, type };
+            this.banner = { visible: true, message, type, source };
             if (!persistent) {
                 this._bannerTimeout = setTimeout(() => this.hideBanner(), BANNER_AUTO_HIDE_MS);
             }

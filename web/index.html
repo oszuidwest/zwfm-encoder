@@ -27,7 +27,7 @@
     <div class="alert-banner"
          role="alert"
          aria-live="assertive"
-         x-show="banner.visible"
+         x-show="banner.visible && (banner.source !== 'silence' || view !== 'dashboard')"
          x-transition:enter="banner-enter"
          x-transition:leave="banner-leave"
          :data-variant="banner.type"
@@ -81,7 +81,10 @@
             <header class="app-header">
                 <div class="brand">
                     <span class="logo" x-html="icons.appLogo"></span>
-                    <h1 class="title">{{.StationName}}</h1>
+                    <div class="name">
+                        <h1 class="title">{{.StationName}}</h1>
+                        <span class="status-pill" role="status" :class="stationStatus.cls" x-text="stationStatus.label"></span>
+                    </div>
                 </div>
                 <div class="actions">
                     <button class="icon-btn" type="button" tabindex="0" title="Settings" aria-label="Settings" @click="showSettings()">
@@ -92,6 +95,18 @@
                     </button>
                 </div>
             </header>
+
+            <div class="station-alerts" x-show="stationStatus.issues.length > 0" x-cloak>
+                <template x-for="issue in stationStatus.issues" :key="issue.key">
+                    <div class="alert" :data-variant="issue.severity === 'danger' ? 'danger' : null">
+                        <span class="icon-container" x-html="icons.warning"></span>
+                        <div>
+                            <span x-text="issue.title"></span>
+                            <p x-show="issue.detail" x-text="issue.detail"></p>
+                        </div>
+                    </div>
+                </template>
+            </div>
 
             <div class="banner" x-show="version.update_available && version.latest" x-cloak>
             <span class="icon-container" x-html="icons.refresh"></span>

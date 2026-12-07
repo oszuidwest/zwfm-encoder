@@ -458,6 +458,8 @@ type WSRuntimeStatus struct {
 	GraphSecretExpiry  SecretExpiryInfo         `json:"graph_secret_expiry"`
 	Version            VersionInfo              `json:"version"`
 	EventSeq           uint64                   `json:"event_seq"` // event-log change counter; clients refetch events only when it changes
+	Uploads            UploadBacklog            `json:"uploads"`
+	RecordingStorage   []RecordingStorageStatus `json:"recording_storage"`
 }
 
 // APIConfigResponse contains the complete encoder configuration for API responses.

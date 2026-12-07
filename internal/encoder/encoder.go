@@ -271,9 +271,9 @@ func (e *Encoder) RecorderStatuses() map[string]types.ProcessStatus {
 }
 
 // UploadBacklog counts recordings that are not delivered to S3 yet.
-func (e *Encoder) UploadBacklog() recording.UploadBacklog {
+func (e *Encoder) UploadBacklog() types.UploadBacklog {
 	if e.recordingManager == nil {
-		return recording.UploadBacklog{}
+		return types.UploadBacklog{}
 	}
 	return e.recordingManager.UploadBacklog()
 }

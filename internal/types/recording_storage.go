@@ -2,6 +2,15 @@ package types
 
 import "time"
 
+// UploadBacklog includes delivered recordings awaiting cleanup in Pending.
+// Overdue counts ready uploads that have waited at least two hours.
+type UploadBacklog struct {
+	Pending int `json:"pending"`
+	Overdue int `json:"overdue"`
+	Failed  int `json:"failed"`
+	Lost    int `json:"lost"`
+}
+
 // RecordingStorageStatus is a cached free-space observation, not a writeability guarantee.
 type RecordingStorageStatus struct {
 	Path           string    `json:"path"`

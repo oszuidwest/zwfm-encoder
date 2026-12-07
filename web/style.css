@@ -700,7 +700,17 @@
             stroke-width: 8px;
         }
 
+        .name {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.25rem 0.5rem;
+            min-width: 0;
+        }
+
         .title {
+            flex-shrink: 0;
+            max-width: 100%;
             font-size: 1rem;
             font-weight: 600;
             color: var(--text-primary);
@@ -736,6 +746,31 @@
             background: var(--surface-elevated);
             color: var(--brand);
         }
+    }
+
+    .status-pill {
+        flex-shrink: 0;
+        padding: 0.1875rem 0.5rem;
+        border-radius: var(--radius-md);
+        font-size: var(--text-sm);
+        font-weight: 600;
+        white-space: nowrap;
+        background: var(--state-bg);
+        color: var(--state-color);
+    }
+
+    .status-pill.state-warning {
+        color: var(--warning-text);
+    }
+
+    .station-alerts {
+        display: grid;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+    }
+
+    .station-alerts > .alert {
+        margin-top: 0;
     }
 
 

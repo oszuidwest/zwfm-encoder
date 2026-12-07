@@ -163,3 +163,29 @@ func TestStreamTransportBehaviorByMode(t *testing.T) {
 		})
 	}
 }
+
+func TestWSRuntimeStatusCarriesArchiveHealth(t *testing.T) {
+	data, err := json.Marshal(WSRuntimeStatus{
+		Uploads:          UploadBacklog{Pending: 3, Overdue: 1, Failed: 2, Lost: 4},
+		RecordingStorage: []RecordingStorageStatus{{Path: "/rec", AvailableBytes: 5, Low: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Uploads          map[string]int   `json:"uploads"`
+		RecordingStorage []map[string]any `json:"recording_storage"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"pending": 3, "overdue": 1, "failed": 2, "lost": 4}
+	for k, v := range want {
+		if got.Uploads[k] != v {
+			t.Errorf("uploads.%s = %d, want %d", k, got.Uploads[k], v)
+		}
+	}
+	if len(got.RecordingStorage) != 1 || got.RecordingStorage[0]["path"] != "/rec" || got.RecordingStorage[0]["low"] != true {
+		t.Errorf("recording_storage = %v, want one low /rec entry", got.RecordingStorage)
+	}
+}
