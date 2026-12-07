@@ -117,6 +117,9 @@ func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 	if m.current("s1") != entry {
 		t.Fatal("Stop removed an entry owned by a concurrent Stop")
 	}
+	if next, _ := m.start(validStream(), entry, nil); next != nil || m.current("s1") != entry {
+		t.Fatal("a retry restarted an entry a concurrent Stop is shutting down")
+	}
 }
 
 func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
@@ -230,7 +233,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 				t.Fatalf("Start(listener) = %v, %v; want started", started, err)
 			}
 			m.mu.Lock()
-			m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
+			m.streams[stream.ID].backoff = util.NewBackoff(time.Hour, time.Hour)
 			m.mu.Unlock()
 			done := startMonitor(t, m, stream)
 
@@ -253,6 +256,14 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 			}
 			assertUDPPortAvailable(t, port)
 		})
+	}
+}
+
+func TestListenerStatusPrefersStreamError(t *testing.T) {
+	m := NewManager(noFFmpeg)
+	m.streams["l"] = &Stream{mode: types.StreamModeListener, state: types.ProcessError, lastError: "listener failed", encoderLastErr: "encoder failed"}
+	if got := m.Statuses()["l"].Error; got != "listener failed" {
+		t.Fatalf("status error = %q, want the listener error", got)
 	}
 }
 

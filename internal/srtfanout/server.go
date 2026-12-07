@@ -167,6 +167,9 @@ func (s *Server) Shutdown() {
 	})
 }
 
+// ServeDone is closed when the listener stops accepting subscribers.
+func (s *Server) ServeDone() <-chan struct{} { return s.serveDone }
+
 // Wait blocks until the listener and subscriber writer goroutines have exited.
 func (s *Server) Wait() error {
 	s.startMu.Lock()

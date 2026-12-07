@@ -2,6 +2,7 @@ package streaming
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -274,7 +275,7 @@ func (m *Manager) claimStream(
 		m.mu.Unlock()
 		return nil, nil, nil // Already running or being started
 	}
-	if expected != nil && existing != expected {
+	if expected != nil && !m.ownsLocked(stream.ID, expected) {
 		m.mu.Unlock()
 		return nil, nil, nil // Stopped or replaced since the caller observed it
 	}
@@ -815,9 +816,7 @@ func (m *Manager) Statuses() map[string]types.ProcessStatus {
 		if isListener {
 			stream.encoderMu.RLock()
 			encoderRunning = stream.encoder != nil
-			if stream.encoderLastErr != "" {
-				errMsg = stream.encoderLastErr
-			}
+			errMsg = cmp.Or(errMsg, stream.encoderLastErr)
 			stream.encoderMu.RUnlock()
 			if stream.fanout != nil {
 				clientCount = stream.fanout.ClientCount()
@@ -930,17 +929,16 @@ func resolveExitError(result ffmpeg.Process, err error) string {
 	return err.Error()
 }
 
-// handleStreamExit records the exit of the owned caller process and updates
+// handleStreamExit records the exit of the owned caller process or SRT listener and updates
 // its retry state. It returns false when the entry was stopped or replaced, in
 // which case Stop or the new owner handles the lifecycle and the monitor must
 // not act on the exit. Intentional stops are reported by Stop.
 func (m *Manager) handleStreamExit(
-	streamID string, owned *Stream, result ffmpeg.Process, err error, runDuration time.Duration,
+	streamID string, owned *Stream, cause, err error, runDuration time.Duration,
 ) bool {
-	cause := context.Cause(result.Context())
 	class := classifyStreamExit(owned.mode, err, cause)
 	failed := class == streamExitFailure && err != nil
-	errMsg := resolveExitError(result, err)
+	errMsg := resolveExitError(owned.result, err)
 
 	m.mu.Lock()
 	if !m.ownsLocked(streamID, owned) {
@@ -1009,8 +1007,7 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		default:
 		}
 
-		if owned.mode == types.StreamModeListener {
-			m.monitorListenerEncoder(streamID, owned, ctx, stopChan)
+		if owned.mode == types.StreamModeListener && !m.monitorListenerEncoder(streamID, owned, ctx, stopChan) {
 			return
 		}
 		if owned.backoff == nil {
@@ -1022,7 +1019,7 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		if result := owned.result; result != nil {
 			startTime := time.Now()
 			err := result.Wait()
-			if !m.handleStreamExit(streamID, owned, result, err, time.Since(startTime)) {
+			if !m.handleStreamExit(streamID, owned, context.Cause(result.Context()), err, time.Since(startTime)) {
 				return
 			}
 		}
@@ -1073,11 +1070,9 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 
 func (m *Manager) monitorListenerEncoder(
 	streamID string, stream *Stream, ctx StreamContext, stopChan <-chan struct{},
-) {
+) (retryStream bool) {
 	backoff := stream.backoff
-	if backoff == nil {
-		return
-	}
+monitor:
 	for {
 		select {
 		case <-stopChan:
@@ -1098,6 +1093,8 @@ func (m *Manager) monitorListenerEncoder(
 		select {
 		case <-stopChan:
 			return
+		case <-stream.fanout.ServeDone():
+			break monitor
 		case <-run.stdoutDone:
 		}
 
@@ -1114,10 +1111,7 @@ func (m *Manager) monitorListenerEncoder(
 			return
 		}
 
-		errMsg := resolveExitError(run.result, err)
-		if errMsg == "" {
-			errMsg = "listener encoder exited"
-		}
+		errMsg := cmp.Or(resolveExitError(run.result, err), "listener encoder exited")
 		m.recordListenerEncoderFailure(streamID, stream, backoff, errMsg, runDuration)
 
 		for {
@@ -1136,6 +1130,8 @@ func (m *Manager) monitorListenerEncoder(
 			select {
 			case <-stopChan:
 				return
+			case <-stream.fanout.ServeDone():
+				break monitor
 			case <-time.After(retryDelay):
 			}
 
@@ -1170,6 +1166,8 @@ func (m *Manager) monitorListenerEncoder(
 			break
 		}
 	}
+	stream.fanout.Shutdown()
+	return m.handleStreamExit(streamID, stream, nil, stream.fanout.Wait(), time.Since(stream.startTime))
 }
 
 // retryListenerEncoder starts a reserved listener encoder run. ended reports
