@@ -555,7 +555,7 @@ document.addEventListener('alpine:init', () => {
             // The encoder also reports starting while it retries a failed capture.
             if (encoder.state === 'starting' && !this.hasSourceIssue) return status('pending', 'Starting...');
             if (encoder.state === 'stopping' && !encoder.lastError) return status('pending', 'Stopping...');
-            if (this.encoderRunning && !encoder.inputReady && !encoder.inputWasReady && !this.hasSourceIssue) {
+            if (this.encoderRunning && !encoder.inputWasReady && !this.hasSourceIssue) {
                 return status('pending', 'Waiting for audio');
             }
 
@@ -594,9 +594,9 @@ document.addEventListener('alpine:init', () => {
             }
 
             for (const { stream, health } of streams) {
-                const s = this.streamStatuses[stream.id] || {};
                 const endpoint = this.streamEndpoint(stream);
                 if (health === 'down') {
+                    const s = this.streamStatuses[stream.id] || {};
                     const id = !this.isListenerStream(stream) && stream.stream_id ? ` #${stream.stream_id}` : '';
                     const retry = s.retry_count > 0 ? ` · retry ${s.retry_count}` : '';
                     add(`stream:${stream.id}`, 'danger', `Stream down: ${endpoint}${id}`,
@@ -923,7 +923,7 @@ document.addEventListener('alpine:init', () => {
                 this.showBanner(`Silence detected: ${duration}`, 'warning', false, 'silence');
             } else if (next === 'critical') {
                 this.showBanner(`Critical silence: ${duration}`, 'danger', true, 'silence');
-            } else if (next === '' && prev !== '' && this.banner.source === 'silence') {
+            } else if (next === '' && this.banner.source === 'silence') {
                 this.hideBanner();
             }
         },
