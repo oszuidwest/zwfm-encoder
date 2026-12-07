@@ -2,7 +2,6 @@ package recording
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -281,7 +280,7 @@ func (m *Manager) RemoveRecorder(id string) error {
 // right away: a disabled recorder stops, an enabled hourly recorder starts
 // while the manager runs (also after an error), a failed on-demand run is torn
 // down, and new output settings start a new file. It waits up to
-// recorderCloseTimeout for a stop it causes.
+// recorderCloseTimeout for a stop it causes, then leaves it to finish.
 func (m *Manager) UpdateRecorder(cfg *types.Recorder) error {
 	m.mu.RLock()
 	recorder, exists := m.recorders[cfg.ID]
@@ -298,7 +297,11 @@ func (m *Manager) UpdateRecorder(cfg *types.Recorder) error {
 	if err != nil {
 		err = fmt.Errorf("store upload credentials: %w", err)
 	}
-	return errors.Join(err, awaitStopped(stopped))
+	// The update is applied; the status shows the stop until it finishes.
+	if awaitStopped(stopped) != nil {
+		slog.Warn("recording is still finalizing after a recorder update", "id", cfg.ID)
+	}
+	return err
 }
 
 // StartRecorder starts an enabled on-demand recorder by ID.

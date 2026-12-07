@@ -394,10 +394,13 @@ func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 // A stop that a held write keeps from finishing returns after
 // recorderCloseTimeout; the recording finishes once the write returns.
 func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
-	for name, stop := range map[string]func(*Manager, types.Recorder) error{
-		"StopRecorder":   func(m *Manager, cfg types.Recorder) error { return m.StopRecorder(cfg.ID) },
-		"Manager.Stop":   func(m *Manager, _ types.Recorder) error { return m.Stop() },
-		"UpdateRecorder": func(m *Manager, cfg types.Recorder) error { cfg.Enabled = false; return m.UpdateRecorder(&cfg) },
+	for name, tc := range map[string]struct {
+		stop    func(*Manager, types.Recorder) error
+		wantErr error // An update is applied, so it reports no error.
+	}{
+		"StopRecorder":   {func(m *Manager, cfg types.Recorder) error { return m.StopRecorder(cfg.ID) }, errStillFinalizing},
+		"Manager.Stop":   {func(m *Manager, _ types.Recorder) error { return m.Stop() }, errStillFinalizing},
+		"UpdateRecorder": {func(m *Manager, cfg types.Recorder) error { cfg.Enabled = false; return m.UpdateRecorder(&cfg) }, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -421,7 +424,7 @@ func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 				start := time.Now()
 				rescue := time.AfterFunc(recorderCloseTimeout+time.Second, unhold)
 				defer rescue.Stop()
-				if err := stop(m, *cfg); !errors.Is(err, errStillFinalizing) || time.Since(start) != recorderCloseTimeout {
+				if err := tc.stop(m, *cfg); !errors.Is(err, tc.wantErr) || time.Since(start) != recorderCloseTimeout {
 					t.Fatalf("stop returned %v at %v", err, time.Since(start))
 				}
 				unhold()
