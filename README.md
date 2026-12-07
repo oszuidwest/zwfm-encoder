@@ -213,12 +213,14 @@ Both endpoints are public (no login) and return JSON.
 |-----------|------------|
 | `process` | Encoder running |
 | `input` | Encoder running, audio received within the last 2 seconds, no open input outage |
-| `streams` | Enabled push streams are stable (listener streams are excluded) |
+| `streams` | Every enabled stream up: a push stream connected for 10 seconds, a listener encoding |
 | `silence` | No silence alarm |
 | `channel_imbalance` | No imbalance alarm |
-| `recorders` | Enabled hourly recorders running, no enabled recorder in error |
+| `recorders` | Every enabled recorder recording without an error; an on-demand recorder may also be idle between recordings |
 | `uploads` | No upload waiting longer than two hours, no failed or lost recording (a normal pending upload is fine) |
 | `recording_storage` | All required paths checked within the last 3 minutes, none low or unavailable |
+
+The dashboard's station status uses the same verdict per stream and recorder: the WebSocket status carries it as `health` (`up`, `pending`, `down`, `degraded`, `idle` or `off`) with `recent_audio_drops` and `recent_listener_drops` for the last minute. A stream or recorder that stays stopped for 10 seconds while the encoder runs counts as down. `details.not_ready` lists the streams and recorders that fail, and `details.recent_drops` the ones that dropped audio in the last minute; drops never make `/ready` fail.
 
 The response lists every component with `ok` and, where relevant, a `message` and `details`. The overall status is strict: one overdue upload, a failed recording or a planned silence makes it `503`. To page only on on-air problems, alert on `process`, `input`, `streams`, `silence` and `channel_imbalance` instead of the overall status.
 

@@ -199,12 +199,16 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			},
 		},
 		{
-			name:      "stream not stable",
+			name:      "stream connecting",
+			component: "streams",
+			mutate:    func(in *readyInputs) { setHealth(in.streamStatuses, "stream-1", types.HealthPending) },
+		},
+		{
+			name:      "listener down",
 			component: "streams",
 			mutate: func(in *readyInputs) {
-				status := in.streamStatuses["stream-1"]
-				status.Stable = false
-				in.streamStatuses["stream-1"] = status
+				in.streams = append(in.streams, types.Stream{ID: "listener-1", Enabled: true, Mode: types.StreamModeListener})
+				in.streamStatuses["listener-1"] = types.ProcessStatus{State: types.ProcessError, Health: types.HealthDown}
 			},
 		},
 		{
@@ -222,13 +226,9 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			},
 		},
 		{
-			name:      "hourly recorder stopped",
+			name:      "recorder degraded",
 			component: "recorders",
-			mutate: func(in *readyInputs) {
-				status := in.recorderStatuses["recorder-1"]
-				status.State = types.ProcessStopped
-				in.recorderStatuses["recorder-1"] = status
-			},
+			mutate:    func(in *readyInputs) { setHealth(in.recorderStatuses, "recorder-1", types.HealthDegraded) },
 		},
 	}
 	for _, tt := range tests {
@@ -275,6 +275,7 @@ func TestBuildReadyResponseRequiresEveryLocalStoragePath(t *testing.T) {
 					ID: "recorder-2", Enabled: true, RecordingMode: types.RecordingOnDemand,
 					StorageMode: tt.mode, LocalPath: "/new-recordings",
 				})
+				in.recorderStatuses["recorder-2"] = types.ProcessStatus{Health: types.HealthIdle}
 			} else {
 				in.recorders[0].StorageMode = tt.mode
 				in.recorders[0].LocalPath = "/new-recordings"
@@ -300,32 +301,30 @@ func TestBuildReadyResponseStaysReady(t *testing.T) {
 	addRecorder := func(enabled bool, mode types.StorageMode, path string) func(*readyInputs) {
 		return func(in *readyInputs) {
 			in.recorders = append(in.recorders, types.Recorder{ID: "recorder-2", Enabled: enabled, RecordingMode: types.RecordingOnDemand, StorageMode: mode, LocalPath: path})
+			in.recorderStatuses["recorder-2"] = types.ProcessStatus{Health: types.HealthIdle}
 		}
 	}
 	tests := []struct {
-		name          string
-		mutate        func(*readyInputs)
-		wantMonitored int // streams.Details["production_monitored"]
+		name   string
+		mutate func(*readyInputs)
 	}{
 		{
-			name:          "stopped on-demand recorder",
-			wantMonitored: 1,
-			mutate: func(in *readyInputs) {
-				in.recorders[0].RecordingMode = types.RecordingOnDemand
-				in.recorderStatuses["recorder-1"] = types.ProcessStatus{State: types.ProcessStopped}
-			},
+			name:   "idle on-demand recorder",
+			mutate: func(in *readyInputs) { setHealth(in.recorderStatuses, "recorder-1", types.HealthIdle) },
 		},
 		// Storage path coverage exceptions: a second recorder that needs no new storage check.
-		{name: "disabled local recorder", wantMonitored: 1, mutate: addRecorder(false, types.StorageLocal, "/unchecked")},
-		{name: "S3 ignores local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageS3, "/unused")},
-		{name: "shared local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageLocal, "/recordings")},
-		{name: "equivalent local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageBoth, "/recordings/./")},
+		{name: "disabled local recorder", mutate: addRecorder(false, types.StorageLocal, "/unchecked")},
+		{name: "S3 ignores local path", mutate: addRecorder(true, types.StorageS3, "/unused")},
+		{name: "shared local path", mutate: addRecorder(true, types.StorageLocal, "/recordings")},
+		{name: "equivalent local path", mutate: addRecorder(true, types.StorageBoth, "/recordings/./")},
 		{
-			name:          "unstable listener-only streams",
-			wantMonitored: 0,
+			name: "disabled stream and recent drops",
 			mutate: func(in *readyInputs) {
-				in.streams = []types.Stream{{ID: "listener-1", Enabled: true, Mode: types.StreamModeListener}}
-				in.streamStatuses = map[string]types.ProcessStatus{"listener-1": {State: types.ProcessRunning, Stable: false}}
+				in.streams = append(in.streams, types.Stream{ID: "stream-2"})
+				in.streamStatuses["stream-2"] = types.ProcessStatus{State: types.ProcessDisabled, Health: types.HealthOff}
+				status := in.streamStatuses["stream-1"]
+				status.RecentAudioDrops = 12
+				in.streamStatuses["stream-1"] = status
 			},
 		},
 	}
@@ -342,9 +341,6 @@ func TestBuildReadyResponseStaysReady(t *testing.T) {
 				if !resp.Components[name].OK {
 					t.Fatalf("%s component = %+v, want OK", name, resp.Components[name])
 				}
-			}
-			if got := resp.Components["streams"].Details["production_monitored"]; got != tt.wantMonitored {
-				t.Fatalf("production_monitored = %v, want %d", got, tt.wantMonitored)
 			}
 		})
 	}
@@ -510,6 +506,12 @@ func TestHandleAPIEventsReadFailureReturnsError(t *testing.T) {
 	assertErrorEqual(t, rec, "Could not read event history")
 }
 
+func setHealth(statuses map[string]types.ProcessStatus, id string, health types.Health) {
+	status := statuses[id]
+	status.Health = health
+	statuses[id] = status
+}
+
 func readyFixture() readyInputs {
 	return readyInputs{
 		recordingAvailable: true,
@@ -527,6 +529,7 @@ func readyFixture() readyInputs {
 			"stream-1": {
 				State:  types.ProcessRunning,
 				Stable: true,
+				Health: types.HealthUp,
 			},
 		},
 		recorders: []types.Recorder{
@@ -540,7 +543,8 @@ func readyFixture() readyInputs {
 		},
 		recorderStatuses: map[string]types.ProcessStatus{
 			"recorder-1": {
-				State: types.ProcessRunning,
+				State:  types.ProcessRunning,
+				Health: types.HealthUp,
 			},
 		},
 		audioLevels:      audio.AudioLevels{},

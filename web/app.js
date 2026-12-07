@@ -289,11 +289,6 @@ const errorCause = (message) => {
     return (message || '').split('\n').filter(line => line.trim()).map(shorten).join('; ');
 };
 
-// Enabled outputs can briefly report stopped during startup or restart.
-const STOP_GRACE_MS = 10_000;
-
-const DROP_WINDOW_MS = 60_000;
-
 const formatBytes = (bytes) => {
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     let value = bytes || 0;
@@ -368,8 +363,6 @@ document.addEventListener('alpine:init', () => {
 
         streams: [],
         streamStatuses: {},
-        stoppedSince: {},
-        dropSamples: {},
         previousStreamStatuses: {},
         deletingStreams: {},
         connectingAnimations: {},
@@ -559,10 +552,13 @@ document.addEventListener('alpine:init', () => {
                 return status('pending', 'Waiting for audio');
             }
 
-            const streams = this.streams.map(stream => ({ stream, health: this.streamHealth(stream) }))
-                .filter(s => s.health !== 'off');
-            const recorders = this.recorders.map(recorder => ({ recorder, health: this.recorderHealth(recorder) }))
-                .filter(r => r.health !== 'off');
+            // The server judges every output, for /ready as well.
+            const judged = (items, statuses) => items.map(item => {
+                const status = statuses[item.id] || {};
+                return { item, status, health: status.health || 'pending' };
+            }).filter(o => o.health !== 'off');
+            const streams = judged(this.streams, this.streamStatuses);
+            const recorders = judged(this.recorders, this.recorderStatuses);
 
             const issues = [];
             const add = (key, severity, title, detail) => issues.push({ key, severity, title, detail });
@@ -590,18 +586,17 @@ document.addEventListener('alpine:init', () => {
                     : 'Channels returning to balance');
             }
 
-            for (const { stream, health } of streams) {
+            for (const { item: stream, status, health } of streams) {
                 const endpoint = this.streamEndpoint(stream);
                 if (health === 'down') {
-                    const s = this.streamStatuses[stream.id] || {};
                     const id = !this.isListenerStream(stream) && stream.stream_id ? ` #${stream.stream_id}` : '';
-                    const retry = s.retry_count > 0 ? ` · retry ${s.retry_count}` : '';
+                    const retry = status.retry_count > 0 ? ` · retry ${status.retry_count}` : '';
                     add(`stream:${stream.id}`, 'danger', `Stream down: ${endpoint}${id}`,
-                        `${errorCause(s.error) || 'Not running'}${retry}`);
+                        `${errorCause(status.error) || 'Not running'}${retry}`);
                     continue;
                 }
-                const audio = this.recentDrops(`stream:${stream.id}:audio`);
-                const listener = this.recentDrops(`stream:${stream.id}:listener`);
+                const audio = status.recent_audio_drops || 0;
+                const listener = status.recent_listener_drops || 0;
                 if (audio > 0 && health === 'up') {
                     add(`drops:stream:${stream.id}`, 'warning', `Gaps in stream: ${endpoint}`,
                         `${audio} audio chunks dropped in the last minute`);
@@ -612,13 +607,13 @@ document.addEventListener('alpine:init', () => {
                 }
             }
 
-            for (const { recorder, health } of recorders) {
+            for (const { item: recorder, status, health } of recorders) {
                 if (health === 'down' || health === 'degraded') {
                     add(`recorder:${recorder.id}`, health === 'down' ? 'danger' : 'warning',
                         `${health === 'down' ? 'Recorder failed' : 'Recording degraded'}: ${recorder.name}`,
-                        errorCause(this.recorderStatuses[recorder.id]?.error) || 'Not recording');
+                        errorCause(status.error) || 'Not recording');
                 }
-                const drops = this.recentDrops(`recorder:${recorder.id}:audio`);
+                const drops = status.recent_audio_drops || 0;
                 if (drops > 0) {
                     add(`drops:recorder:${recorder.id}`, 'warning', `Gaps in recording: ${recorder.name}`,
                         `${drops} audio chunks dropped in the last minute`);
@@ -646,7 +641,7 @@ document.addEventListener('alpine:init', () => {
 
             const inputDown = issues.some(i => i.key === 'encoder' || i.key === 'input');
             // A listener can be ready with no clients, so enabled push streams take precedence.
-            const pushes = streams.filter(s => !this.isListenerStream(s.stream));
+            const pushes = streams.filter(s => !this.isListenerStream(s.item));
             const deciding = pushes.length > 0 ? pushes : streams;
             if (inputDown || (deciding.length > 0 && deciding.every(s => s.health === 'down'))) {
                 return status('danger', 'Off air', issues);
@@ -990,7 +985,6 @@ document.addEventListener('alpine:init', () => {
             this.recorderStatuses = msg.recorder_statuses || {};
             this.uploads = { pending: 0, overdue: 0, failed: 0, lost: 0, ...msg.uploads };
             this.recordingStorage = msg.recording_storage || [];
-            this.trackRuntimeHistory(Date.now());
 
             // Refresh visible history only when event_seq signals a new logged event.
             this.eventSeq = msg.event_seq ?? 0;
@@ -1661,69 +1655,6 @@ document.addEventListener('alpine:init', () => {
                 this.finishTestState('recorderS3', 'Failed', 'Test Connection');
                 this.showToast(`S3 test failed: ${err.message}`, 'error');
             }
-        },
-
-        trackRuntimeHistory(now) {
-            const stoppedSince = {};
-            const dropSamples = {};
-            const track = (key, state, drops) => {
-                if (!state || state === 'stopped') stoppedSince[key] = this.stoppedSince[key] ?? now;
-                for (const [kind, total] of Object.entries(drops)) {
-                    const id = `${key}:${kind}`;
-                    let samples = (this.dropSamples[id] || []).filter(sample => now - sample.t <= DROP_WINDOW_MS);
-                    // Drop counters can reset when an output restarts.
-                    if (samples.length > 0 && total < samples[samples.length - 1].total) samples = [];
-                    dropSamples[id] = [...samples, { t: now, total: total || 0 }];
-                }
-            };
-            for (const stream of this.streams) {
-                const st = this.streamStatuses[stream.id] || {};
-                track(`stream:${stream.id}`, st.state, { audio: st.audio_drops, listener: st.listener_drops });
-            }
-            for (const recorder of this.recorders) {
-                const st = this.recorderStatuses[recorder.id] || {};
-                track(`recorder:${recorder.id}`, st.state, { audio: st.audio_drops });
-            }
-            this.stoppedSince = stoppedSince;
-            this.dropSamples = dropSamples;
-        },
-
-        stoppedTooLong(key) {
-            const since = this.stoppedSince[key];
-            return since !== undefined && Date.now() - since >= STOP_GRACE_MS;
-        },
-
-        recentDrops(key) {
-            const samples = this.dropSamples[key];
-            return samples?.length > 1 ? samples[samples.length - 1].total - samples[0].total : 0;
-        },
-
-        streamHealth(stream) {
-            const status = this.streamStatuses[stream.id] || {};
-            if (stream.enabled === false || status.state === 'disabled') return 'off';
-            switch (status.state) {
-                case 'error':
-                    return 'down';
-                case 'running':
-                    if (!this.isListenerStream(stream)) return status.stable ? 'up' : 'pending';
-                    if (status.encoder_running) return 'up';
-                    // A listener can stay running with an encoder error and a zero retry count.
-                    return status.retry_count > 0 || status.error ? 'down' : 'pending';
-                default:
-                    return this.stoppedTooLong(`stream:${stream.id}`) ? 'down' : 'pending';
-            }
-        },
-
-        recorderHealth(recorder) {
-            const status = this.recorderStatuses[recorder.id] || {};
-            if (recorder.enabled === false || status.state === 'disabled') return 'off';
-            if (status.state === 'error') return 'down';
-            // Rotation can fail while recording continues, and finalization can fail during stop.
-            if (status.error) return 'degraded';
-            if (status.state === 'running') return 'up';
-            // On-demand recorders are stopped between recordings.
-            if (recorder.recording_mode === 'ondemand' || !this.encoderRunning) return 'pending';
-            return this.stoppedTooLong(`recorder:${recorder.id}`) ? 'degraded' : 'pending';
         },
 
         getRecorderDisplayData(recorder) {

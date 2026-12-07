@@ -989,15 +989,15 @@ func buildHealthResponse(in *healthInputs) (resp HealthResponse, httpStatus int)
 // handleReady returns broadcast-readiness status for production monitoring.
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config.Snapshot()
-	encoderStatus := s.encoder.Status()
+	streamStatuses, recorderStatuses := s.outputStatuses(cfg.Streams, cfg.Recorders)
 	resp, httpStatus := buildReadyResponse(&readyInputs{
 		mp3Available:       s.encoder.MP3Available(),
 		recordingAvailable: s.encoder.RecordingAvailable(),
-		encoderStatus:      encoderStatus,
+		encoderStatus:      s.encoder.Status(),
 		streams:            cfg.Streams,
-		streamStatuses:     s.encoder.StreamStatuses(cfg.Streams),
+		streamStatuses:     streamStatuses,
 		recorders:          cfg.Recorders,
-		recorderStatuses:   s.encoder.RecorderStatuses(),
+		recorderStatuses:   recorderStatuses,
 		audioLevels:        s.encoder.AudioLevels(),
 		uploads:            s.encoder.UploadBacklog(),
 		recordingStorage:   s.encoder.RecordingStorageStatuses(),
@@ -1064,34 +1064,33 @@ func readyInput(status *types.EncoderStatus) ReadyComponent {
 	return ReadyComponent{OK: true}
 }
 
+// readyStreams needs every enabled stream up, listeners included.
 func readyStreams(streams []types.Stream, statuses map[string]types.ProcessStatus) ReadyComponent {
 	enabled := 0
-	monitored := 0
 	notReady := []string{}
+	recentDrops := map[string]int64{}
 	for i := range streams {
 		stream := &streams[i]
 		if !stream.Enabled {
 			continue
 		}
 		enabled++
-		if stream.ModeOrDefault() == types.StreamModeListener {
-			continue
-		}
-		monitored++
 		status := statuses[stream.ID]
-		if status.State == types.ProcessRunning && status.Stable {
-			continue
+		if status.Health != types.HealthUp {
+			notReady = append(notReady, stream.ID)
 		}
-		notReady = append(notReady, stream.ID)
+		if drops := status.RecentAudioDrops + status.RecentListenerDrops; drops > 0 {
+			recentDrops[stream.ID] = drops
+		}
 	}
 
 	details := map[string]any{
-		"enabled":              enabled,
-		"production_monitored": monitored,
-		"not_ready":            notReady,
+		"enabled":      enabled,
+		"not_ready":    notReady,
+		"recent_drops": recentDrops,
 	}
 	if len(notReady) > 0 {
-		return ReadyComponent{OK: false, Message: "one or more enabled streams are not stable", Details: details}
+		return ReadyComponent{OK: false, Message: "one or more enabled streams are not up", Details: details}
 	}
 	return ReadyComponent{OK: true, Details: details}
 }
@@ -1120,6 +1119,7 @@ func readyChannelImbalance(levels *audio.AudioLevels) ReadyComponent {
 	return ReadyComponent{OK: true, Details: details}
 }
 
+// readyRecorders needs every enabled recorder up, or idle between on-demand recordings.
 func readyRecorders(
 	recordingAvailable bool,
 	recorders []types.Recorder,
@@ -1127,6 +1127,7 @@ func readyRecorders(
 ) ReadyComponent {
 	enabled := 0
 	notReady := []string{}
+	recentDrops := map[string]int64{}
 	for i := range recorders {
 		recorder := &recorders[i]
 		if !recorder.Enabled {
@@ -1134,12 +1135,11 @@ func readyRecorders(
 		}
 		enabled++
 		status := statuses[recorder.ID]
-		if status.State == types.ProcessError {
+		if status.Health != types.HealthUp && status.Health != types.HealthIdle {
 			notReady = append(notReady, recorder.ID)
-			continue
 		}
-		if recorder.RecordingMode == types.RecordingHourly && status.State != types.ProcessRunning {
-			notReady = append(notReady, recorder.ID)
+		if status.RecentAudioDrops > 0 {
+			recentDrops[recorder.ID] = status.RecentAudioDrops
 		}
 	}
 
@@ -1147,6 +1147,7 @@ func readyRecorders(
 		"enabled":             enabled,
 		"recording_available": recordingAvailable,
 		"not_ready":           notReady,
+		"recent_drops":        recentDrops,
 	}
 	if enabled > 0 && !recordingAvailable {
 		return ReadyComponent{OK: false, Message: "recording manager is not available", Details: details}
@@ -1208,8 +1209,8 @@ func readyRecordingStorage(paths []types.RecordingStorageStatus, recorders []typ
 
 func countStableStreams(statuses map[string]types.ProcessStatus) int {
 	count := 0
-	for _, status := range statuses {
-		if status.Stable {
+	for id := range statuses {
+		if statuses[id].Stable {
 			count++
 		}
 	}
@@ -1218,8 +1219,8 @@ func countStableStreams(statuses map[string]types.ProcessStatus) int {
 
 func countRunningRecorders(statuses map[string]types.ProcessStatus) int {
 	count := 0
-	for _, status := range statuses {
-		if status.State == types.ProcessRunning {
+	for id := range statuses {
+		if statuses[id].State == types.ProcessRunning {
 			count++
 		}
 	}

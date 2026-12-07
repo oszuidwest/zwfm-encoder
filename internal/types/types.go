@@ -60,7 +60,29 @@ type ProcessStatus struct {
 	// ListenerDrops counts chunks dropped from full fan-out subscriber queues.
 	// It is emitted at 0 so clients can distinguish healthy from unavailable.
 	ListenerDrops int64 `json:"listener_drops"`
+	// The server's health tracker sets the fields below, for /ready and the dashboard.
+	Health              Health `json:"health,omitempty"`
+	RecentAudioDrops    int64  `json:"recent_audio_drops,omitempty"`    // within the last minute
+	RecentListenerDrops int64  `json:"recent_listener_drops,omitempty"` // within the last minute
 }
+
+// Health is the verdict on one stream or recorder.
+type Health string
+
+const (
+	// HealthOff is a disabled stream or recorder.
+	HealthOff Health = "off"
+	// HealthIdle is an on-demand recorder between recordings.
+	HealthIdle Health = "idle"
+	// HealthPending is starting, connecting, or stopped for less than the grace.
+	HealthPending Health = "pending"
+	// HealthUp delivers audio.
+	HealthUp Health = "up"
+	// HealthDegraded is a recorder that runs with an error, or an hourly one that stays stopped.
+	HealthDegraded Health = "degraded"
+	// HealthDown is a failed stream or recorder.
+	HealthDown Health = "down"
+)
 
 const (
 	// InitialRetryDelay is the starting delay between retry attempts.

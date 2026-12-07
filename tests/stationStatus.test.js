@@ -9,10 +9,10 @@ const listener = { id: 'pull', host: '0.0.0.0', port: 9001, mode: 'listener', en
 const hourly = { id: 'rec', name: 'Archive', recording_mode: 'hourly', enabled: true };
 const onDemand = { id: 'show', name: 'Show', recording_mode: 'ondemand', enabled: true };
 
-// The server includes listener_drops even when it is zero.
-const running = (extra = {}) => ({ state: 'running', listener_drops: 0, ...extra });
-const failed = (extra = {}) => ({ state: 'error', listener_drops: 0, ...extra });
-const stopped = (extra = {}) => ({ state: 'stopped', listener_drops: 0, ...extra });
+// The server includes listener_drops even when it is zero, and judges each output's health.
+const running = (extra = {}) => ({ state: 'running', health: 'up', listener_drops: 0, ...extra });
+const failed = (extra = {}) => ({ state: 'error', health: 'down', listener_drops: 0, ...extra });
+const stopped = (health, extra = {}) => ({ state: 'stopped', health, listener_drops: 0, ...extra });
 
 function dashboard({ streams = [], recorders = [], audioInput = 'hw:0' } = {}) {
     const { app } = loadApp({
@@ -117,26 +117,18 @@ test('two failing streams to one server keep an alert each', () => {
     ]);
 });
 
-test('a stream that stays stopped counts as down after a short grace', () => {
+test('a pending stream is connecting; one the server holds down is off air', () => {
     const app = dashboard({ streams: [push] });
-    const stoppedPush = { push: stopped() };
-    expect(pill(status(app, { streams: stoppedPush }))).toEqual(['pending', 'Connecting...']);
+    expect(pill(status(app, { streams: { push: stopped('pending') } }))).toEqual(['pending', 'Connecting...']);
+    expect(pill(status(app, { streams: { push: running({ health: 'pending' }) } }))).toEqual(['pending', 'Connecting...']);
 
-    app.stoppedSince['stream:push'] -= 11_000;
-    const s = status(app, { streams: stoppedPush });
+    const s = status(app, { streams: { push: stopped('down') } });
     expect(pill(s)).toEqual(['danger', 'Off air']);
     expect(s.issues[0].detail).toBe('Not running');
 
-    status(app, { streams: { push: running({ stable: true }) } });
-    expect(pill(status(app, { streams: stoppedPush }))).toEqual(['pending', 'Connecting...']);
-});
-
-test('a listener whose encoder failed after a long run counts as down', () => {
-    // A long listener encoder run resets retry_count to zero on failure, so the server omits it.
-    const app = dashboard({ streams: [listener] });
-    const s = status(app, { streams: { pull: running({ error: 'listener encoder: write: broken pipe' }) } });
-    expect(pill(s)).toEqual(['danger', 'Off air']);
-    expect(s.issues[0].detail).toBe('Broken pipe');
+    const pull = dashboard({ streams: [listener] });
+    const down = status(pull, { streams: { pull: running({ health: 'down', error: 'listener encoder: write: broken pipe' }) } });
+    expect(down.issues[0].detail).toBe('Broken pipe');
 });
 
 test('silence escalates with its duration and keeps it while audio returns', () => {
@@ -166,8 +158,8 @@ test('channel imbalance shows the difference, then that it is recovering', () =>
 
 test('a failed recorder is a problem; disabled streams and idle on-demand recorders are not', () => {
     const app = dashboard({ streams: [push, { ...listener, enabled: false }], recorders: [hourly, onDemand] });
-    const streams = { push: running({ stable: true }), pull: { state: 'disabled', listener_drops: 0 } };
-    expect(pill(status(app, { streams, recorders: { rec: running(), show: stopped() } })))
+    const streams = { push: running({ stable: true }), pull: { state: 'disabled', health: 'off', listener_drops: 0 } };
+    expect(pill(status(app, { streams, recorders: { rec: running(), show: stopped('idle') } })))
         .toEqual(['ok', 'On air']);
 
     const s = status(app, { streams, recorders: { rec: failed({ error: 'write /rec/a.mp3: no space left on device' }) } });
@@ -221,17 +213,18 @@ test('push streams decide whether the station is on air; a listener alone does n
 test('a recorder that writes with an error, or an hourly one that stopped, is degraded', () => {
     const app = dashboard({ streams: [push], recorders: [hourly, onDemand] });
     const streams = { push: running({ stable: true }) };
-    let s = status(app, { streams, recorders: { rec: running({ error: 'rotate: sync /rec/a.mp3: input/output error' }) } });
+    let s = status(app, {
+        streams, recorders: { rec: running({ health: 'degraded', error: 'rotate: sync /rec/a.mp3: input/output error' }) },
+    });
     expect(pill(s)).toEqual(['warning', '1 problem']);
     expect(s.issues[0]).toMatchObject({ key: 'recorder:rec', title: 'Recording degraded: Archive', detail: 'input/output error' });
 
-    expect(status(app, { streams, recorders: { rec: stopped() } }).issues).toEqual([]);
-    app.stoppedSince['recorder:rec'] -= 11_000;
-    s = status(app, { streams, recorders: { rec: stopped() } });
+    expect(status(app, { streams, recorders: { rec: stopped('pending') } }).issues).toEqual([]);
+    s = status(app, { streams, recorders: { rec: stopped('degraded') } });
     expect(s.issues[0]).toMatchObject({ title: 'Recording degraded: Archive', detail: 'Not recording' });
     expect(s.label).toBe('1 problem');
 
-    s = status(app, { streams, recorders: { rec: running(), show: stopped({ error: 'finalize b.mp3: disk full' }) } });
+    s = status(app, { streams, recorders: { rec: running(), show: stopped('degraded', { error: 'finalize b.mp3: disk full' }) } });
     expect(s.issues[0]).toMatchObject({ title: 'Recording degraded: Show', detail: 'Disk full' });
 });
 
@@ -260,18 +253,15 @@ test('upload problems and low disks warn without taking the station off air', ()
     expect(status(app, { ...base, recording_available: false }).issues[0].title).toBe('Recording unavailable');
 });
 
-test('rising drop counters warn; an old total or a restarted counter does not', () => {
+test('drops of the last minute warn', () => {
     const app = dashboard({ streams: [push, listener], recorders: [hourly] });
-    const at = (pushDrops, pullDrops, recDrops) => status(app, {
+    const s = status(app, {
         streams: {
-            push: running({ stable: true, audio_drops: pushDrops }),
-            pull: running({ encoder_running: true, listener_drops: pullDrops }),
+            push: running({ stable: true, audio_drops: 52, recent_audio_drops: 12 }),
+            pull: running({ encoder_running: true, listener_drops: 19, recent_listener_drops: 12 }),
         },
-        recorders: { rec: running({ audio_drops: recDrops }) },
+        recorders: { rec: running({ audio_drops: 8, recent_audio_drops: 5 }) },
     });
-    expect(at(40, 7, 3).issues).toEqual([]);
-
-    const s = at(52, 19, 8);
     expect(pill(s)).toEqual(['warning', '3 problems']);
     expect(s.issues.map(i => [i.title, i.detail])).toEqual([
         ['Gaps in stream: stream.example.com:9000', '12 audio chunks dropped in the last minute'],
@@ -279,9 +269,5 @@ test('rising drop counters warn; an old total or a restarted counter does not', 
         ['Gaps in recording: Archive', '5 audio chunks dropped in the last minute'],
     ]);
 
-    for (const samples of Object.values(app.dropSamples)) for (const sample of samples) sample.t -= 61_000;
-    expect(at(52, 19, 8).issues).toEqual([]);
-
-    expect(at(2, 0, 1).issues).toEqual([]);
-    expect(at(14, 0, 1).issues.map(i => i.detail)).toEqual(['12 audio chunks dropped in the last minute']);
+    expect(status(app, { streams: { push: running({ audio_drops: 52 }), pull: running() } }).issues).toEqual([]);
 });

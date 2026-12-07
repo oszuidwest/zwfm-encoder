@@ -55,6 +55,8 @@ type Server struct {
 	wsClients       map[chan []byte]struct{}
 	wsClientsMu     sync.RWMutex
 	wsBroadcastOnce sync.Once
+
+	health healthTracker
 }
 
 // NewServer creates a Server with the given configuration and encoder.
@@ -232,14 +234,15 @@ func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
 	cfg := s.config.Snapshot()
 	status := s.encoder.Status()
 	status.StreamCount = len(cfg.Streams)
+	streamStatuses, recorderStatuses := s.outputStatuses(cfg.Streams, cfg.Recorders)
 
 	return types.WSRuntimeStatus{
 		Type:               "status",
 		MP3Available:       s.encoder.MP3Available(),
 		RecordingAvailable: s.encoder.RecordingAvailable(),
 		Encoder:            status,
-		StreamStatus:       s.encoder.StreamStatuses(cfg.Streams),
-		RecorderStatuses:   s.encoder.RecorderStatuses(),
+		StreamStatus:       streamStatuses,
+		RecorderStatuses:   recorderStatuses,
 		GraphSecretExpiry:  s.encoder.GraphSecretExpiry(),
 		Version:            s.version.Info(),
 		EventSeq:           s.encoder.EventSeq(),
@@ -559,6 +562,7 @@ func (s *Server) Start() {
 		MaxHeaderBytes: 1 << 20,
 	}
 
+	go s.trackHealth()
 	go func() {
 		if err := s.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("HTTP server error", "error", err)
