@@ -57,7 +57,6 @@ type groupingState struct {
 
 type historicalIncident struct {
 	key        incidentGroupKey
-	closeType  EventType
 	firstType  EventType
 	first      groupedEvent
 	severity   Severity
@@ -259,10 +258,11 @@ func (s *groupingState) enterRun(run string) {
 }
 
 func eventClosesIncident(open *historicalIncident, event groupedEvent) bool {
-	if open.closeType == event.view.Type {
+	closeType := eventCloses[open.firstType]
+	if closeType == event.view.Type {
 		return true
 	}
-	if open.closeType != StreamStable {
+	if closeType != StreamStable {
 		return false
 	}
 	// A stopped or deleted stream ends its incident without recovering. A
@@ -301,7 +301,6 @@ func newHistoricalIncident(event groupedEvent, key incidentGroupKey) *historical
 	startTs := eventTimeValue(event.view.Timestamp)
 	return &historicalIncident{
 		key:       key,
-		closeType: eventCloses[event.view.Type],
 		firstType: event.view.Type,
 		first:     event,
 		severity:  event.view.Severity,
