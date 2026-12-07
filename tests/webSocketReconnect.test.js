@@ -1,29 +1,19 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+import { loadApp } from './appHarness.js';
 
 const away = async () => { throw new TypeError('Failed to fetch'); };
 const status = code => async () => ({ status: code });
 
 // Connects, and lets the test drop the socket and answer the session check that follows.
 function dashboard() {
-    let init;
-    let factory;
     const page = { sockets: [], visited: [], timers: [], checks: [] };
-    runInNewContext(source, {
+    page.app = loadApp({
         location: { protocol: 'https:', host: 'encoder.example' },
         window: {
             location: { assign: path => page.visited.push(path) },
             liveWaveform: { create: () => ({}), draw() {} },
         },
-        document: {
-            documentElement: {},
-            addEventListener: (type, listener) => { if (type === 'alpine:init') init = listener; },
-        },
-        getComputedStyle: () => ({ getPropertyValue: () => '' }),
-        Alpine: { data: (_name, create) => { factory = create; } },
         WebSocket: class { constructor() { page.sockets.push(this); } },
         AbortSignal: { timeout: ms => `${ms} ms` },
         setTimeout: (callback, ms) => { page.timers.push({ callback, ms }); },
@@ -31,9 +21,7 @@ function dashboard() {
             page.checks.push({ url, ...options });
             return page.respond();
         },
-    });
-    init();
-    page.app = factory();
+    }).app;
     page.app.$refs = { vu: { querySelectorAll: () => [] } };
     page.app.encoder.state = 'running';
     page.app.connectWebSocket();
