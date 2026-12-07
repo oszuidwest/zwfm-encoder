@@ -860,6 +860,10 @@ func (s *Server) handleAPITestZabbix(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, "Zabbix not fully configured")
 		return
 	}
+	if !validation.ValidPort(port) {
+		s.writeError(w, http.StatusBadRequest, "Zabbix port must be between 1 and 65535")
+		return
+	}
 
 	keys := []struct{ label, key string }{
 		{"silence key", silenceKey},

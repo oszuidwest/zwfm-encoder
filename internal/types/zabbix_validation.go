@@ -38,9 +38,7 @@ func (c *ZabbixConfig) ValidationIssues() validation.Issues {
 
 // ValidateZabbixConfigured reports completeness issues for the Zabbix
 // test-send handler: server + host + at least one of silence_key/imbalance_key/upload_key.
-// Port is intentionally not validated here because the historical handler
-// path delegates port-range failures to the runtime (502), not preflight
-// (400); ValidateZabbixTarget handles port-range at send time.
+// The handler checks the port separately: a test send needs a port in 1..65535.
 func ValidateZabbixConfigured(server, host, silenceKey, imbalanceKey, uploadKey string) validation.Issues {
 	var issues validation.Issues
 	if server == "" {

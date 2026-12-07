@@ -26,8 +26,8 @@ func TestValidateWebhookURL(t *testing.T) {
 			wantCodes: nil,
 		},
 		{
-			name:      "AllowEmpty rejects unparseable URL",
-			url:       "not a url",
+			name:      "AllowEmpty rejects non-HTTP scheme",
+			url:       "ftp://hooks.example.com/silence",
 			mode:      validation.AllowEmpty,
 			wantCodes: []string{WebhookURLInvalid},
 		},
