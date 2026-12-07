@@ -55,7 +55,8 @@ type fakeS3 struct {
 
 	mu           sync.Mutex
 	mode         string // "ok", "deny" or "hang"
-	deniedKey    string // PUTs signed with this access key are refused.
+	deniedKey    string // PUTs signed with this access key are refused and counted.
+	deniedPuts   int
 	release      chan struct{}
 	held         int
 	conflictOnce bool // The next PUT finds a foreign object at its key.
@@ -149,7 +150,10 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "unexpected operation", http.StatusBadRequest)
 	case req.Header.Get("If-None-Match") != "*":
 		writeS3Error(w, http.StatusBadRequest, "UnconditionalWrite")
-	case s.mode == "deny" || strings.Contains(req.Header.Get("Authorization"), "Credential="+s.deniedKey+"/"):
+	case strings.Contains(req.Header.Get("Authorization"), "Credential="+s.deniedKey+"/"):
+		s.deniedPuts++
+		fallthrough
+	case s.mode == "deny":
 		writeS3Error(w, http.StatusForbidden, "AccessDenied")
 	case s.conflictOnce:
 		s.conflictOnce = false
@@ -736,6 +740,12 @@ func TestInvariantConfigApplies(t *testing.T) {
 		}) {
 			t.Errorf("S3 holds %d recordings, want one with the audio from both sides of the save", len(s3.bodies()))
 		}
+		// The save came before the file was finalized, so its first upload signs with the new key.
+		s3.set(func(s *fakeS3) {
+			if s.deniedPuts != 0 {
+				t.Errorf("%d PUTs signed with the old access key", s.deniedPuts)
+			}
+		})
 	})
 }
 
