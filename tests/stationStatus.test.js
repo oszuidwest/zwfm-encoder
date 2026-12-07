@@ -119,16 +119,16 @@ test('two failing streams to one server keep an alert each', () => {
 
 test('a stream that stays stopped counts as down after a short grace', () => {
     const app = dashboard({ streams: [push] });
-    const down = { push: stopped() };
-    expect(pill(status(app, { streams: down }))).toEqual(['pending', 'Connecting...']);
+    const stoppedPush = { push: stopped() };
+    expect(pill(status(app, { streams: stoppedPush }))).toEqual(['pending', 'Connecting...']);
 
     app.stoppedSince['stream:push'] -= 11_000;
-    const s = status(app, { streams: down });
+    const s = status(app, { streams: stoppedPush });
     expect(pill(s)).toEqual(['danger', 'Off air']);
     expect(s.issues[0].detail).toBe('Not running');
 
     status(app, { streams: { push: running({ stable: true }) } });
-    expect(pill(status(app, { streams: down }))).toEqual(['pending', 'Connecting...']);
+    expect(pill(status(app, { streams: stoppedPush }))).toEqual(['pending', 'Connecting...']);
 });
 
 test('a listener whose encoder failed after a long run counts as down', () => {

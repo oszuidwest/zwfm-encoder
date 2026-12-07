@@ -599,13 +599,15 @@ document.addEventListener('alpine:init', () => {
                 if (health === 'down') {
                     const id = !this.isListenerStream(stream) && stream.stream_id ? ` #${stream.stream_id}` : '';
                     const retry = s.retry_count > 0 ? ` · retry ${s.retry_count}` : '';
-                    add(`stream:${stream.id}`, 'danger', `Stream down: ${endpoint}${id}`, `${errorCause(s.error) || 'Not running'}${retry}`);
+                    add(`stream:${stream.id}`, 'danger', `Stream down: ${endpoint}${id}`,
+                        `${errorCause(s.error) || 'Not running'}${retry}`);
                     continue;
                 }
                 const audio = this.recentDrops(`stream:${stream.id}:audio`);
                 const listener = this.recentDrops(`stream:${stream.id}:listener`);
                 if (audio > 0 && health === 'up') {
-                    add(`drops:stream:${stream.id}`, 'warning', `Gaps in stream: ${endpoint}`, `${audio} audio chunks dropped in the last minute`);
+                    add(`drops:stream:${stream.id}`, 'warning', `Gaps in stream: ${endpoint}`,
+                        `${audio} audio chunks dropped in the last minute`);
                 }
                 if (listener > 0) {
                     add(`drops:listener:${stream.id}`, 'warning', `Clients missing audio: ${endpoint}`,
@@ -621,7 +623,8 @@ document.addEventListener('alpine:init', () => {
                 }
                 const drops = this.recentDrops(`recorder:${recorder.id}:audio`);
                 if (drops > 0) {
-                    add(`drops:recorder:${recorder.id}`, 'warning', `Gaps in recording: ${recorder.name}`, `${drops} audio chunks dropped in the last minute`);
+                    add(`drops:recorder:${recorder.id}`, 'warning', `Gaps in recording: ${recorder.name}`,
+                        `${drops} audio chunks dropped in the last minute`);
                 }
             }
 
@@ -1719,8 +1722,8 @@ document.addEventListener('alpine:init', () => {
             if (status.error) return 'degraded';
             if (status.state === 'running') return 'up';
             // On-demand recorders are stopped between recordings.
-            const stalled = recorder.recording_mode !== 'ondemand' && this.encoderRunning && this.stoppedTooLong(`recorder:${recorder.id}`);
-            return stalled ? 'degraded' : 'pending';
+            if (recorder.recording_mode === 'ondemand' || !this.encoderRunning) return 'pending';
+            return this.stoppedTooLong(`recorder:${recorder.id}`) ? 'degraded' : 'pending';
         },
 
         getRecorderDisplayData(recorder) {

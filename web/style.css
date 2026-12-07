@@ -758,6 +758,10 @@
         color: var(--state-color);
     }
 
+    .status-pill.state-warning {
+        color: var(--warning-text);
+    }
+
     .station-alerts {
         display: grid;
         gap: 0.5rem;
@@ -2273,8 +2277,7 @@
         white-space: nowrap;
     }
 
-    .event-status.state-warning,
-    .status-pill.state-warning {
+    .event-status.state-warning {
         color: var(--warning-text);
     }
 
