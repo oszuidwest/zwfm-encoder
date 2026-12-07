@@ -223,9 +223,10 @@ outbox.
   share, starting the encoder, periodic fsync, and draining and finalizing all run
   in helpers that send their result back as an event. A slow disk therefore
   never blocks `Status` or a queued command (#477, #486).
-  - `Stop` still waits for finalization. A blocked file write, fsync or
-    ownership check can delay it indefinitely; the recorder keeps the file
-    until the operation returns. The wait holds no lifecycle lock (#650): a
+  - `Stop` waits up to 10 seconds for finalization. A blocked file write,
+    fsync or ownership check can take longer; `Stop` then returns "recording
+    is still finalizing", and the recorder keeps the file until the operation
+    returns. The wait holds no lifecycle lock (#650): a
     later `Start` restarts the other recorders, and the hung one stays
     `stopping` and restarts once its finalization returns.
   - A helper whose result arrives for a segment that is no longer current

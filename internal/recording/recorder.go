@@ -18,7 +18,24 @@ import (
 // errRecorderClosed is returned by commands sent after the recorder was removed.
 var errRecorderClosed = errors.New("recorder was removed")
 
+// recorderCloseTimeout bounds a wait for a recorder to stop. A write hung on
+// storage finishes its finalization later.
 const recorderCloseTimeout = 10 * time.Second
+
+var errStillFinalizing = errors.New("recording is still finalizing")
+
+// awaitStopped waits for all stopped channels, up to recorderCloseTimeout in total.
+func awaitStopped(stopped ...<-chan struct{}) error {
+	deadline := time.After(recorderCloseTimeout)
+	for _, done := range stopped {
+		select {
+		case <-done:
+		case <-deadline:
+			return errStillFinalizing
+		}
+	}
+	return nil
+}
 
 // GenericRecorder saves audio to files with optional S3 upload. One loop
 // goroutine owns the run: the methods send it commands, and blocking work
@@ -209,8 +226,8 @@ func (r *GenericRecorder) startOnDemand() error {
 	return err
 }
 
-// stopOnDemand stops a running or starting on-demand recorder and waits for
-// its recording to be finalized.
+// stopOnDemand stops a running or starting on-demand recorder and waits up to
+// recorderCloseTimeout for its recording to be finalized.
 func (r *GenericRecorder) stopOnDemand() error {
 	err := errRecorderClosed
 	var stopped <-chan struct{}
@@ -225,7 +242,7 @@ func (r *GenericRecorder) stopOnDemand() error {
 		}
 	})
 	if stopped != nil {
-		<-stopped
+		return awaitStopped(stopped)
 	}
 	return err
 }
