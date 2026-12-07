@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
@@ -73,12 +72,13 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // Restore for cleanup.
-			var rec *httptest.ResponseRecorder
-			synctest.Test(t, func(t *testing.T) {
-				rec = runJSONHandler(t, handler, http.MethodPost, "/api/"+tt.name, string(body))
-			})
-			if got := enc.Status().LastError; tt.name == "settings" && !strings.Contains(got, encoder.ErrFFmpegNotAvailable.Error()) {
-				t.Fatalf("restart after committed input change: last error = %q", got)
+			rec := runJSONHandler(t, handler, http.MethodPost, "/api/"+tt.name, string(body))
+			// The committed input change restarts the stopped encoder in the background.
+			for deadline := time.Now().Add(5 * time.Second); tt.name == "settings" && enc.State() == types.StateStopped; {
+				if time.Now().After(deadline) {
+					t.Fatal("committed input change did not restart the encoder")
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
 			assertStatus(t, rec, tt.status)
 			response := decodeJSON[map[string]string](t, rec.Body.Bytes())
