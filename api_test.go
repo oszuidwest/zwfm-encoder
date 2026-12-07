@@ -171,13 +171,6 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			mutate: func(in *readyInputs) { in.recordingStorage = nil },
 		},
 		{
-			name:      "ffmpeg missing",
-			component: "process",
-			mutate: func(in *readyInputs) {
-				in.ffmpegAvailable = false
-			},
-		},
-		{
 			name:      "encoder stopped",
 			component: "process",
 			mutate: func(in *readyInputs) {
@@ -505,7 +498,6 @@ func TestHandleAPIEventsReadFailureReturnsError(t *testing.T) {
 
 func readyFixture() readyInputs {
 	return readyInputs{
-		ffmpegAvailable:    true,
 		recordingAvailable: true,
 		encoderStatus: types.EncoderStatus{
 			State:      types.StateRunning,
@@ -610,9 +602,8 @@ func assertEventView(
 
 func healthFixture() healthInputs {
 	return healthInputs{
-		ffmpegAvailable: true,
-		encoderStatus:   types.EncoderStatus{State: types.StateRunning},
-		audioLevels:     audio.AudioLevels{},
+		encoderStatus: types.EncoderStatus{State: types.StateRunning},
+		audioLevels:   audio.AudioLevels{},
 	}
 }
 
@@ -633,7 +624,6 @@ func TestBuildHealthResponse(t *testing.T) {
 			},
 			wantStatus: http.StatusOK, wantText: "healthy", wantAudio: true,
 		},
-		{name: "ffmpeg unavailable", mutate: func(in *healthInputs) { in.ffmpegAvailable = false }, wantStatus: http.StatusServiceUnavailable, wantText: "unhealthy"},
 		{name: "encoder not running", mutate: func(in *healthInputs) { in.encoderStatus.State = types.StateStopped }, wantStatus: http.StatusServiceUnavailable, wantText: "unhealthy"},
 	}
 	for _, tt := range tests {
@@ -1313,8 +1303,8 @@ func TestHandleCreateStreamListenerDefaults(t *testing.T) {
 	if resp.Host != types.DefaultListenerBindHost {
 		t.Fatalf("host = %q, want %q", resp.Host, types.DefaultListenerBindHost)
 	}
-	if resp.Codec != types.CodecMP3 {
-		t.Fatalf("codec = %q, want mp3", resp.Codec)
+	if resp.Codec != types.CodecOpus {
+		t.Fatalf("codec = %q, want opus", resp.Codec)
 	}
 	if resp.StreamID != "" {
 		t.Fatalf("stream_id = %q, want empty for listener", resp.StreamID)

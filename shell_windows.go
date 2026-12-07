@@ -31,9 +31,6 @@ func runShell(ctx context.Context, a *app) {
 		StartEncoder: a.encoder.Start,
 		StopEncoder:  a.encoder.Stop,
 		Status: func() tray.Status {
-			if !a.encoder.FFmpegAvailable() {
-				return tray.StatusFFmpegMissing
-			}
 			if a.encoder.State() == types.StateStopped {
 				return tray.StatusStopped
 			}

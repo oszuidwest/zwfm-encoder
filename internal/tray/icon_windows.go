@@ -13,15 +13,11 @@ var iconRunningPNG []byte
 //go:embed icon_stopped.png
 var iconStoppedPNG []byte
 
-//go:embed icon_error.png
-var iconErrorPNG []byte
-
 // iconICO holds the ICO-wrapped bytes for each Status, built once at
 // package init.
 var iconICO = map[Status][]byte{
-	StatusRunning:       wrapPNGInICO(iconRunningPNG),
-	StatusStopped:       wrapPNGInICO(iconStoppedPNG),
-	StatusFFmpegMissing: wrapPNGInICO(iconErrorPNG),
+	StatusRunning: wrapPNGInICO(iconRunningPNG),
+	StatusStopped: wrapPNGInICO(iconStoppedPNG),
 }
 
 // wrapPNGInICO builds a single-image ICO around a PNG payload. Windows Vista

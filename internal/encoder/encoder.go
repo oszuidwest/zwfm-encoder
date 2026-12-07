@@ -47,9 +47,6 @@ const (
 // ErrNoAudioInput is returned when no audio input device is configured.
 var ErrNoAudioInput = errors.New("no audio input configured")
 
-// ErrFFmpegNotAvailable is returned when starting without a usable FFmpeg binary.
-var ErrFFmpegNotAvailable = errors.New("ffmpeg not available")
-
 // ErrAlreadyRunning is returned when the encoder is already running.
 var ErrAlreadyRunning = errors.New("encoder already running")
 
@@ -397,9 +394,6 @@ func (e *Encoder) start(expectedGeneration *uint64) error {
 	}
 	if expectedGeneration == nil {
 		e.operatorStopped = false
-	}
-	if !e.FFmpegAvailable() {
-		return ErrFFmpegNotAvailable
 	}
 	if e.config.AudioInput() == "" {
 		return ErrNoAudioInput

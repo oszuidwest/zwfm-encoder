@@ -134,9 +134,8 @@ func TestStartRejectsStateStopping(t *testing.T) {
 		t.Fatalf("ApplySettings: %v", err)
 	}
 	e := &Encoder{
-		config:     cfg,
-		ffmpegPath: "ffmpeg",
-		state:      types.StateStopping,
+		config: cfg,
+		state:  types.StateStopping,
 	}
 	if err := e.Start(); !errors.Is(err, ErrAlreadyRunning) {
 		t.Errorf("Start() in StateStopping = %v, want ErrAlreadyRunning", err)
@@ -390,7 +389,6 @@ func newSourceLifecycleTestEncoder(t *testing.T) *Encoder {
 	}
 	e := &Encoder{
 		config:              cfg,
-		ffmpegPath:          "ffmpeg",
 		openNativeCapture:   fakeOpen("exit"),
 		streamRestartDelay:  testStreamRestartDelay,
 		inputStableDelay:    types.StableThreshold,

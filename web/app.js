@@ -199,7 +199,7 @@ const DEFAULT_LOCAL_RECORDING_PATH = '/var/lib/encoder/recordings';
 const DEFAULT_RECORDER = {
     name: '',
     enabled: true,
-    codec: 'mp3',
+    codec: 'opus',
     bitrate: 0,
     recording_mode: 'hourly',
     storage_mode: 'local',
@@ -1104,7 +1104,7 @@ document.addEventListener('alpine:init', () => {
                 this.streamForm.host = '';
                 this.streamForm.stream_id = '';
                 if (!this.isEditMode || previousMode !== 'listener') {
-                    this.streamForm.codec = 'mp3';
+                    this.streamForm.codec = 'opus';
                     this.streamForm.bitrate = 0;
                 }
                 if (!this.isEditMode) this.streamForm.port = 9000;
