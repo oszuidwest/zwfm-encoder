@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,8 +77,7 @@ type fakeEncoder struct {
 	written     atomic.Int64 // Bytes accepted by WriteStdin.
 
 	stream, emptyHeader, blockWriter, failFinalize bool
-	failWrite                                      bool
-	limit                                          int64 // A negative limit allows unlimited buffered input.
+	limit                                          int64 // A negative limit allows unlimited buffered input; others fail the write.
 	finalize                                       time.Duration
 
 	done chan struct{}
@@ -104,9 +104,9 @@ func startFakeEncoder(file *os.File) (*fakeEncoder, error) {
 	switch os.Getenv(fakeEncoderFailWriteEnv) {
 	case "":
 	case "empty":
-		f.failWrite, f.limit = true, 0
+		f.limit = 0
 	default:
-		f.failWrite, f.limit = true, 4096
+		f.limit = 4096
 	}
 	if d, err := time.ParseDuration(os.Getenv(fakeEncoderFinalizeEnv)); err == nil {
 		f.finalize = d
@@ -144,7 +144,9 @@ func (f *fakeEncoder) run() error {
 	if len(data) == 0 && f.emptyHeader {
 		data = []byte("header without audio")
 	}
-	if !f.pause(f.finalize) {
+	select {
+	case <-time.After(f.finalize):
+	case <-f.ctx.Done():
 		return context.Cause(f.ctx)
 	}
 	if err := f.file.Truncate(0); err != nil {
@@ -157,24 +159,13 @@ func (f *fakeEncoder) run() error {
 		<-f.ctx.Done()
 		return context.Cause(f.ctx)
 	}
-	if f.failWrite {
+	if f.limit >= 0 {
 		return errFakeWrite
 	}
 	if f.failFinalize {
 		return fmt.Errorf("write trailer: %w", errDiskFull)
 	}
 	return nil
-}
-
-func (f *fakeEncoder) pause(d time.Duration) bool {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return true
-	case <-f.ctx.Done():
-		return false
-	}
 }
 
 // WriteStdin feeds PCM and returns [proc.ErrStdinClosed] after CloseStdin.
@@ -232,12 +223,5 @@ type dropZeros struct{ r io.Reader }
 // Read omits zero bytes so injected silence cannot trigger multipart uploads.
 func (d dropZeros) Read(p []byte) (int, error) {
 	n, err := d.r.Read(p)
-	kept := 0
-	for _, b := range p[:n] {
-		if b != 0 {
-			p[kept] = b
-			kept++
-		}
-	}
-	return kept, err
+	return len(slices.DeleteFunc(p[:n], func(b byte) bool { return b == 0 })), err
 }

@@ -20,7 +20,7 @@ import (
 // the parent audits all destinations, including removed and updated recorders.
 func TestInvariantSchedule(t *testing.T) {
 	if !crashTests {
-		t.Skip("crash steps need process groups")
+		t.Skip("crash steps run on Unix only")
 	}
 	seed := os.Getenv("ZWFM_SCHEDULE_SEED")
 	if seed == "" {

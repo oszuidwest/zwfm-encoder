@@ -2,16 +2,5 @@
 
 package recording_test
 
-import (
-	"os/exec"
-	"time"
-)
-
-// crashTests is disabled because the crash harness requires Unix process groups.
+// crashTests disables the crash scenarios outside Unix.
 const crashTests = false
-
-func ownGroup(*exec.Cmd) {}
-
-func killGroup(int) {}
-
-func waitGroupGone(int, time.Duration) bool { return false }

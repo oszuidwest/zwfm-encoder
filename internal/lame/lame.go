@@ -39,26 +39,16 @@ type lib struct {
 	closeFlags       func(gfp uintptr) int32
 }
 
-var (
-	loadOnce sync.Once
-	loaded   *lib
-	loadErr  error
+// setupMu serializes LAME setup because lame_init_params writes shared quantization tables.
+var setupMu sync.Mutex
 
-	// setupMu serializes LAME setup because lame_init_params writes shared quantization tables.
-	setupMu sync.Mutex
-)
-
-func load() (*lib, error) {
-	loadOnce.Do(func() {
-		handle, err := openLibrary()
-		if err != nil {
-			loadErr = fmt.Errorf("%w: %w", ErrUnavailable, err)
-			return
-		}
-		loaded, loadErr = bind(handle)
-	})
-	return loaded, loadErr
-}
+var load = sync.OnceValues(func() (*lib, error) {
+	handle, err := openLibrary()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return bind(handle)
+})
 
 // bind translates purego's panic on a missing symbol into [ErrUnavailable].
 func bind(handle uintptr) (l *lib, err error) {
@@ -164,15 +154,12 @@ func (e *Encoder) encode(dst, pcm []byte) ([]byte, error) {
 	if frames == 0 {
 		return dst, nil
 	}
-	if cap(e.samples) < frames*channels {
-		e.samples = make([]int16, frames*channels)
+	e.samples = grow(e.samples, frames*channels)
+	for i := range e.samples {
+		e.samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:])) //nolint:gosec // G115: s16le samples
 	}
-	samples := e.samples[:frames*channels]
-	for i := range samples {
-		samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:])) //nolint:gosec // G115: s16le samples
-	}
-	e.out = grow(e.out, frames*5/4+7200)                                                       // The lame.h size estimate uses samples per channel.
-	n := e.l.encodeInterleave(e.gfp, &samples[0], int32(frames), &e.out[0], int32(len(e.out))) //nolint:gosec // G115: LAME takes C int lengths.
+	e.out = grow(e.out, frames*5/4+7200)                                                         // The lame.h size estimate uses samples per channel.
+	n := e.l.encodeInterleave(e.gfp, &e.samples[0], int32(frames), &e.out[0], int32(len(e.out))) //nolint:gosec // G115: LAME takes C int lengths.
 	if n < 0 {
 		return dst, fmt.Errorf("lame_encode_buffer_interleaved failed: %d", n)
 	}
@@ -191,9 +178,9 @@ func (e *Encoder) Close() error {
 	return nil
 }
 
-func grow(b []byte, n int) []byte {
+func grow[T any](b []T, n int) []T {
 	if cap(b) < n {
-		return make([]byte, n)
+		return make([]T, n)
 	}
 	return b[:n]
 }

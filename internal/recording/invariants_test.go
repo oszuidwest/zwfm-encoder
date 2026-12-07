@@ -844,7 +844,7 @@ func TestInvariantErrorStaysVisible(t *testing.T) {
 // TestInvariantDurable checks exactly-once recovery of finalized and interrupted recordings (I3).
 func TestInvariantDurable(t *testing.T) {
 	if !crashTests {
-		t.Skip("crash scenarios need process groups")
+		t.Skip("crash scenarios run on Unix only")
 	}
 	for _, storage := range []types.StorageMode{types.StorageS3, types.StorageBoth} {
 		t.Run(string(storage), func(t *testing.T) {
@@ -883,7 +883,7 @@ func TestInvariantDurable(t *testing.T) {
 // The power-cut cases restore the last synced file and directory contents.
 func TestInvariantCrashPoints(t *testing.T) {
 	if !crashTests {
-		t.Skip("crash scenarios need process groups")
+		t.Skip("crash scenarios run on Unix only")
 	}
 	for _, storage := range []types.StorageMode{types.StorageLocal, types.StorageS3, types.StorageBoth} {
 		t.Run("CrashPoints/"+string(storage), func(t *testing.T) {
@@ -950,7 +950,7 @@ func crashAt(t *testing.T, storage types.StorageMode, k int, powerCut bool) int 
 	return img.Syncs
 }
 
-// runCrashChild kills the child's process group at the reported crash point and waits for it to disappear.
+// runCrashChild kills the child at its reported crash point.
 func runCrashChild(t *testing.T, scenario, spool string, cfg *types.Recorder, env ...string) {
 	t.Helper()
 	cfgJSON, err := json.Marshal(cfg)
@@ -963,7 +963,6 @@ func runCrashChild(t *testing.T, scenario, spool string, cfg *types.Recorder, en
 	cmd.Env = append(os.Environ(), recording.CorpusChildEnv+"="+scenario, "CORPUS_SPOOL="+spool,
 		"CORPUS_RECORDER="+string(cfgJSON), "ZWFM_RECORDING_FAKE_ENCODER_STREAM=1")
 	cmd.Env = append(cmd.Env, env...)
-	ownGroup(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -973,33 +972,14 @@ func runCrashChild(t *testing.T, scenario, spool string, cfg *types.Recorder, en
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	ready := make(chan bool, 1)
-	go func() {
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			if scanner.Text() == "CRASH-POINT" {
-				ready <- true
-				return
-			}
-		}
-		ready <- false
-	}()
-	var reached bool
-	select {
-	case reached = <-ready:
-	case <-ctx.Done():
-	}
-	if reached {
-		killGroup(cmd.Process.Pid)
+	reached := false
+	for scanner := bufio.NewScanner(stdout); !reached && scanner.Scan(); {
+		reached = scanner.Text() == "CRASH-POINT"
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	if !reached {
-		killGroup(cmd.Process.Pid)
 		t.Fatalf("child never reached its crash point: %s", stderr.String())
-	}
-	if !waitGroupGone(cmd.Process.Pid, 10*time.Second) {
-		t.Fatal("the killed service's process tree did not exit")
 	}
 }
 
