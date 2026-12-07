@@ -314,13 +314,9 @@ func TestSlowRestartIsReportedWhileItWaits(t *testing.T) {
 func TestRestartsKeepRecordingsRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
-		notADir := filepath.Join(t.TempDir(), "file")
-		if err := os.WriteFile(notADir, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
 		probe := &types.Recorder{
 			ID: "probe", Name: "probe", Enabled: true, Codec: types.CodecPCM,
-			RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: notADir,
+			RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: os.DevNull,
 		}
 		if err := e.recordingManager.AddRecorder(probe); err != nil {
 			t.Fatal(err)

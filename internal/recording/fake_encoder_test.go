@@ -70,9 +70,7 @@ func useRealEncoder(t *testing.T) {
 type fakeEncoder struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
-	file   *os.File
 
-	stdinR      *io.PipeReader
 	stdinW      *io.PipeWriter
 	stdinClosed atomic.Bool
 	written     atomic.Int64 // Bytes accepted by WriteStdin.
@@ -93,7 +91,7 @@ func startFakeEncoder(file *os.File) (*fakeEncoder, error) {
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	f := &fakeEncoder{
-		ctx: ctx, cancel: cancel, file: file,
+		ctx: ctx, cancel: cancel,
 		stream:       os.Getenv(fakeEncoderStreamEnv) == "1",
 		emptyHeader:  os.Getenv(fakeEncoderEmptyHeaderEnv) == "1",
 		blockWriter:  os.Getenv(fakeEncoderBlockWriterEnv) == "1",
@@ -112,23 +110,23 @@ func startFakeEncoder(file *os.File) (*fakeEncoder, error) {
 	if d, err := time.ParseDuration(os.Getenv(fakeEncoderFinalizeEnv)); err == nil {
 		f.finalize = d
 	}
-	f.stdinR, f.stdinW = io.Pipe()
-	stop := context.AfterFunc(ctx, func() { _ = f.stdinR.CloseWithError(context.Cause(ctx)) })
+	r, w := io.Pipe()
+	f.stdinW = w
+	stop := context.AfterFunc(ctx, func() { _ = r.CloseWithError(context.Cause(ctx)) })
 	go func() {
-		f.err = f.run()
+		f.err = f.run(file, r)
 		stop()
-		_ = f.stdinR.CloseWithError(f.err)
+		_ = r.CloseWithError(f.err)
 		close(f.done)
 	}()
 	return f, nil
 }
 
-func (f *fakeEncoder) run() error {
+func (f *fakeEncoder) run(file *os.File, r io.Reader) error {
 	if f.stream {
-		_, err := io.Copy(io.NewOffsetWriter(f.file, 0), dropZeros{f.stdinR})
+		_, err := io.Copy(io.NewOffsetWriter(file, 0), dropZeros{r})
 		return cmp.Or(context.Cause(f.ctx), err)
 	}
-	r := io.Reader(f.stdinR)
 	if f.limit >= 0 {
 		r = io.LimitReader(r, f.limit)
 	}
@@ -144,10 +142,10 @@ func (f *fakeEncoder) run() error {
 	case <-f.ctx.Done():
 		return context.Cause(f.ctx)
 	}
-	if err := f.file.Truncate(0); err != nil {
+	if err := file.Truncate(0); err != nil {
 		return err
 	}
-	if _, err := f.file.WriteAt(data, 0); err != nil {
+	if _, err := file.WriteAt(data, 0); err != nil {
 		return err
 	}
 	if f.blockWriter {
