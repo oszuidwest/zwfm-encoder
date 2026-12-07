@@ -56,8 +56,7 @@ type groupingState struct {
 }
 
 type historicalIncident struct {
-	key        string
-	incidentID int64
+	key        incidentGroupKey
 	closeType  EventType
 	firstType  EventType
 	first      groupedEvent
@@ -301,15 +300,14 @@ func consumedEventIDs(eventCount int, groups ...[]*historicalIncident) []bool {
 func newHistoricalIncident(event groupedEvent, key incidentGroupKey) *historicalIncident {
 	startTs := eventTimeValue(event.view.Timestamp)
 	return &historicalIncident{
-		key:        key.source,
-		incidentID: key.incidentID,
-		closeType:  eventCloses[event.view.Type],
-		firstType:  event.view.Type,
-		first:      event,
-		severity:   event.view.Severity,
-		startTs:    startTs,
-		endTs:      startTs,
-		events:     []groupedEvent{},
+		key:       key,
+		closeType: eventCloses[event.view.Type],
+		firstType: event.view.Type,
+		first:     event,
+		severity:  event.view.Severity,
+		startTs:   startTs,
+		endTs:     startTs,
+		events:    []groupedEvent{},
 	}
 }
 
@@ -339,7 +337,7 @@ func audioIncidentForDump(incidents []*historicalIncident, trigger string, incid
 		return nil
 	}
 	for _, incident := range slices.Backward(incidents) {
-		if incident.firstType == firstType && incident.incidentID == incidentID {
+		if incident.firstType == firstType && incident.key.incidentID == incidentID {
 			// An incident ended by a capture stop has no recovery dump.
 			if incident.stopped {
 				return nil
@@ -382,9 +380,9 @@ func incidentItem(incident *historicalIncident, status string) EventGroupItem {
 	if ended {
 		sortTs = incident.endTs
 	}
-	key := fmt.Sprintf("incident:%s:%s:%d", status, incident.key, incident.startTs)
-	if incident.incidentID != 0 {
-		key += fmt.Sprintf(":%d", incident.incidentID)
+	key := fmt.Sprintf("incident:%s:%s:%d", status, incident.key.source, incident.startTs)
+	if incident.key.incidentID != 0 {
+		key += fmt.Sprintf(":%d", incident.key.incidentID)
 	}
 
 	return EventGroupItem{
