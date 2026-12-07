@@ -27,7 +27,7 @@
     <div class="alert-banner"
          role="alert"
          aria-live="assertive"
-         x-show="banner.visible && (banner.source !== 'silence' || view !== 'dashboard')"
+         x-show="banner.visible && (banner.source !== 'silence' || view !== 'dashboard' || !stationStatus.issues.some(i => i.key === 'silence'))"
          x-transition:enter="banner-enter"
          x-transition:leave="banner-leave"
          :data-variant="banner.type"

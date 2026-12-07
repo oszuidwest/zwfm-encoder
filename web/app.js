@@ -543,7 +543,26 @@ document.addEventListener('alpine:init', () => {
 
             if (!this.configLoaded) return status('pending', 'Loading...');
             if (encoder.state === 'connecting') return status('pending', 'Reconnecting...');
-            if (!this.config.audio_input) return status('pending', 'No input');
+
+            const archiveIssues = [];
+            const warn = (key, title, detail) => archiveIssues.push({ key, severity: 'warning', title, detail });
+            const { overdue, failed, lost } = this.uploads;
+            if (overdue + failed + lost > 0) {
+                warn('uploads', 'Uploads need attention', [
+                    overdue && `${overdue} waiting more than 2 hours`,
+                    failed && `${failed} failed, kept on disk`,
+                    lost && `${lost} lost before upload`
+                ].filter(Boolean).join(' · '));
+            }
+            for (const disk of this.recordingStorage) {
+                if (disk.error || disk.low) {
+                    warn(`storage:${disk.path}`, `Recording disk ${disk.error ? 'unavailable' : 'low'}: ${disk.path}`,
+                        disk.error ? errorCause(disk.error) : `${formatBytes(disk.available_bytes)} free`);
+                }
+            }
+            if (!this.config.audio_input) {
+                return status(archiveIssues.length ? 'warning' : 'pending', 'No input', archiveIssues);
+            }
 
             // The encoder also reports starting while it retries a failed capture.
             if (encoder.state === 'starting' && !this.hasSourceIssue) return status('pending', 'Starting...');
@@ -623,20 +642,7 @@ document.addEventListener('alpine:init', () => {
             if (!this.recordingAvailable && recorders.length > 0) {
                 add('recording', 'warning', 'Recording unavailable', 'Check the logs for initialization errors');
             }
-            const { overdue, failed, lost } = this.uploads;
-            if (overdue + failed + lost > 0) {
-                add('uploads', 'warning', 'Uploads need attention', [
-                    overdue && `${overdue} waiting more than 2 hours`,
-                    failed && `${failed} failed, kept on disk`,
-                    lost && `${lost} lost before upload`
-                ].filter(Boolean).join(' · '));
-            }
-            for (const disk of this.recordingStorage) {
-                if (disk.error || disk.low) {
-                    add(`storage:${disk.path}`, 'warning', `Recording disk ${disk.error ? 'unavailable' : 'low'}: ${disk.path}`,
-                        disk.error ? errorCause(disk.error) : `${formatBytes(disk.available_bytes)} free`);
-                }
-            }
+            issues.push(...archiveIssues);
             issues.sort((a, b) => (b.severity === 'danger') - (a.severity === 'danger'));
 
             const inputDown = issues.some(i => i.key === 'encoder' || i.key === 'input');

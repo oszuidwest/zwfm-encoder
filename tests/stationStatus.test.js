@@ -256,6 +256,11 @@ test('upload problems and low disks warn without taking the station off air', ()
     expect(s.level).toBe('warning');
 
     expect(status(app, { ...base, recording_available: false }).issues[0].title).toBe('Recording unavailable');
+
+    app.config.audio_input = '';
+    s = status(app, { encoder: { state: 'stopped' }, uploads: { lost: 1 }, recording_storage: [{ path: '/rec', low: true }] });
+    expect(pill(s)).toEqual(['warning', 'No input']);
+    expect(s.issues.map(i => i.key)).toEqual(['uploads', 'storage:/rec']);
 });
 
 test('drops of the last minute warn', () => {
