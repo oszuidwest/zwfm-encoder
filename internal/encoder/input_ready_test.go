@@ -32,8 +32,8 @@ func TestInputReadinessClearsAfterFlushedPCMEnds(t *testing.T) {
 	if !sawTail {
 		t.Fatal("flushed PCM did not reach readiness and the level meter")
 	}
-	if e.Status().InputReady {
-		t.Fatal("input is ready after the terminal read while source teardown is pending")
+	if s := e.Status(); s.InputReady || s.InputWaiting {
+		t.Fatalf("input ready, waiting = %t, %t after the terminal read, want neither", s.InputReady, s.InputWaiting)
 	}
 	// Supervision reads these to report the source's own exit error, not a stall.
 	if _, last := e.audioTimes(1); last.IsZero() {
@@ -61,20 +61,22 @@ func TestInputReadinessRequiresRecentPCMFromCurrentRun(t *testing.T) {
 		state      types.EncoderState
 		last, lost time.Time
 		audioRun   uint64
-		want       bool
+		want, wait bool
 	}{
-		{name: "opened but no PCM", state: types.StateRunning, audioRun: 1},
+		{name: "opened but no PCM", state: types.StateRunning, audioRun: 1, wait: true},
 		{name: "recent PCM", state: types.StateRunning, audioRun: 1, last: time.Now(), want: true},
 		{name: "stalled PCM", state: types.StateRunning, audioRun: 1, last: time.Now().Add(-3 * time.Second)},
-		{name: "old run", state: types.StateRunning, audioRun: 2, last: time.Now()},
+		{name: "old run", state: types.StateRunning, audioRun: 2, last: time.Now(), wait: true},
 		{name: "outage awaiting confirmation", state: types.StateRunning, audioRun: 1, last: time.Now(), lost: time.Now().Add(-time.Minute)},
+		{name: "outage before PCM", state: types.StateRunning, audioRun: 2, lost: time.Now().Add(-time.Minute)},
 		{name: "stopped", state: types.StateStopped, audioRun: 1, last: time.Now()},
+		{name: "stopped before PCM", state: types.StateStopped, audioRun: 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := &Encoder{state: tt.state, sourceRunID: 1, audioRunID: tt.audioRun, lastAudioAt: tt.last, inputLostAt: tt.lost}
-			if got := e.Status().InputReady; got != tt.want {
-				t.Fatalf("InputReady = %t, want %t", got, tt.want)
+			if got := e.Status(); got.InputReady != tt.want || got.InputWaiting != tt.wait {
+				t.Fatalf("InputReady, InputWaiting = %t, %t; want %t, %t", got.InputReady, got.InputWaiting, tt.want, tt.wait)
 			}
 		})
 	}

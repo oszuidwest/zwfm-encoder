@@ -60,10 +60,10 @@ test('connected streams put the station on air', () => {
 test('the station waits for the first audio, and loses the air when audio stops', () => {
     const app = dashboard({ streams: [push] });
     const streams = { push: running({ stable: true }) };
-    expect(pill(status(app, { encoder: { input_ready: false }, streams }))).toEqual(['pending', 'Waiting for audio']);
+    expect(pill(status(app, { encoder: { input_ready: false, input_waiting: true }, streams }))).toEqual(['pending', 'Waiting for audio']);
     expect(pill(status(app, { streams }))).toEqual(['ok', 'On air']);
 
-    const stalled = status(app, { encoder: { input_ready: false }, streams });
+    const stalled = status(dashboard({ streams: [push] }), { encoder: { input_ready: false }, streams });
     expect(pill(stalled)).toEqual(['danger', 'Off air']);
     expect(stalled.issues[0]).toMatchObject({ title: 'Input lost', detail: 'The input stopped delivering audio' });
 });

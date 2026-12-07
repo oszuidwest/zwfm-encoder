@@ -358,7 +358,7 @@ document.addEventListener('alpine:init', () => {
             sourceRetryCount: 0,
             lastError: '',
             inputReady: false,
-            inputWasReady: false
+            inputWaiting: false
         },
 
         streams: [],
@@ -565,7 +565,7 @@ document.addEventListener('alpine:init', () => {
             // The encoder also reports starting while it retries a failed capture.
             if (encoder.state === 'starting' && !this.hasSourceIssue) return status('pending', 'Starting...');
             if (encoder.state === 'stopping' && !encoder.lastError) return status('pending', 'Stopping...');
-            if (this.encoderRunning && !encoder.inputWasReady && !this.hasSourceIssue) {
+            if (encoder.inputWaiting && !this.hasSourceIssue) {
                 return status('pending', 'Waiting for audio');
             }
 
@@ -961,8 +961,7 @@ document.addEventListener('alpine:init', () => {
             this.encoder.sourceRetryCount = msg.encoder.source_retry_count || 0;
             this.encoder.lastError = msg.encoder.last_error || '';
             this.encoder.inputReady = Boolean(msg.encoder.input_ready);
-            this.encoder.inputWasReady = this.encoderRunning &&
-                (this.encoder.inputWasReady || this.encoder.inputReady);
+            this.encoder.inputWaiting = Boolean(msg.encoder.input_waiting);
 
             if (!this.encoderRunning) {
                 this.resetVuMeter();
