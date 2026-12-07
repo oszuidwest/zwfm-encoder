@@ -219,19 +219,6 @@ func (s *groupingState) process(event groupedEvent) {
 		return
 	}
 
-	if open := s.openByKey[key]; open != nil && event.view.Reason == ReasonProblem {
-		if key.incidentID == 0 {
-			open.add(event)
-			return
-		}
-		// A process logs one start per incident ID, and IDs restart at 1 in
-		// every process: this start comes from a later run, so the open
-		// incident ended when its process stopped.
-		open.stopped = true
-		s.closed = append(s.closed, open)
-		delete(s.openByKey, key)
-	}
-
 	if event.view.Type == AudioDumpReady {
 		if target := audioIncidentForDump(
 			s.closed[s.runStart:],
@@ -250,7 +237,7 @@ func (s *groupingState) process(event groupedEvent) {
 
 	incident := s.openByKey[key]
 	if incident == nil {
-		incident = newHistoricalIncident(event, key.source, eventCloses[event.view.Type])
+		incident = newHistoricalIncident(event, key.source)
 		s.openByKey[key] = incident
 	}
 	incident.add(event)
@@ -312,12 +299,12 @@ func consumedEventIDs(eventCount int, groups ...[]*historicalIncident) []bool {
 	return consumed
 }
 
-func newHistoricalIncident(event groupedEvent, key string, closeType EventType) *historicalIncident {
+func newHistoricalIncident(event groupedEvent, key string) *historicalIncident {
 	startTs := eventTimeValue(event.view.Timestamp)
 	return &historicalIncident{
 		key:        key,
 		incidentID: detailInt64(event.details, "incident_id"),
-		closeType:  closeType,
+		closeType:  eventCloses[event.view.Type],
 		firstType:  event.view.Type,
 		first:      event,
 		severity:   event.view.Severity,

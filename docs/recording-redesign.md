@@ -323,7 +323,7 @@ failure classes have different guarantees.
     complete, so a crash can also lose those frames and the encoder's 6.5 ms
     lookahead.
   - MP3 is encoded in-process through libmp3lame, which holds back its
-    encoder delay and the current frame; output is written per 100 ms chunk.
+    encoder delay and the current frame.
   - MP3 and MPEG-TS stay playable up to the last complete frame.
 - **Power loss.** The page cache is lost.
   - While recording, a helper fsyncs the output every W = 30 seconds (D4).
@@ -500,8 +500,8 @@ The corpus lives in `internal/recording/invariants_test.go`, in this PR.
   store. The store refuses a PUT without
   `If-None-Match: *`, counts committed writes, and can be up, refusing,
   hanging, conflicting or losing a response. It also uses the filesystem and a
-  child process that is SIGKILLed to simulate a crash. The harness waits until
-  its whole process group is gone. Crash scenarios need process groups and skip on Windows.
+  child process that is SIGKILLed to simulate a crash. Crash scenarios run on
+  Unix only.
 - **It needs a few seams,** in `export_test.go`: manual timers, waiting until
   the recorders have acted on them or on a configuration change, an
   immediate retry pass, the uploader's clock, and child scenarios. The

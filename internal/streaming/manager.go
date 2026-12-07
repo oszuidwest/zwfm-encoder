@@ -300,7 +300,7 @@ func (m *Manager) claimStream(
 	}
 
 	// The placeholder has no result, audioCh, or writer - those are created
-	// after the process or fanout starts successfully.
+	// after the encoder or fanout starts successfully.
 	ctx, cancel := context.WithCancelCause(context.Background())
 	placeholder = &Stream{
 		cancel:     cancel,

@@ -83,12 +83,10 @@ fi
 # DETECT EXISTING INSTALLATION
 # =============================================================================
 
-if [ -f "$CONFIG_FILE" ] || [ -f "${INSTALL_DIR}/encoder" ]; then
+if [ -f "$CONFIG_FILE" ]; then
   echo -e "${YELLOW}►► Existing installation detected${NC}\n"
 
-  if [ -f "$CONFIG_FILE" ]; then
-    echo -e "Found configuration at: ${BOLD}${CONFIG_FILE}${NC}"
-  fi
+  echo -e "Found configuration at: ${BOLD}${CONFIG_FILE}${NC}"
   if [ -f "${INSTALL_DIR}/encoder" ]; then
     CURRENT_VERSION=$("${INSTALL_DIR}/encoder" -version 2>&1 | sed -n 's/.*version=\([^ ]*\).*/\1/p' || true)
     CURRENT_VERSION="${CURRENT_VERSION:-unknown}"

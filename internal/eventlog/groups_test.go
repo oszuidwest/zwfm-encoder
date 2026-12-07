@@ -552,9 +552,9 @@ func TestGroupEventsDoesNotMergeAudioIncidentLeftOpenByRestart(t *testing.T) {
 	// during silence, so its incident 1 never ended.
 	base := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	events := decorateNewestFirst(
-		testEvent(base, 600, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 60000}),
-		testEvent(base, 540, SilenceStart, map[string]any{"incident_id": 1}),
-		testEvent(base, 0, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("b", base, 600, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 60000}),
+		runEvent("b", base, 540, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("a", base, 0, SilenceStart, map[string]any{"incident_id": 1}),
 	)
 
 	groups := GroupEvents(events, nil)
@@ -580,11 +580,11 @@ func TestGroupEventsKeepsLaterRunsDumpOffEarlierIncidents(t *testing.T) {
 	// was logged.
 	base := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	events := decorateNewestFirst(
-		testEvent(base, 600, AudioDumpReady, map[string]any{"trigger": "silence", "incident_id": 1, "duration_ms": 60000}),
-		testEvent(base, 540, SilenceStart, map[string]any{"incident_id": 1}),
-		testEvent(base, 0, SilenceStart, map[string]any{"incident_id": 1}),
-		testEvent(base, -590, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 10000}),
-		testEvent(base, -600, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("c", base, 600, AudioDumpReady, map[string]any{"trigger": "silence", "incident_id": 1, "duration_ms": 60000}),
+		runEvent("c", base, 540, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("b", base, 0, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("a", base, -590, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 10000}),
+		runEvent("a", base, -600, SilenceStart, map[string]any{"incident_id": 1}),
 	)
 
 	groups := GroupEvents(events, nil)
@@ -792,9 +792,7 @@ func TestGroupEventsKeepsKeysUniqueWhenTheClockRepeats(t *testing.T) {
 
 	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
 	silence := func(run string, second int, eventType EventType) Event {
-		event := testEvent(base, second, eventType, map[string]any{"incident_id": 1})
-		event.Run = run
-		return event
+		return runEvent(run, base, second, eventType, map[string]any{"incident_id": 1})
 	}
 	events := decorateNewestFirst(
 		silence("c", 9, SilenceEnd),
@@ -824,6 +822,12 @@ func testEvent(base time.Time, second int, eventType EventType, details map[stri
 		Type:      eventType,
 		Details:   details,
 	}
+}
+
+func runEvent(run string, base time.Time, second int, eventType EventType, details map[string]any) Event {
+	event := testEvent(base, second, eventType, details)
+	event.Run = run
+	return event
 }
 
 func decorateNewestFirst(events ...Event) []EventView {
