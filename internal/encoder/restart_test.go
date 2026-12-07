@@ -290,19 +290,27 @@ func TestRestartOfDisabledStreamLogsNoFailure(t *testing.T) {
 }
 
 func TestSlowRestartIsReportedWhileItWaits(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		release := make(chan struct{})
-		e, _ := startDanteEncoder(t, heldTeardown(release))
-		done := make(chan error, 1)
-		go func() { done <- e.Restart() }()
-		time.Sleep(restartTimeout + time.Millisecond)
-		synctest.Wait()
-		if got := e.Status().LastError; !strings.Contains(got, "still waiting for the previous input") {
-			t.Fatalf("last error while the restart waits = %q, want it to say so", got)
-		}
-		close(release)
-		waitNoError(t, done)
-	})
+	for _, generation := range []uint64{0, 1} { // 1 as after an operator Stop and Start.
+		synctest.Test(t, func(t *testing.T) {
+			release := make(chan struct{})
+			e, _ := startDanteEncoder(t, heldTeardown(release))
+			e.mu.Lock()
+			e.lifecycleGeneration = generation
+			e.mu.Unlock()
+			done := make(chan error, 1)
+			go func() { done <- e.Restart() }()
+			time.Sleep(restartTimeout + time.Millisecond)
+			synctest.Wait()
+			if got := e.Status().LastError; !strings.Contains(got, "still waiting for the previous input") {
+				t.Fatalf("generation %d: last error while the restart waits = %q, want it to say so", generation, got)
+			}
+			close(release)
+			waitNoError(t, done)
+			if got := e.Status().LastError; got != "" {
+				t.Fatalf("generation %d: last error after the restart = %q, want the notice gone", generation, got)
+			}
+		})
+	}
 }
 
 // R1: restarts, also a failed one, leave recordings alone; Stop ends them.

@@ -1243,7 +1243,7 @@ func (e *Encoder) AddRecorder(cfg *types.Recorder) error {
 	}
 	// A change in the file but not confirmed by storage is still a change.
 	err := e.config.AddRecorder(cfg)
-	if err != nil && !errors.Is(err, config.ErrSaveCommitted) {
+	if !config.Committed(err) {
 		return err
 	}
 	if addErr := e.recordingManager.AddRecorder(cfg); addErr != nil {
@@ -1260,7 +1260,7 @@ func (e *Encoder) RemoveRecorder(id string) error {
 	// A deletion in the file but not confirmed by storage is still a deletion:
 	// the recorder must stop, or it keeps recording with no way to reach it.
 	err := e.config.RemoveRecorder(id)
-	if err != nil && !errors.Is(err, config.ErrSaveCommitted) {
+	if !config.Committed(err) {
 		return err
 	}
 	// Only fails for a recorder the runtime never had, which is the wanted state.
@@ -1276,7 +1276,7 @@ func (e *Encoder) UpdateRecorder(cfg *types.Recorder) error {
 		return ErrRecordingNotAvailable
 	}
 	err := e.config.UpdateRecorder(cfg)
-	if err != nil && !errors.Is(err, config.ErrSaveCommitted) {
+	if !config.Committed(err) {
 		return err
 	}
 	if updateErr := e.recordingManager.UpdateRecorder(cfg); updateErr != nil {

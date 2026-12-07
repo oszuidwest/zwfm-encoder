@@ -415,10 +415,12 @@ func TestSRTCallerLoopback(t *testing.T) {
 	}
 
 	pcm := testPCM(50 * pcmts.BlockFrames)
+	// At the capture rate: a burst can overflow the receiver's UDP buffer.
 	for rest := pcm; len(rest) > 0; rest = rest[min(len(rest), 1000):] {
 		if _, err := c.WriteStdin(rest[:min(len(rest), 1000)]); err != nil {
 			t.Fatal(err)
 		}
+		time.Sleep(pcmts.BlockDuration * 1000 / pcmts.BlockBytes)
 	}
 	// Closing before delivery would drop what the receiver still buffers.
 	want := pcmts.NewMuxer().AppendBlock(nil, pcm)

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
@@ -49,12 +50,20 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 			if err := cfg.Load(); err != nil {
 				t.Fatal(err)
 			}
-			body, err := json.Marshal(validBaselineSettings(cfg))
+			update := validBaselineSettings(cfg)
+			update.AudioInput = "test-input"
+			listAudioDevice(t, update.AudioInput)
+			body, err := json.Marshal(update)
 			if err != nil {
 				t.Fatal(err)
 			}
 			updates := make(chan []byte, 1)
-			s := &Server{config: cfg, wsClients: map[chan []byte]struct{}{updates: {}}}
+			enc, err := encoder.New(cfg, "", filepath.Join(t.TempDir(), "encoder.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = enc.Close() })
+			s := &Server{config: cfg, encoder: enc, wsClients: map[chan []byte]struct{}{updates: {}}}
 			handler := s.handleAPISettings
 			if tt.name == "regenerate-key" {
 				handler = s.handleAPIRegenerateKey
@@ -64,7 +73,13 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // Restore for cleanup.
-			rec := runJSONHandler(t, handler, http.MethodPost, "/api/"+tt.name, string(body))
+			var rec *httptest.ResponseRecorder
+			synctest.Test(t, func(t *testing.T) {
+				rec = runJSONHandler(t, handler, http.MethodPost, "/api/"+tt.name, string(body))
+			})
+			if got := enc.Status().LastError; tt.name == "settings" && !strings.Contains(got, encoder.ErrFFmpegNotAvailable.Error()) {
+				t.Fatalf("restart after committed input change: last error = %q", got)
+			}
 			assertStatus(t, rec, tt.status)
 			response := decodeJSON[map[string]string](t, rec.Body.Bytes())
 			if got := response["api_key"]; tt.name == "regenerate-key" && (got == "" || got != cfg.RecordingAPIKey()) {
