@@ -421,11 +421,7 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 		t.Fatal(err)
 	}
 	waitForCondition(t, 5*time.Second, "the recording to run", func() bool {
-		status := e.recordingManager.Statuses()[cfg.ID]
-		if status.State == types.ProcessStarting && status.Error == "waiting for system clock synchronization" {
-			t.Skip(status.Error)
-		}
-		return status.State == types.ProcessRunning
+		return e.recordingManager.Statuses()[cfg.ID].State == types.ProcessRunning
 	})
 	var fed [][]byte
 	feed := func(tag byte) {

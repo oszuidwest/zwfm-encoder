@@ -15,9 +15,9 @@ import (
 func fakeClockSync(t *testing.T) *atomic.Bool {
 	t.Helper()
 	var synced atomic.Bool
-	previous := clockSynced
-	clockSynced, clockSyncPoll = synced.Load, 10*time.Millisecond
-	t.Cleanup(func() { clockSynced, clockSyncPoll = previous, time.Second })
+	previous := ClockSynced
+	ClockSynced, clockSyncPoll = synced.Load, 10*time.Millisecond
+	t.Cleanup(func() { ClockSynced, clockSyncPoll = previous, time.Second })
 	return &synced
 }
 

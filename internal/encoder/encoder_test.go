@@ -22,6 +22,9 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
+// Recorders in these tests must not wait for the host clock to synchronize.
+func init() { recording.ClockSynced = func() bool { return true } }
+
 const testStreamRestartDelay = 200 * time.Millisecond
 
 const nonexistentFFmpeg = "/nonexistent/ffmpeg-binary-for-test"

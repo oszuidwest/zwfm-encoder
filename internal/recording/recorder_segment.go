@@ -48,10 +48,10 @@ var (
 	processKillTimeout = 2 * time.Second
 )
 
-// clockSynced and clockSyncPoll gate the first file on a synchronized clock;
+// ClockSynced and clockSyncPoll gate the first file on a synchronized clock;
 // tests replace them.
 var (
-	clockSynced   = clockSynchronized
+	ClockSynced   = clockSynchronized
 	clockSyncPoll = time.Second
 )
 
@@ -101,7 +101,7 @@ type prepareJob struct {
 func (r *GenericRecorder) waitForClock(job *prepareJob) bool {
 	warned := false
 	for {
-		synced := clockSynced()
+		synced := ClockSynced()
 		if !synced && !warned {
 			slog.Warn("system clock is not synchronized, recording starts once it is", "id", r.id)
 			warned = true
