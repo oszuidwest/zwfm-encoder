@@ -13,6 +13,11 @@ func TestGroupEventsPairsProblemsAndPartitionsEvents(t *testing.T) {
 	t.Parallel()
 
 	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
+	streamStarted := testEvent(base, 2, StreamStarted, map[string]any{
+		"stream_name": "Main",
+		"mode":        "caller",
+	})
+	streamStarted.StreamID = "main"
 	events := decorateNewestFirst(
 		testEvent(base, 8, CleanupCompleted, nil),
 		testEvent(base, 7, UploadCompleted, map[string]any{
@@ -38,10 +43,7 @@ func TestGroupEventsPairsProblemsAndPartitionsEvents(t *testing.T) {
 			"level_left_db":  -64.2,
 			"level_right_db": -63.8,
 		}),
-		testEvent(base, 2, StreamStarted, map[string]any{
-			"stream_name": "Main",
-			"mode":        "caller",
-		}),
+		streamStarted,
 		testEvent(base, 1, ChannelImbalanceEnd, map[string]any{
 			"duration_ms": 1200,
 		}),

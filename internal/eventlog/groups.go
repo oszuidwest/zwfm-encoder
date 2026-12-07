@@ -496,13 +496,7 @@ func incidentGroupKeyForEvent(event groupedEvent) incidentGroupKey {
 func eventSourceKey(event groupedEvent) string {
 	switch event.view.Category {
 	case CategoryStream:
-		if event.view.StreamID != "" {
-			return "stream:" + event.view.StreamID
-		}
-		if name := detailString(event.details, "stream_name"); name != "" {
-			return "stream:" + name
-		}
-		return fmt.Sprintf("stream-event:%d", event.id)
+		return "stream:" + event.view.StreamID
 	case CategoryAudio:
 		switch {
 		case strings.HasPrefix(string(event.view.Type), "channel_imbalance_"):
@@ -552,13 +546,7 @@ func eventSource(event groupedEvent) string {
 		}
 		return "Recorder"
 	case CategoryStream:
-		if name := detailString(event.details, "stream_name"); name != "" {
-			return name
-		}
-		if event.view.StreamID != "" {
-			return event.view.StreamID
-		}
-		return "Stream"
+		return cmp.Or(detailString(event.details, "stream_name"), event.view.StreamID)
 	default:
 		return "System"
 	}
