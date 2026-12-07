@@ -36,3 +36,24 @@ func TestEncodeToMP3WritesDump(t *testing.T) {
 		t.Fatalf("dump is %d bytes, FileSize %d; want about %d", len(data), result.FileSize, want)
 	}
 }
+
+func TestWriteReplacingDoesNotFollowSymlink(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "dump.mp3")
+	if err := os.Symlink(victim, path); err != nil {
+		t.Skip(err) // Windows without the symlink privilege
+	}
+	if err := writeReplacing(path, []byte("mp3")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(victim); string(got) != "keep" { //nolint:gosec // G304: test temp dir
+		t.Fatalf("symlink target = %q, want it untouched", got)
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("dump = %v, %v; want a regular file", info, err)
+	}
+}

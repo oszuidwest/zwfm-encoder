@@ -4,22 +4,18 @@ package lame
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"runtime"
 
 	"github.com/ebitengine/purego"
 )
 
+// openLibrary leaves the search on Linux to the loader, which only looks in
+// system directories. macOS gets Homebrew's absolute paths, so dyld never
+// searches for the bare name.
 func openLibrary() (uintptr, error) {
-	name := "libmp3lame.so.0"
-	candidates := []string{name}
+	candidates := []string{"libmp3lame.so.0"}
 	if runtime.GOOS == "darwin" {
-		name = "libmp3lame.0.dylib"
-		candidates = []string{name, "/opt/homebrew/lib/" + name, "/usr/local/lib/" + name}
-	}
-	if exe, err := os.Executable(); err == nil {
-		candidates = append([]string{filepath.Join(filepath.Dir(exe), name)}, candidates...)
+		candidates = []string{"/opt/homebrew/lib/libmp3lame.0.dylib", "/usr/local/lib/libmp3lame.0.dylib"}
 	}
 	var errs []error
 	for _, path := range candidates {

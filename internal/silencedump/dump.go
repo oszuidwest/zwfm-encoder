@@ -3,6 +3,7 @@
 package silencedump
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -328,7 +329,7 @@ func encodeToMP3(
 		result.Error = fmt.Errorf("encode mp3: %w", err)
 		return result
 	}
-	if err := os.WriteFile(result.FilePath, mp3, 0o644); err != nil { //nolint:gosec // Allow other users to read incident dumps.
+	if err := writeReplacing(result.FilePath, mp3); err != nil {
 		result.Error = fmt.Errorf("write mp3: %w", err)
 		return result
 	}
@@ -361,4 +362,22 @@ func (c *Capturer) resetLocked() {
 	c.writePos = 0
 	c.totalWritten = 0
 	clear(c.captures)
+}
+
+// writeReplacing writes a new file and renames it over path, which replaces a
+// symlink there instead of following it.
+func writeReplacing(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".dump-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	err = errors.Join(err, f.Chmod(0o644), f.Close()) // Other users may read incident dumps.
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }
