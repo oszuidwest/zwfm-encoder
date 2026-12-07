@@ -552,10 +552,10 @@ document.addEventListener('alpine:init', () => {
                 return status('pending', 'Waiting for audio');
             }
 
-            // The server judges every output, for /ready as well.
+            // The server judges every output, for /ready as well. A saved disable applies before its next status.
             const judged = (items, statuses) => items.map(item => {
                 const status = statuses[item.id] || {};
-                return { item, status, health: status.health || 'pending' };
+                return { item, status, health: item.enabled === false ? 'off' : status.health || 'pending' };
             }).filter(o => o.health !== 'off');
             const streams = judged(this.streams, this.streamStatuses);
             const recorders = judged(this.recorders, this.recorderStatuses);

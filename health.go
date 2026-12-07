@@ -8,12 +8,11 @@ import (
 )
 
 const (
-	// stopGrace covers the stopped state enabled outputs briefly report during startup or a restart.
+	// stopGrace covers the stopped state enabled outputs briefly report while
+	// the encoder or the output starts.
 	stopGrace = 10 * time.Second
 	// dropWindow is the period the recent drop counts cover.
 	dropWindow = time.Minute
-	// healthInterval keeps the history going while no dashboard or monitor asks.
-	healthInterval = 3 * time.Second
 )
 
 type dropSample struct {
@@ -23,31 +22,31 @@ type dropSample struct {
 
 // healthTracker gives every stream and recorder the health that /ready and
 // the dashboard share. It remembers since when an output is stopped and its
-// drop counters of the last minute.
+// drop counters of the last minute. The server holds mu while it reads the
+// statuses and judges them, so observations stay in order.
 type healthTracker struct {
 	mu           sync.Mutex
 	stoppedSince map[string]time.Time
-	drops        map[string][]dropSample
+	drops        map[string][]dropSample // a sample per change, from the total a minute ago
 }
 
 // judge sets the health and the recent drops on the statuses of the
-// configured outputs.
+// configured outputs. encoderUp is how long the encoder has run, 0 when it
+// does not run.
 func (t *healthTracker) judge(
 	now time.Time,
-	encoderRunning bool,
+	encoderUp time.Duration,
 	streams []types.Stream,
 	streamStatuses map[string]types.ProcessStatus,
 	recorders []types.Recorder,
 	recorderStatuses map[string]types.ProcessStatus,
 ) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	stoppedSince := map[string]time.Time{}
 	drops := map[string][]dropSample{}
 
-	// Outputs stop with the encoder, so the grace starts when it runs again.
+	// Outputs stop with the encoder, so the grace also counts from its start.
 	stoppedLong := func(key string, state types.ProcessState) bool {
-		if !encoderRunning || (state != "" && state != types.ProcessStopped) {
+		if state != "" && state != types.ProcessStopped {
 			return false
 		}
 		since, ok := t.stoppedSince[key]
@@ -55,21 +54,22 @@ func (t *healthTracker) judge(
 			since = now
 		}
 		stoppedSince[key] = since
-		return now.Sub(since) >= stopGrace
+		return now.Sub(since) >= stopGrace && encoderUp >= stopGrace
 	}
 	recent := func(key string, total int64) int64 {
-		var samples []dropSample
-		for _, s := range t.drops[key] {
-			if now.Sub(s.at) <= dropWindow {
-				samples = append(samples, s)
-			}
-		}
+		samples := t.drops[key]
 		// Drop counters restart with their output.
 		if len(samples) > 0 && total < samples[len(samples)-1].total {
 			samples = nil
 		}
-		drops[key] = append(samples, dropSample{at: now, total: total})
-		return total - drops[key][0].total
+		if len(samples) == 0 || total != samples[len(samples)-1].total {
+			samples = append(samples, dropSample{at: now, total: total})
+		}
+		for len(samples) > 1 && now.Sub(samples[1].at) >= dropWindow {
+			samples = samples[1:]
+		}
+		drops[key] = samples
+		return total - samples[0].total
 	}
 
 	for i := range streams {
@@ -127,7 +127,7 @@ func recorderHealth(recorder *types.Recorder, st *types.ProcessStatus, stoppedLo
 		return types.HealthDegraded
 	case st.State == types.ProcessRunning:
 		return types.HealthUp
-	case recorder.RecordingMode == types.RecordingOnDemand:
+	case recorder.RecordingMode == types.RecordingOnDemand && st.State == types.ProcessStopped:
 		return types.HealthIdle
 	case stoppedLong:
 		return types.HealthDegraded
@@ -139,17 +139,11 @@ func recorderHealth(recorder *types.Recorder, st *types.ProcessStatus, stoppedLo
 func (s *Server) outputStatuses(streams []types.Stream, recorders []types.Recorder) (
 	streamStatuses, recorderStatuses map[string]types.ProcessStatus,
 ) {
+	s.health.mu.Lock()
+	defer s.health.mu.Unlock()
 	streamStatuses = s.encoder.StreamStatuses(streams)
 	recorderStatuses = s.encoder.RecorderStatuses()
-	s.health.judge(time.Now(), s.encoder.IsRunning(), streams, streamStatuses, recorders, recorderStatuses)
+	encoderUp := time.Duration(s.encoder.Status().UptimeSeconds) * time.Second
+	s.health.judge(time.Now(), encoderUp, streams, streamStatuses, recorders, recorderStatuses)
 	return streamStatuses, recorderStatuses
-}
-
-// trackHealth judges the outputs for the process lifetime, so the stop grace
-// and the drop window do not start over when someone looks.
-func (s *Server) trackHealth() {
-	for range time.Tick(healthInterval) {
-		cfg := s.config.Snapshot()
-		s.outputStatuses(cfg.Streams, cfg.Recorders)
-	}
 }

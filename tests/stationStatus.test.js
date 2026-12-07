@@ -208,6 +208,11 @@ test('push streams decide whether the station is on air; a listener alone does n
 
     const pullOnly = dashboard({ streams: [listener] });
     expect(pill(status(pullOnly, { streams: { pull: running({ encoder_running: true }) } }))).toEqual(['ok', 'On air']);
+
+    // A saved disable applies before the server's next status.
+    const disabled = dashboard({ streams: [{ ...push, enabled: false }, listener] });
+    expect(pill(status(disabled, { streams: { push: running(), pull: running({ health: 'pending' }) } })))
+        .toEqual(['pending', 'Connecting...']);
 });
 
 test('a recorder that writes with an error, or an hourly one that stopped, is degraded', () => {

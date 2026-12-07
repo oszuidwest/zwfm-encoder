@@ -562,7 +562,14 @@ func (s *Server) Start() {
 		MaxHeaderBytes: 1 << 20,
 	}
 
-	go s.trackHealth()
+	// Judge the outputs also while nobody asks, so the stop grace and the
+	// drop window do not start over when someone looks.
+	go func() {
+		for range time.Tick(3 * time.Second) {
+			cfg := s.config.Snapshot()
+			s.outputStatuses(cfg.Streams, cfg.Recorders)
+		}
+	}()
 	go func() {
 		if err := s.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("HTTP server error", "error", err)

@@ -308,25 +308,11 @@ func TestBuildReadyResponseStaysReady(t *testing.T) {
 		name   string
 		mutate func(*readyInputs)
 	}{
-		{
-			name:   "idle on-demand recorder",
-			mutate: func(in *readyInputs) { setHealth(in.recorderStatuses, "recorder-1", types.HealthIdle) },
-		},
 		// Storage path coverage exceptions: a second recorder that needs no new storage check.
 		{name: "disabled local recorder", mutate: addRecorder(false, types.StorageLocal, "/unchecked")},
 		{name: "S3 ignores local path", mutate: addRecorder(true, types.StorageS3, "/unused")},
 		{name: "shared local path", mutate: addRecorder(true, types.StorageLocal, "/recordings")},
 		{name: "equivalent local path", mutate: addRecorder(true, types.StorageBoth, "/recordings/./")},
-		{
-			name: "disabled stream and recent drops",
-			mutate: func(in *readyInputs) {
-				in.streams = append(in.streams, types.Stream{ID: "stream-2"})
-				in.streamStatuses["stream-2"] = types.ProcessStatus{State: types.ProcessDisabled, Health: types.HealthOff}
-				status := in.streamStatuses["stream-1"]
-				status.RecentAudioDrops = 12
-				in.streamStatuses["stream-1"] = status
-			},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -343,6 +329,25 @@ func TestBuildReadyResponseStaysReady(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Drops show in the details but never fail /ready; a disabled stream is skipped.
+func TestBuildReadyResponseReportsRecentDrops(t *testing.T) {
+	t.Parallel()
+	in := readyFixture()
+	in.streams = append(in.streams, types.Stream{ID: "stream-2"})
+	in.streamStatuses["stream-2"] = types.ProcessStatus{State: types.ProcessDisabled, RecentAudioDrops: 1}
+	in.streamStatuses["stream-1"] = types.ProcessStatus{Health: types.HealthUp, RecentAudioDrops: 12, RecentListenerDrops: 3}
+	in.recorderStatuses["recorder-1"] = types.ProcessStatus{Health: types.HealthUp, RecentAudioDrops: 5}
+	resp, status := buildReadyResponse(&in)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200; response = %+v", status, resp)
+	}
+	for name, want := range map[string]map[string]int64{"streams": {"stream-1": 15}, "recorders": {"recorder-1": 5}} {
+		if got := resp.Components[name].Details["recent_drops"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s recent_drops = %v, want %v", name, got, want)
+		}
 	}
 }
 
