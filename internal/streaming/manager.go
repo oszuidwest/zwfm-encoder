@@ -1160,6 +1160,7 @@ monitor:
 			break
 		}
 	}
+	m.stopEncoderRun(streamID, stream.detachEncoderRun(nil)) // Nothing to serve until the rebind.
 	stream.fanout.Shutdown()
 	return m.handleStreamExit(streamID, stream, nil, stream.fanout.Wait(), time.Since(stream.startTime))
 }
