@@ -79,8 +79,6 @@ const (
 
 // SystemConfig holds system-level configuration.
 type SystemConfig struct {
-	// FFmpegPath is the path to the FFmpeg binary, or empty to search PATH.
-	FFmpegPath string `json:"ffmpeg_path"`
 	// Port is the HTTP server port to listen on.
 	Port int `json:"port"`
 	// BindAddress is a numeric IP to listen on; empty, 0.0.0.0 and :: listen on all interfaces.
@@ -987,13 +985,6 @@ func (c *Config) AudioInput() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.Audio.Input
-}
-
-// FFmpegPath returns the configured FFmpeg binary path.
-func (c *Config) FFmpegPath() string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.System.FFmpegPath
 }
 
 // GraphConfig returns a copy of the current Graph/Email configuration.

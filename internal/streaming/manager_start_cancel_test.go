@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/proc/proctest"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
@@ -16,7 +17,7 @@ import (
 
 func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := NewManager("/nonexistent/ffmpeg-test")
+		m := NewManagerWith(failingStart)
 		events := recordStreamEvents(m)
 		cfg := validStream()
 		old := &Stream{state: types.ProcessError, audioCh: make(chan []byte), backoff: util.NewBackoff(time.Millisecond, time.Millisecond)}
@@ -46,7 +47,7 @@ func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 }
 
 func TestStartIfActiveRejectsEndedSource(t *testing.T) {
-	m := NewManager("/nonexistent/ffmpeg-test")
+	m := NewManagerWith(failingStart)
 	cfg := validStream()
 	started, err := m.StartIfActive(cfg, func() bool { return false })
 	statuses := m.Statuses()
@@ -58,7 +59,7 @@ func TestStartIfActiveRejectsEndedSource(t *testing.T) {
 func TestStopCancelsReservedListenerEncoderRetry(t *testing.T) {
 	for _, codec := range []types.Codec{types.CodecMP3, types.CodecPCM} {
 		t.Run(string(codec), func(t *testing.T) {
-			m := NewManager("/nonexistent/ffmpeg-test")
+			m := NewManager()
 			cfg := validStream()
 			cfg.Mode, cfg.Codec = types.StreamModeListener, codec
 			stream := &Stream{mode: types.StreamModeListener, state: types.ProcessRunning}
@@ -82,7 +83,7 @@ func TestStopCancelsReservedListenerEncoderRetry(t *testing.T) {
 }
 
 func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
-	m := NewManager(fakeLongRunningExecutable(t))
+	m := NewManagerWith(fakeStart(longRunning))
 	cfg := validStream()
 	cfg.Mode, cfg.Host, cfg.Port = types.StreamModeListener, "127.0.0.1", testnet.FreeUDPPort(t)
 	if started, err := m.Start(cfg); err != nil || !started {
@@ -112,7 +113,7 @@ func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
 }
 
 func TestCallerRetryLosingSourceRemovesItsEntry(t *testing.T) {
-	m := NewManager(fakeLongRunningExecutable(t))
+	m := NewManagerWith(fakeStart(longRunning))
 	events := recordStreamEvents(m)
 	cfg := validStream()
 	if ok, err := m.Start(cfg); err != nil || !ok {
@@ -158,7 +159,7 @@ func (c *sourceEndingOnRetryConfig) Stream(string) *types.Stream {
 }
 
 func TestStartPredicatesRunUnderStopLock(t *testing.T) {
-	m := NewManager("/nonexistent/ffmpeg-test")
+	m := NewManagerWith(failingStart)
 	cfg := validStream()
 	// Checked under the lock Stop takes, or a start can pass it just before Stop.
 	underStopLock := func() bool {
@@ -176,7 +177,7 @@ func TestStartPredicatesRunUnderStopLock(t *testing.T) {
 
 func TestStopKillsProcessOfStreamMarkedErrorByWriter(t *testing.T) {
 	// The fake closes stdin, so writes fail while the process keeps running.
-	m := NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexec 0<&-\nexec sleep 3600\n"))
+	m := NewManagerWith(fakeStart(proctest.Behavior{RejectStdin: true}))
 	cfg := validStream()
 	if started, err := m.Start(cfg); err != nil || !started {
 		t.Fatalf("Start() = %t, %v", started, err)
@@ -205,6 +206,6 @@ func TestStopKillsProcessOfStreamMarkedErrorByWriter(t *testing.T) {
 	select {
 	case <-exited:
 	case <-time.After(3 * time.Second):
-		t.Fatal("Stop left the errored stream's FFmpeg process running")
+		t.Fatal("Stop left the errored stream's encoder running")
 	}
 }

@@ -77,7 +77,7 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			m := NewManager("ffmpeg")
+			m := NewManager()
 			events := recordStreamEvents(m)
 			m.streams["s1"] = &Stream{state: tc.state, mode: tc.mode}
 
@@ -103,7 +103,7 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 	t.Parallel()
 
-	m := NewManager("ffmpeg")
+	m := NewManager()
 	events := recordStreamEvents(m)
 	entry := &Stream{state: types.ProcessStopping, mode: types.StreamModeCaller}
 	m.streams["s1"] = entry
@@ -123,7 +123,7 @@ func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 }
 
 func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
-	m := NewManager(fakeLongRunningExecutable(t))
+	m := NewManagerWith(fakeStart(longRunning))
 	events := recordStreamEvents(m)
 	stream := validStream()
 	if started, err := m.Start(stream); err != nil || !started {
@@ -159,18 +159,18 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 		// wantErr is text the error event and status must contain.
 		wantErr func(stream *types.Stream) string
 	}{
-		{"ffmpeg exits", func(t *testing.T) (*Manager, *types.Stream) {
-			return NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n")), validStream()
+		{"encoder exits", func(t *testing.T) (*Manager, *types.Stream) {
+			return NewManagerWith(fakeStart(exitsAtOnce)), validStream()
 		}, func(*types.Stream) string { return "exit status 1" }},
 		{"pcm connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
 			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
-			return NewManager(noFFmpeg), pcmCallerStream(port)
+			return NewManager(), pcmCallerStream(port)
 		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
-		{"ffmpeg connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
+		{"mp3 connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
 			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
 			stream := pcmCallerStream(port)
 			stream.Codec = types.CodecMP3
-			return NewManager(fakeLongRunningExecutable(t)), stream
+			return NewManagerWith(fakeStart(longRunning)), stream
 		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -210,16 +210,19 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 
 func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		codec  types.Codec
-		ffmpeg func(t *testing.T) string
+		name  string
+		codec types.Codec
+		start StartEncoderFunc
 	}{
-		{"ffmpeg", types.CodecMP3, fakeLongRunningExecutable},
-		{"pcm", types.CodecPCM, func(*testing.T) string { return noFFmpeg }},
+		{"fake encoder", types.CodecMP3, fakeStart(longRunning)},
+		{"pcm", types.CodecPCM, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			port := testnet.FreeUDPPort(t)
-			m := NewManager(tc.ffmpeg(t))
+			m := NewManager()
+			if tc.start != nil {
+				m = NewManagerWith(tc.start)
+			}
 			events := recordStreamEvents(m)
 			stream := &types.Stream{
 				ID:      "listener-stop",
@@ -260,7 +263,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 }
 
 func TestListenerStatusPrefersStreamError(t *testing.T) {
-	m := NewManager(noFFmpeg)
+	m := NewManager()
 	m.streams["l"] = &Stream{mode: types.StreamModeListener, state: types.ProcessError, lastError: "listener failed", encoderLastErr: "encoder failed"}
 	if got := m.Statuses()["l"].Error; got != "listener failed" {
 		t.Fatalf("status error = %q, want the listener error", got)
@@ -268,7 +271,7 @@ func TestListenerStatusPrefersStreamError(t *testing.T) {
 }
 
 func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
-	m := NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n"))
+	m := NewManagerWith(fakeStart(exitsAtOnce))
 	stream := validStream()
 	var replaced atomic.Bool
 	var restarted bool

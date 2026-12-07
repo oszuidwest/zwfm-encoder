@@ -16,7 +16,7 @@ import (
 // storageTestManager enables explicit synchronous checks without schedulers.
 func storageTestManager(t *testing.T, spool string) *Manager {
 	t.Helper()
-	m, err := NewManager("", spool, 0, nil)
+	m, err := NewManager(spool, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestBlockedStorageProbeDoesNotBlockCaptureStatusOrRestart(t *testing.T) {
 }
 
 func testBlockedStorageProbe(t *testing.T) {
-	m, err := NewManager("", t.TempDir(), 0, nil)
+	m, err := NewManager(t.TempDir(), 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestRestartClosesStorageIncidentLeftOpen(t *testing.T) {
 				}
 				_ = logger.Log(&eventlog.Event{Type: eventlog.RecordingStorageRestored, Details: types.RecordingStorageStatus{Path: "/other"}})
 			}
-			fresh, err := NewManager("", spool, 0, logger)
+			fresh, err := NewManager(spool, 0, logger)
 			if err != nil {
 				t.Fatal(err)
 			}

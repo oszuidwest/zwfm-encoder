@@ -18,16 +18,12 @@ func TestChangedStorageIsPreparedBeforeEncoderLaunch(t *testing.T) {
 	neverRotate(t)
 	for _, phase := range []string{"validation", "startup filename", "rotation filename"} {
 		t.Run(phase, func(t *testing.T) {
-			executable, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
 			cfg := localOnDemandRecorder(t, "storage-change")
 			rotation := phase == "rotation filename"
 			if rotation {
 				cfg.RecordingMode = types.RecordingHourly
 			}
-			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: executable, SpoolDir: t.TempDir()})
+			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
 			store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				t.Error("empty storage-change test attempted an upload")
 				w.WriteHeader(http.StatusForbidden)

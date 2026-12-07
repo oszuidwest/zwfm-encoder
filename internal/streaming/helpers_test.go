@@ -2,19 +2,50 @@ package streaming
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"errors"
 	"math"
 	"net"
+	"os"
 	"os/exec"
 	"testing"
 	"time"
 
 	srt "github.com/datarhei/gosrt"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc/proctest"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-const noFFmpeg = "/nonexistent/ffmpeg-not-needed-for-pcm"
+var errEncoderStart = errors.New("start mp3 encoder: libmp3lame not found")
+
+func failingStart(context.Context, *types.Stream) (proc.Process, error) {
+	return nil, errEncoderStart
+}
+
+func fakeStart(b proctest.Behavior) StartEncoderFunc {
+	return func(ctx context.Context, _ *types.Stream) (proc.Process, error) {
+		return proctest.Start(ctx, b), nil
+	}
+}
+
+var (
+	longRunning = proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true}
+	exitsAtOnce = proctest.Behavior{ExitErr: errors.New("exit status 1")}
+)
+
+func requireLAME(t *testing.T) {
+	t.Helper()
+	if err := lame.Available(); err != nil {
+		if os.Getenv("REQUIRE_LAME") != "" {
+			t.Fatalf("REQUIRE_LAME is set but %v", err)
+		}
+		t.Skip(err)
+	}
+}
 
 // Deterministic noise exercises every bit position.
 func testPCM(frames int) []byte {

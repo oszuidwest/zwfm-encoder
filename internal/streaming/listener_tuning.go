@@ -35,8 +35,6 @@ func listenerFanoutConfig(stream *types.Stream) srtfanout.Config {
 	}
 }
 
-// PCM sizes the queue by blocks (a read holds at most about 1.4 blocks) and
-// Opus by the audio a read holds; FFmpeg sizing uses the codec byte rate.
 func listenerQueueChunks(stream *types.Stream) int {
 	switch stream.Codec {
 	case types.CodecPCM:

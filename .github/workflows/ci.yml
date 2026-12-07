@@ -32,10 +32,7 @@ jobs:
   go:
     uses: oszuidwest/.github-templates/.github/workflows/go-ci.yml@v3
 
-  # The shared template builds and tests on linux only; this job makes sure
-  # the //go:build windows files (systray, slog fallback) at least compile
-  # and vet on every PR instead of breaking at release time. It also runs the
-  # tests that need a real FFmpeg, which the shared job does not install.
+  # The Windows build is cross-compiled. The codec tests run on the Linux host.
   go-windows:
     name: Go (windows cross-compile)
     runs-on: ubuntu-latest
@@ -58,13 +55,18 @@ jobs:
           go build ./...
           go vet ./...
 
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install libmp3lame and FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libmp3lame0 ffmpeg
 
-      - name: Test with a real FFmpeg
+      # The libmp3lame loader must work with cgo disabled.
+      - name: Test with libmp3lame and a real FFmpeg
         env:
           REQUIRE_FFMPEG: '1'
-        run: go test -race -count=1 -v -run 'FFmpeg|MPEGTS' ./internal/recording ./internal/streaming
+          REQUIRE_LAME: '1'
+        run: |
+          CGO_ENABLED=0 go test -count=1 -v ./internal/lame
+          go test -race -count=1 -v ./internal/lame
+          go test -race -count=1 -v -run 'FFmpeg|MPEGTS|MP3' ./internal/recording ./internal/streaming ./internal/silencedump
 
   dante-windows:
     name: Dante (windows native)

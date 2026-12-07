@@ -9,15 +9,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 // ErrKilled is the cause [Encoder.Kill] ends a run with.
 var ErrKilled = errors.New("encoder killed")
 
-// muxer appends the transport stream for s16le stereo PCM; at the end it
-// also takes a partial block.
+// muxer accepts whole PCM blocks except on the final call, which may be short.
+// The encoder closes muxers that implement [io.Closer].
 type muxer interface {
 	AppendPCM(dst, pcm []byte, end bool) ([]byte, error)
 }
@@ -25,10 +26,8 @@ type muxer interface {
 // readBytes is one 100 ms capture chunk, so a chunk usually costs one write.
 const readBytes = 10 * BlockBytes
 
-// Encoder encodes the PCM written to its stdin and writes the transport stream
-// that each read completes to out, with the lifecycle of an FFmpeg process.
-// The run's own end leaves Context alone, so a later Cancel still sets the
-// cause.
+// Encoder encodes 48 kHz, 16-bit little-endian stereo PCM.
+// Completion alone does not cancel its context.
 type Encoder struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
@@ -42,10 +41,9 @@ type Encoder struct {
 	err  error
 }
 
-// StartEncoder starts a run that encodes PCM as codec, SMPTE 302M or Opus at
-// kbit kbit/s (0 for the default), and ends with ctx, unless ctx has already
-// ended, like exec.CommandContext. It never closes out; with a nil out, the
-// run writes to [Encoder.Stdout] instead.
+// StartEncoder starts an encoder that writes to out. The caller owns out.
+// If out is nil, read from [Encoder.Stdout]. For Opus and MP3, kbit is the
+// bitrate in kbit/s (zero selects the codec default).
 func StartEncoder(ctx context.Context, out io.Writer, codec types.Codec, kbit int) (*Encoder, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("start %s encoder: %w", codec, err)
@@ -58,6 +56,12 @@ func StartEncoder(ctx context.Context, out io.Writer, codec types.Codec, kbit in
 		m, err := NewOpusMuxer(cmp.Or(kbit, codec.DefaultBitrate()))
 		if err != nil {
 			return nil, fmt.Errorf("start opus encoder: %w", err)
+		}
+		mux = m
+	case types.CodecMP3:
+		m, err := lame.NewEncoder(cmp.Or(kbit, codec.DefaultBitrate()))
+		if err != nil {
+			return nil, fmt.Errorf("start mp3 encoder: %w", err)
 		}
 		mux = m
 	default:
@@ -80,6 +84,9 @@ func start(ctx context.Context, out io.Writer, mux muxer) *Encoder {
 	stop := context.AfterFunc(ctx, func() { end(context.Cause(ctx)) })
 	go func() {
 		e.err = e.encode(mux, out)
+		if c, ok := mux.(io.Closer); ok {
+			_ = c.Close()
+		}
 		stop()
 		end(e.err) // reject later writes
 		close(e.done)
@@ -120,12 +127,11 @@ func (e *Encoder) encode(mux muxer, out io.Writer) error {
 	}
 }
 
-// WriteStdin blocks until the run takes data; after CloseStdin it returns
-// [ffmpeg.ErrStdinClosed].
+// WriteStdin writes PCM to the encoder and returns [proc.ErrStdinClosed] after CloseStdin.
 func (e *Encoder) WriteStdin(data []byte) (int, error) {
 	n, err := e.stdinW.Write(data)
 	if err != nil && e.stdinClosed.Load() {
-		return n, ffmpeg.ErrStdinClosed
+		return n, proc.ErrStdinClosed
 	}
 	return n, err
 }
@@ -143,10 +149,10 @@ func (e *Encoder) Wait() error {
 	return e.err
 }
 
-// EscalateUntil escalates like FFmpeg's: closing stdin, then Kill. A write
-// the kernel holds still delays the end.
+// EscalateUntil waits for done, closing stdin after signalTimeout and calling
+// Kill after a further killTimeout. Kill cannot interrupt a caller-supplied writer.
 func (e *Encoder) EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func()) {
-	ffmpeg.Escalate(done, signalTimeout, killTimeout,
+	proc.Escalate(done, signalTimeout, killTimeout,
 		func() { onSignal(); e.CloseStdin() },
 		func() { onKill(); _ = e.Kill() })
 }
@@ -159,9 +165,6 @@ func (e *Encoder) Kill() error { e.cancel(ErrKilled); return nil }
 
 // Context reports the cause of Cancel or Kill.
 func (e *Encoder) Context() context.Context { return e.ctx }
-
-// Stderr is empty: Wait's error describes a failure.
-func (e *Encoder) Stderr() string { return "" }
 
 // Stdout ends like a process's: at EOF after a clean end, or with the failure.
 // It is nil when StartEncoder got an out.

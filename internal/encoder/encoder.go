@@ -65,7 +65,7 @@ var ErrRecordingNotAvailable = errors.New("recording not available")
 // Encoder is the audio capture and distribution engine.
 type Encoder struct {
 	config              *config.Config
-	ffmpegPath          string
+	mp3Available        bool
 	openDanteSource     func(context.Context, string) (source, error)
 	openNativeCapture   func(context.Context, string) (audio.Source, error)
 	abandonedOpen       chan struct{} // closed when an abandoned open and any source it returned have ended; source loop only
@@ -120,8 +120,8 @@ type Encoder struct {
 // source provides S16LE stereo PCM and waits for input shutdown.
 type source = audio.Source
 
-// New creates a new Encoder with the given configuration, FFmpeg binary path and event log path.
-func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) {
+// New creates an Encoder with the given configuration and event log.
+func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, error) {
 	graphCfg := cfg.GraphConfig()
 	snap := cfg.Snapshot()
 	logger, err := eventlog.NewLogger(eventLogPath)
@@ -141,7 +141,7 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 	orchestrator := notify.NewAlertOrchestrator(cfg, dispatcher)
 
 	dumpManager := silencedump.NewManager(
-		ffmpegPath,
+		mp3Available,
 		snap.WebPort,
 		snap.SilenceDumpEnabled,
 		snap.SilenceDumpRetentionDays,
@@ -150,11 +150,11 @@ func New(cfg *config.Config, ffmpegPath, eventLogPath string) (*Encoder, error) 
 
 	orchestrator.SetEventLogger(logger)
 
-	streamMgr := streaming.NewManager(ffmpegPath)
+	streamMgr := streaming.NewManager()
 
 	e := &Encoder{
 		config:            cfg,
-		ffmpegPath:        ffmpegPath,
+		mp3Available:      mp3Available,
 		openNativeCapture: audio.OpenCapture,
 		openDanteSource: func(ctx context.Context, input string) (source, error) {
 			return dante.Open(ctx, input)
@@ -231,7 +231,6 @@ func (e *Encoder) InitRecording() error {
 	snap := e.config.Snapshot()
 
 	mgr, err := recording.NewManager(
-		e.ffmpegPath,
 		recording.DefaultSpoolDir(),
 		snap.RecordingMaxDurationMinutes,
 		e.eventLogger,
@@ -299,10 +298,9 @@ func (e *Encoder) Stream(streamID string) *types.Stream {
 	return e.config.Stream(streamID)
 }
 
-// FFmpegAvailable reports whether a usable FFmpeg binary was resolved at
-// startup. The path is immutable after New, so no locking is needed.
-func (e *Encoder) FFmpegAvailable() bool {
-	return e.ffmpegPath != ""
+// MP3Available reports whether libmp3lame was available at startup.
+func (e *Encoder) MP3Available() bool {
+	return e.mp3Available
 }
 
 // IsRunning reports whether the encoder is in running state.

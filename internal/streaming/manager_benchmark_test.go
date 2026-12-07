@@ -19,7 +19,7 @@ func benchmarkPCMChunk() []byte {
 func BenchmarkDistributorStreamFanOutCallerStreams(b *testing.B) {
 	pcm := benchmarkPCMChunk()
 	for _, count := range []int{1, 4, 16} {
-		m := NewManager("ffmpeg")
+		m := NewManager()
 		chans := make([]chan []byte, count)
 		for i := range count {
 			id := fmt.Sprintf("stream-%02d", i)
@@ -50,7 +50,7 @@ func BenchmarkDistributorStreamFanOutListenerStreams(b *testing.B) {
 	pcm := benchmarkPCMChunk()
 
 	b.Run("encoder=nil", func(b *testing.B) {
-		m := NewManager("ffmpeg")
+		m := NewManager()
 		m.streams["listener-1"] = &Stream{
 			state: types.ProcessRunning,
 			mode:  types.StreamModeListener,
@@ -63,7 +63,7 @@ func BenchmarkDistributorStreamFanOutListenerStreams(b *testing.B) {
 	})
 
 	b.Run("encoder=active", func(b *testing.B) {
-		m := NewManager("ffmpeg")
+		m := NewManager()
 		run := &encoderRun{audioCh: make(chan []byte, audioBufferSize)}
 		stream := &Stream{
 			state: types.ProcessRunning,

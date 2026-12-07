@@ -57,7 +57,7 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			updates := make(chan []byte, 1)
-			enc, err := encoder.New(cfg, "", filepath.Join(t.TempDir(), "encoder.jsonl"))
+			enc, err := encoder.New(cfg, false, filepath.Join(t.TempDir(), "encoder.jsonl"))
 			if err != nil {
 				t.Fatal(err)
 			}

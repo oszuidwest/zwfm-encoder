@@ -358,7 +358,7 @@ func TestCloseAbortsMultipartUpload(t *testing.T) {
 	if err := r.outbox.update(&tk); err != nil {
 		t.Fatal(err)
 	}
-	m, err := NewManager(os.Args[0], r.spoolDir, 0, nil)
+	m, err := NewManager(r.spoolDir, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestRecoveredUploadKeepsAgeAndBackoff(t *testing.T) {
 	if err := r.outbox.update(&tk); err != nil {
 		t.Fatal(err)
 	}
-	m, err := NewManager(os.Args[0], r.spoolDir, 0, nil)
+	m, err := NewManager(r.spoolDir, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

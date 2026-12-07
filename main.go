@@ -21,6 +21,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/encoder"
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame"
 	"github.com/oszuidwest/zwfm-encoder/internal/notify"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
@@ -84,15 +85,14 @@ func startApp(configPath string) (*app, error) {
 		return nil, err
 	}
 
-	ffmpegPath := util.ResolveFFmpegPath(cfg.FFmpegPath())
-	if ffmpegPath == "" {
-		slog.Warn("FFmpeg not found - running in degraded mode",
-			"configured_path", cfg.FFmpegPath())
+	mp3Err := lame.Available()
+	if mp3Err != nil {
+		slog.Warn("MP3 streams, recordings and incident dumps are unavailable", "error", mp3Err)
 	} else {
-		slog.Info("FFmpeg found", "path", ffmpegPath)
+		slog.Info("libmp3lame loaded", "version", lame.Version())
 	}
 
-	enc, err := encoder.New(cfg, ffmpegPath, eventlog.DefaultLogPath(cfg.Snapshot().WebPort))
+	enc, err := encoder.New(cfg, mp3Err == nil, eventlog.DefaultLogPath(cfg.Snapshot().WebPort))
 	if err != nil {
 		return nil, err
 	}

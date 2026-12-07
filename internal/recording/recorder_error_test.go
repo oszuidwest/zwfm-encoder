@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -35,14 +34,10 @@ func TestReplacedRecordingIsNotUploadedOrRemoved(t *testing.T) {
 			}
 			waitForRecorderState(t, r, types.ProcessRunning)
 			seg := r.currentSegment()
-			file, result := seg.file, ffmpegResult(t, seg)
+			file, result := seg.file, fakeEncoderOf(t, seg)
 			if audio {
 				r.WriteAudio(make([]byte, 4096))
-				deadline := time.Now().Add(3 * time.Second)
-				for result.BytesWritten() == 0 && time.Now().Before(deadline) {
-					time.Sleep(time.Millisecond)
-				}
-				if result.BytesWritten() == 0 {
+				if !WaitFor(3*time.Second, func() bool { return result.written.Load() > 0 }) {
 					t.Fatal("encoder did not accept test audio")
 				}
 			}
@@ -50,7 +45,6 @@ func TestReplacedRecordingIsNotUploadedOrRemoved(t *testing.T) {
 			if err := result.Wait(); err != nil {
 				t.Fatal(err)
 			}
-			// Replace the inode after FFmpeg exits but before finalization claims it.
 			other := filepath.Join(t.TempDir(), "foreign")
 			if err := os.WriteFile(other, []byte("pre-existing recording"), 0o600); err != nil {
 				t.Fatal(err)
@@ -78,7 +72,7 @@ func TestReplacedRecordingIsNotUploadedOrRemoved(t *testing.T) {
 
 func TestFailedFinalizeReportsErrorAndKeepsPartialAudio(t *testing.T) {
 	neverRotate(t)
-	t.Setenv(fakeFFmpegFailFinalizeEnv, "1")
+	t.Setenv(fakeEncoderFailFinalizeEnv, "1")
 	logs := captureRecorderErrors(t)
 	cfg := localOnDemandRecorder(t, "finalize-error")
 	cfg.RecordingMode = types.RecordingHourly
@@ -90,15 +84,15 @@ func TestFailedFinalizeReportsErrorAndKeepsPartialAudio(t *testing.T) {
 	file := r.currentFile()
 	pcm := bytes.Repeat([]byte{1, 2, 3, 4}, 4096)
 	r.WriteAudio(pcm)
-	t.Setenv(fakeFFmpegFailFinalizeEnv, "")
+	t.Setenv(fakeEncoderFailFinalizeEnv, "")
 	rotateTestRecorder(r)
-	if status := r.Status(); status.State != types.ProcessRunning || !strings.Contains(status.Error, "No space left on device") {
+	if status := r.Status(); status.State != types.ProcessRunning || !strings.Contains(status.Error, errDiskFull.Error()) {
 		t.Fatalf("failed finalize stopped recording or lost its warning: %+v", status)
 	}
 	if data, err := os.ReadFile(file); err != nil || !bytes.Equal(data, pcm) { //nolint:gosec // Test temp output.
 		t.Fatalf("partial recording = %d bytes, %v; want %d preserved bytes", len(data), err, len(pcm))
 	}
-	assertSingleRecorderError(t, r, path, file, "No space left on device")
+	assertSingleRecorderError(t, r, path, file, errDiskFull.Error())
 	assertRecorderErrorLog(t, logs, filepath.Base(file))
 	rotateTestRecorder(r)
 	if status := r.Status(); status.State != types.ProcessRunning || status.Error != "" {
@@ -137,9 +131,9 @@ func TestFailedRotationStartEmitsRecorderError(t *testing.T) {
 	}
 	waitForRecorderState(t, r, types.ProcessRunning)
 	previous := r.currentFile()
-	r.ffmpegPath = filepath.Join(t.TempDir(), "missing-ffmpeg")
+	t.Setenv(fakeEncoderFailStartEnv, "1")
 	rotateTestRecorder(r)
-	details := assertRecorderErrorEvent(t, path, "", "missing-ffmpeg")
+	details := assertRecorderErrorEvent(t, path, "", errFakeStart.Error())
 	filename, ok := details["filename"].(string)
 	if !ok || filename == "" || filename == filepath.Base(previous) {
 		t.Fatalf("rotation failure filename = %q, want attempted new output, not %q", filename, filepath.Base(previous))
@@ -149,7 +143,7 @@ func TestFailedRotationStartEmitsRecorderError(t *testing.T) {
 }
 
 func TestWriteErrorQuarantinesPartialAudioWithoutUpload(t *testing.T) {
-	t.Setenv(fakeFFmpegFailWriteEnv, "1")
+	t.Setenv(fakeEncoderFailWriteEnv, "1")
 	endpoint, uploads := conditionalPutServer(t, "", func(http.ResponseWriter, string) bool { return false })
 	cfg := testS3Recorder()
 	cfg.RecordingMode, cfg.S3Endpoint = types.RecordingOnDemand, endpoint
@@ -159,14 +153,14 @@ func TestWriteErrorQuarantinesPartialAudioWithoutUpload(t *testing.T) {
 	r.Stop()
 	assertRecordedCapture(t, file, make([]byte, 4096))
 	assertRecordingQuarantined(t, r, file)
-	assertSingleRecorderError(t, r, eventPath, file, "simulated write failure")
+	assertSingleRecorderError(t, r, eventPath, file, errFakeWrite.Error())
 	if pendingTickets(r) != 0 || len(uploads()) != 0 {
 		t.Fatalf("failed output queued (%d) or uploaded (%d)", pendingTickets(r), len(uploads()))
 	}
 }
 
 func TestWriteErrorKeepsReplacedRecording(t *testing.T) {
-	t.Setenv(fakeFFmpegFailWriteEnv, "1")
+	t.Setenv(fakeEncoderFailWriteEnv, "1")
 	endpoint, uploads := conditionalPutServer(t, "", func(http.ResponseWriter, string) bool { return false })
 	cfg := testS3Recorder()
 	cfg.RecordingMode, cfg.StorageMode = types.RecordingOnDemand, types.StorageBoth
@@ -202,35 +196,25 @@ func TestWriteErrorKeepsReplacedRecording(t *testing.T) {
 }
 
 func TestWriteErrorQuarantinesAudioDespiteZeroAcceptedBytes(t *testing.T) {
-	// A failed Windows pipe write can report zero accepted bytes after FFmpeg
-	// consumed PCM; the fake models it by exiting before reading stdin.
-	t.Setenv(fakeFFmpegFailWriteEnv, "empty")
-	t.Setenv(fakeFFmpegEmptyHeaderEnv, "1")
+	// Even a header-only file must be quarantined after an encoder failure.
+	t.Setenv(fakeEncoderFailWriteEnv, "empty")
+	t.Setenv(fakeEncoderEmptyHeaderEnv, "1")
 	cfg := testS3Recorder()
 	cfg.RecordingMode, cfg.S3Endpoint = types.RecordingOnDemand, "http://127.0.0.1:1" // Never reach real S3.
 	r, _ := errorTestRecorder(t, cfg)
 	file := startCaptureTestRecorder(t, r)
-	result := ffmpegResult(t, r.currentSegment())
+	result := fakeEncoderOf(t, r.currentSegment())
 	_ = result.Wait()
 	writeUntilRecorderLeavesRunning(t, r)
 	r.Stop()
-	if result.BytesWritten() != 0 {
-		t.Fatalf("pipe accepted %d bytes, want 0", result.BytesWritten())
+	if n := result.written.Load(); n != 0 {
+		t.Fatalf("encoder accepted %d bytes, want 0", n)
 	}
 	assertRecordedCapture(t, file, []byte("header without audio"))
 	assertRecordingQuarantined(t, r, file)
 	if pendingTickets(r) != 0 {
 		t.Fatal("quarantined output registered for upload")
 	}
-}
-
-func ffmpegResult(t *testing.T, seg *segment) *ffmpeg.StartResult {
-	t.Helper()
-	result, ok := seg.result.(*ffmpeg.StartResult)
-	if !ok {
-		t.Fatalf("segment encoder is %T, want an FFmpeg process", seg.result)
-	}
-	return result
 }
 
 // writeUntilRecorderLeavesRunning feeds audio until a write error stops r.
@@ -254,7 +238,7 @@ func errorTestRecorder(t *testing.T, cfg *types.Recorder) (recorder *GenericReco
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = logger.Close() })
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0], SpoolDir: t.TempDir(), EventLogger: logger})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir(), EventLogger: logger})
 	t.Cleanup(func() { r.Stop() })
 	return r, path
 }
@@ -309,7 +293,7 @@ func captureRecorderErrors(t *testing.T) chan slog.Record {
 }
 
 func TestWriteErrorWithEmptyOutputIsNotRecovered(t *testing.T) {
-	t.Setenv(fakeFFmpegFailWriteEnv, "empty")
+	t.Setenv(fakeEncoderFailWriteEnv, "empty")
 	endpoint, uploads := conditionalPutServer(t, "", func(http.ResponseWriter, string) bool { return false })
 	cfg := testS3Recorder()
 	cfg.RecordingMode, cfg.S3Endpoint = types.RecordingOnDemand, endpoint

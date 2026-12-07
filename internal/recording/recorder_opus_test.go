@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -30,7 +29,7 @@ func TestOpusRecordingEncodesEachSegment(t *testing.T) {
 	neverRotate(t)
 	cfg := localOnDemandRecorder(t, "opus-rotate")
 	cfg.Codec, cfg.RecordingMode, cfg.Bitrate = types.CodecOpus, types.RecordingHourly, 64
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: filepath.Join(t.TempDir(), "no-ffmpeg")})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	first := startCaptureTestRecorder(t, r)
 	before, after := testPCM(30*pcmts.BlockFrames, 1), testPCM(18*pcmts.BlockFrames+7, 2) // and a tail at stop
 	writeChunks(r, before)

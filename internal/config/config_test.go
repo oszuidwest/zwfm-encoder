@@ -274,10 +274,9 @@ func fullyPopulatedConfigData(t *testing.T) ConfigData {
 	t.Helper()
 	return ConfigData{
 		System: SystemConfig{
-			FFmpegPath: "/usr/bin/ffmpeg",
-			Port:       8090,
-			Username:   "operator",
-			Password:   "secret",
+			Port:     8090,
+			Username: "operator",
+			Password: "secret",
 		},
 		Web: WebConfig{
 			StationName: "ZuidWest Test",

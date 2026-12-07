@@ -12,12 +12,10 @@ import (
 )
 
 // Manager coordinates audio-incident dump capture and file retention.
-// Enabled-state lives solely in the Capturer, which owns the ffmpeg rule.
 type Manager struct {
 	mu sync.RWMutex
 
 	capturer    *Capturer
-	ffmpegPath  string
 	outputDir   string
 	onDumpReady DumpCallback
 
@@ -30,19 +28,17 @@ type Manager struct {
 }
 
 // NewManager creates a new audio incident dump manager.
-func NewManager(ffmpegPath string, port int, enabled bool, retentionDays int, onDumpReady DumpCallback) *Manager {
+func NewManager(canEncode bool, port int, enabled bool, retentionDays int, onDumpReady DumpCallback) *Manager {
 	outputDir := outputDirForPort(port)
 
 	m := &Manager{
-		ffmpegPath:    ffmpegPath,
 		outputDir:     outputDir,
 		onDumpReady:   onDumpReady,
 		retentionDays: retentionDays,
 	}
 
-	// Create capturer if FFmpeg is available
-	if ffmpegPath != "" {
-		m.capturer = NewCapturer(ffmpegPath, outputDir, onDumpReady)
+	if canEncode {
+		m.capturer = NewCapturer(outputDir, onDumpReady)
 		m.capturer.SetEnabled(enabled)
 	}
 

@@ -1,6 +1,5 @@
-// Package pcmts encodes 16-bit stereo PCM as SMPTE 302M or Opus in MPEG-TS.
-//
-// The bit layout and transport metadata match FFmpeg for receiver compatibility.
+// Package pcmts encodes 16-bit stereo PCM as raw MP3 or as SMPTE 302M or Opus
+// in MPEG-TS. The transport stream uses FFmpeg-compatible framing.
 package pcmts
 
 import (

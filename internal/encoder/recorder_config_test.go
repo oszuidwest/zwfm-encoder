@@ -25,7 +25,7 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 				t.Fatal(err)
 			}
 			var err error
-			e.recordingManager, err = recording.NewManager("", spool, 0, nil)
+			e.recordingManager, err = recording.NewManager(spool, 0, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -111,7 +111,7 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 				t.Fatal(err)
 			}
 			var err error
-			e.recordingManager, err = recording.NewManager("", t.TempDir(), 0, nil)
+			e.recordingManager, err = recording.NewManager(t.TempDir(), 0, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -2,25 +2,24 @@ package streaming
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/proc"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc/proctest"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// validStream returns a caller stream that runs through FFmpeg; PCM streams
-// run the in-process encoder instead.
 func validStream() *types.Stream {
 	return &types.Stream{
 		ID:      "s1",
@@ -31,7 +30,7 @@ func validStream() *types.Stream {
 	}
 }
 
-func TestStartCallerWithMissingFFmpeg(t *testing.T) {
+func TestStartCallerWhoseEncoderCannotStart(t *testing.T) {
 	const absent = "absent"
 	for state, wantStart := range map[types.ProcessState]bool{
 		absent:                true,
@@ -41,7 +40,7 @@ func TestStartCallerWithMissingFFmpeg(t *testing.T) {
 		types.ProcessStopped:  true,
 	} {
 		t.Run(string(state), func(t *testing.T) {
-			m := NewManager("/nonexistent/ffmpeg-binary-for-test")
+			m := NewManagerWith(failingStart)
 			events := recordStreamEvents(m)
 			stream := validStream()
 			existing := &Stream{state: state}
@@ -109,7 +108,7 @@ func TestMaybeEmitStableOnlyForSameRunningInstance(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := NewManager("ffmpeg")
+			m := NewManager()
 			var events []string
 			m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
 				events = append(events, event)
@@ -130,7 +129,7 @@ func TestEmitEventIncludesRuntimeStreamMode(t *testing.T) {
 	t.Parallel()
 
 	const id = "listener-1"
-	m := NewManager("ffmpeg")
+	m := NewManager()
 	m.streams[id] = &Stream{
 		state: types.ProcessRunning,
 		mode:  types.StreamModeListener,
@@ -149,7 +148,7 @@ func TestEmitEventIncludesRuntimeStreamMode(t *testing.T) {
 
 func TestClassifyStreamExit(t *testing.T) {
 	t.Parallel()
-	errFailed := errors.New("ffmpeg failed")
+	errFailed := errors.New("encoder failed")
 	tests := []struct {
 		name  string
 		mode  types.StreamMode
@@ -199,7 +198,7 @@ func TestClassifyStreamExit(t *testing.T) {
 }
 
 func TestStartReportsNotStartedOnValidationError(t *testing.T) {
-	m := NewManager("ffmpeg")
+	m := NewManager()
 	invalid := &types.Stream{ID: "s1"} // Missing host, codec, and port.
 	started, err := m.Start(invalid)
 	if err == nil {
@@ -212,15 +211,15 @@ func TestStartReportsNotStartedOnValidationError(t *testing.T) {
 
 func TestListenerStartFailureIsRetried(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		ffmpeg string
+		name  string
+		start StartEncoderFunc
 		// occupyPort: the test holds the UDP port so the fanout bind fails.
 		// Otherwise the port is free, the encoder launch fails and the fanout
 		// must release the port again.
 		occupyPort bool
 	}{
-		{"encoder launch fails", "/nonexistent/ffmpeg-binary-for-test", false},
-		{"fanout bind fails", "unused-ffmpeg", true},
+		{"encoder launch fails", failingStart, false},
+		{"fanout bind fails", fakeStart(longRunning), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var port int
@@ -240,7 +239,7 @@ func TestListenerStartFailureIsRetried(t *testing.T) {
 			} else {
 				port = testnet.FreeUDPPort(t)
 			}
-			m := NewManager(tc.ffmpeg)
+			m := NewManagerWith(tc.start)
 			events := recordStreamEvents(m)
 			stream := &types.Stream{
 				ID:      "listener-1",
@@ -312,7 +311,7 @@ func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 		t.Fatal("fanout dropped no chunks after 100000 writes to a one-chunk queue")
 	}
 
-	m := NewManager("ffmpeg")
+	m := NewManager()
 	stream := &Stream{
 		state:   types.ProcessRunning,
 		mode:    types.StreamModeListener,
@@ -335,7 +334,7 @@ func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 
 func TestWriteAudioFanOutListenerUsesBoundedEncoderQueue(t *testing.T) {
 	t.Parallel()
-	m := NewManager("ffmpeg")
+	m := NewManager()
 	run := &encoderRun{audioCh: make(chan []byte, audioBufferSize)}
 	stream := &Stream{
 		state: types.ProcessRunning,
@@ -366,7 +365,7 @@ func TestWriteAudioFanOutListenerUsesBoundedEncoderQueue(t *testing.T) {
 
 func TestWriteAudioFanOutSharesOneCopyAcrossStreams(t *testing.T) {
 	t.Parallel()
-	m := NewManager("ffmpeg")
+	m := NewManager()
 	add := func(id string, state types.ProcessState) chan []byte {
 		ch := make(chan []byte, audioBufferSize)
 		m.streams[id] = &Stream{state: state, mode: types.StreamModeCaller, audioCh: ch}
@@ -395,7 +394,7 @@ func TestWriteAudioFanOutSharesOneCopyAcrossStreams(t *testing.T) {
 
 func TestWriteAudioFanOutSharesOneCopyAcrossCallerAndListener(t *testing.T) {
 	t.Parallel()
-	m := NewManager("ffmpeg")
+	m := NewManager()
 	callerCh := make(chan []byte, audioBufferSize)
 	m.streams["caller"] = &Stream{
 		state:   types.ProcessRunning,
@@ -428,7 +427,7 @@ func TestWriteAudioFanOutSharesOneCopyAcrossCallerAndListener(t *testing.T) {
 
 func TestWriteAudioFanOutAllocationContract(t *testing.T) {
 	for _, count := range []int{0, 16} {
-		m := NewManager("ffmpeg")
+		m := NewManager()
 		channels := make([]chan []byte, count)
 		for i := range channels {
 			channels[i] = make(chan []byte, audioBufferSize)
@@ -449,9 +448,18 @@ func TestWriteAudioFanOutAllocationContract(t *testing.T) {
 }
 
 func TestCallerKeepsRetryingPastOldLimit(t *testing.T) {
-	path := writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n")
+	var phase atomic.Int32
+	start := func(ctx context.Context, stream *types.Stream) (proc.Process, error) {
+		switch phase.Load() {
+		case 0:
+			return fakeStart(exitsAtOnce)(ctx, stream)
+		case 1:
+			return failingStart(ctx, stream)
+		}
+		return fakeStart(longRunning)(ctx, stream)
+	}
 	stream := validStream()
-	m, _ := startStreamWith(t, path, stream)
+	m, _ := startStreamWith(t, start, stream)
 	m.mu.Lock()
 	m.streams[stream.ID].retryCount = 99 // The limit retrying used to stop at.
 	m.streams[stream.ID].backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
@@ -459,22 +467,17 @@ func TestCallerKeepsRetryingPastOldLimit(t *testing.T) {
 	startMonitor(t, m, stream)
 	waitUntil(t, "a restart past the old limit", func() bool { return m.RetryCount(stream.ID) > 100 })
 
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
+	phase.Store(1)
 	waitStatus(t, m, stream.ID, func(status types.ProcessStatus) bool {
-		return strings.HasPrefix(status.Error, "start ffmpeg")
-	}, "a restart while FFmpeg is missing")
-	if err := os.Rename(fakeLongRunningExecutable(t), path); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "recovery after FFmpeg returns", func() bool { return m.Statuses()[stream.ID].State == types.ProcessRunning })
+		return status.Error == errEncoderStart.Error()
+	}, "a restart while the encoder cannot start")
+	phase.Store(2)
+	waitUntil(t, "recovery once the encoder starts", func() bool { return m.Statuses()[stream.ID].State == types.ProcessRunning })
 }
 
 func TestMonitorListenerEncoderRetriesWhileFanoutKeepsPort(t *testing.T) {
-	ffmpegPath := fakeLongRunningExecutable(t)
 	port := testnet.FreeUDPPort(t)
-	m := NewManager(ffmpegPath)
+	m := NewManagerWith(fakeStart(longRunning))
 	stream := &types.Stream{
 		ID:      "listener-retry",
 		Enabled: true,
@@ -527,9 +530,8 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 		encoderRunSignalTimeout = origSignalTimeout
 		encoderRunKillTimeout = origKillTimeout
 	})
-	ffmpegPath, closeStdoutPath := fakeBlockedListenerEncoderExecutable(t)
 	port := testnet.FreeUDPPort(t)
-	m := NewManager(ffmpegPath)
+	m := NewManagerWith(fakeStart(proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true, BlockStdin: true}))
 	var eventMu sync.Mutex
 	var events []streamEventForTest
 	m.SetEventCallback(func(_, _, mode, event, message, _ string, _ int) {
@@ -577,9 +579,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	run := waitListenerRun(t, m, stream.ID, nil)
 	m.WriteAudioFanOut(bytes.Repeat([]byte{1}, 8*1024*1024))
 	waitForListenerWriterToTakeAudio(t, run)
-	if err := os.WriteFile(closeStdoutPath, []byte("close"), 0o600); err != nil {
-		t.Fatalf("WriteFile(close stdout marker) error = %v", err)
-	}
+	run.result.(*proctest.Fake).CloseStdout()
 	secondRun := waitListenerRun(t, m, stream.ID, run)
 	if secondRun == run {
 		t.Fatal("listener retry reused the failed encoder run")
@@ -655,43 +655,6 @@ func lastStreamEvent(events []streamEventForTest, eventName string) streamEventF
 	return streamEventForTest{}
 }
 
-func fakeLongRunningExecutable(t *testing.T) string {
-	t.Helper()
-	return writeFakeFFmpeg(t, "#!/bin/sh\ntrap 'exit 0' TERM INT\nwhile :; do sleep 1; done\n")
-}
-
-func writeFakeFFmpeg(t *testing.T, script string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "fake-ffmpeg")
-	//nolint:gosec // Test helper must be executable and lives in t.TempDir().
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatalf("WriteFile(fake ffmpeg) error = %v", err)
-	}
-	return path
-}
-func fakeBlockedListenerEncoderExecutable(t *testing.T) (path, closeStdoutPath string) {
-	t.Helper()
-	dir := t.TempDir()
-	path = filepath.Join(dir, "fake-ffmpeg")
-	closeStdoutPath = filepath.Join(dir, "close-stdout")
-	t.Setenv("FAKE_FFMPEG_CLOSE_STDOUT", closeStdoutPath)
-	script := `#!/bin/sh
-trap 'exit 0' TERM INT
-while [ ! -f "$FAKE_FFMPEG_CLOSE_STDOUT" ]; do
-	sleep 0.01
-done
-rm -f "$FAKE_FFMPEG_CLOSE_STDOUT"
-exec 1>&-
-while :; do
-	sleep 1
-done
-`
-	//nolint:gosec // Test helper must be executable and lives in t.TempDir().
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatalf("WriteFile(fake ffmpeg) error = %v", err)
-	}
-	return path, closeStdoutPath
-}
 func assertUDPPortAvailable(t *testing.T, port int) {
 	t.Helper()
 	addr := &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: port}

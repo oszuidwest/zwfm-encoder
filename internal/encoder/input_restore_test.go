@@ -21,7 +21,7 @@ func TestInputOutageRestoredFromPreparedLog(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg.Audio.Input = "test-device"
-			e, err := New(cfg, "ffmpeg", path)
+			e, err := New(cfg, false, path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +117,7 @@ func TestUnreadableInputHistoryDoesNotBlockStartup(t *testing.T) {
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
-	e, err := New(cfg, "ffmpeg", path)
+	e, err := New(cfg, false, path)
 	if err != nil {
 		t.Fatalf("New() with an unreadable event log = %v, want a running encoder", err)
 	}
@@ -145,7 +145,7 @@ func TestTruncatedLogDoesNotRepeatInputRecoveryAfterReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	for attempt := range 2 {
-		e, err := New(cfg, "ffmpeg", path)
+		e, err := New(cfg, false, path)
 		if err != nil {
 			t.Fatal(err)
 		}

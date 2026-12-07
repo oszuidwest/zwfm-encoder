@@ -11,8 +11,3 @@ import (
 func ShutdownSignals() []os.Signal {
 	return []os.Signal{syscall.SIGINT, syscall.SIGTERM}
 }
-
-// GracefulSignal attempts graceful process termination.
-func GracefulSignal(p *os.Process) error {
-	return p.Signal(syscall.SIGINT)
-}

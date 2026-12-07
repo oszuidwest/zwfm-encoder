@@ -11,13 +11,12 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
-	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
 func TestInstallerAdminConfig(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.json")
-	cmd := util.CommandContext(t.Context(), "bash", "-c", installerAdminFragment(t))
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", installerAdminFragment(t)) //nolint:gosec // G204: the installer script under test
 	cmd.Env = append(os.Environ(), "HEARTBEAT_URL=https://heartbeat.example/m1-token", "CONFIG_FILE="+path, "STATION_NAME=Test station", "WEB_USERNAME=admin", "WEB_PORT=8080", "WEB_BIND_ADDRESS=127.0.0.1", "WEB_PASSWORD=installer secret", "BLUE=", "GREEN=", "YELLOW=", "NC=")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("installer config: %v\n%s", err, out)
@@ -90,7 +89,7 @@ prompt_user() {
 		{name: "explicit LAN access", input: "y", want: "0.0.0.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := util.CommandContext(t.Context(), "bash", "-c", stub+fragment+`printf '%s' "$WEB_BIND_ADDRESS"`)
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", stub+fragment+`printf '%s' "$WEB_BIND_ADDRESS"`) //nolint:gosec // G204: the installer script under test
 			cmd.Env = append(os.Environ(), "AUTH_TEST_EXPOSE="+tc.input)
 			out, err := cmd.CombinedOutput()
 			if err != nil || string(out) != tc.want {
@@ -130,7 +129,7 @@ pkill() { return 1; }
 		if err := os.WriteFile(bin, []byte(installed), 0o700); err != nil { //nolint:gosec // G306: executable fake binary in an isolated test directory.
 			t.Fatal(err)
 		}
-		cmd := util.CommandContext(t.Context(), "bash", "-c", stubs+"CURRENT_VERSION="+version+"\n"+fragment)
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", stubs+"CURRENT_VERSION="+version+"\n"+fragment) //nolint:gosec // G204: the installer script under test
 		cmd.Env = append(os.Environ(), "INSTALL_DIR="+dir, "SERVICE_PATH="+filepath.Join(dir, "unit"), "NEW_ENCODER="+tc.newEncoder, "UNIT="+tc.unit, "ENCODER_BINARY_URL=", "ENCODER_SERVICE_URL=", "BOLD=", "RED=", "BLUE=", "YELLOW=", "NC=")
 		out, runErr := cmd.CombinedOutput()
 		data, _ := os.ReadFile(bin)                          //nolint:gosec // G304: isolated fixture under t.TempDir.

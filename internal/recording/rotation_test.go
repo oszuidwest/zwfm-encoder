@@ -41,7 +41,7 @@ func TestRotationDiscardsReplacedTimer(t *testing.T) {
 
 func TestRecorderRejectsStartDuringStop(t *testing.T) {
 	neverRotate(t)
-	t.Setenv(fakeFFmpegFinalizeEnv, "500ms")
+	t.Setenv(fakeEncoderFinalizeEnv, "500ms")
 	r := startHourlyTestRecorder(t, "stop-start")
 	done := make(chan struct{})
 	go func() { r.Stop(); close(done) }()
@@ -73,7 +73,7 @@ func startHourlyTestRecorder(t *testing.T, id string) *GenericRecorder {
 	t.Helper()
 	cfg := localOnDemandRecorder(t, id)
 	cfg.RecordingMode = types.RecordingHourly
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	startCaptureTestRecorder(t, r)
 	return r
 }
@@ -163,7 +163,7 @@ func TestScheduleRotationTargetsNextHour(t *testing.T) {
 // and Stop must not return before it is done.
 func TestStopWaitsForRotatedFile(t *testing.T) {
 	neverRotate(t)
-	t.Setenv(fakeFFmpegFinalizeEnv, "0s")
+	t.Setenv(fakeEncoderFinalizeEnv, "0s")
 	r := startHourlyTestRecorder(t, "retiring")
 	r.WriteAudio([]byte{1, 2, 3, 4})
 	old := r.currentSegment()
@@ -206,7 +206,7 @@ func TestFailedRotationKeepsRecording(t *testing.T) {
 	neverRotate(t)
 	r := startHourlyTestRecorder(t, "fallback")
 	firstFile := r.currentFile()
-	r.ffmpegPath = filepath.Join(t.TempDir(), "missing-ffmpeg")
+	t.Setenv(fakeEncoderFailStartEnv, "1")
 
 	chunk := make([]byte, audio.BytesPerSecond/10)
 	r.WriteAudio(chunk)
@@ -217,7 +217,7 @@ func TestFailedRotationKeepsRecording(t *testing.T) {
 	}
 	r.WriteAudio(chunk)
 
-	r.ffmpegPath = os.Args[0]
+	t.Setenv(fakeEncoderFailStartEnv, "")
 	rotateTestRecorder(r)
 	if status := r.Status(); status.Error != "" || r.currentFile() == firstFile {
 		t.Fatalf("after a successful rotation: status %+v, current file %s; want the error cleared",
@@ -234,13 +234,13 @@ func TestFailedRotationKeepsRecording(t *testing.T) {
 // first rotation is still finalizing: both retiring files stay protected.
 func TestOverlappingRotationsProtectEveryRetiringFile(t *testing.T) {
 	neverRotate(t)
-	t.Setenv(fakeFFmpegFinalizeEnv, "1s")
+	t.Setenv(fakeEncoderFinalizeEnv, "1s")
 	r := startHourlyTestRecorder(t, "overlap")
 	firstFile := r.currentFile()
 
 	go rotateTestRecorder(r)
 	secondFile := waitForHandOver(t, r, firstFile)
-	t.Setenv(fakeFFmpegFinalizeEnv, "0s")
+	t.Setenv(fakeEncoderFinalizeEnv, "0s")
 	go rotateTestRecorder(r)
 	waitForHandOver(t, r, secondFile)
 	if !r.outbox.hasPath(firstFile) || !r.outbox.hasPath(secondFile) {

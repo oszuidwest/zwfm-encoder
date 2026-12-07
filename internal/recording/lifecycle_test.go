@@ -6,7 +6,6 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-// localOnDemandRecorder uses MP3 so tests control the fake FFmpeg.
 func localOnDemandRecorder(t *testing.T, id string) *types.Recorder {
 	t.Helper()
 	return &types.Recorder{

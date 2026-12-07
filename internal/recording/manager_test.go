@@ -1,8 +1,9 @@
 package recording
 
 import (
-	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"testing"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 func TestSetMaxDurationMinutesPropagatesToExistingRecorders(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 func TestEmptyRecordingsAreDiscardedButSilentAudioIsKept(t *testing.T) {
 	neverRotate(t)
 	// MP3 can produce a nonempty header even when it received no PCM.
-	t.Setenv(fakeFFmpegEmptyHeaderEnv, "1")
+	t.Setenv(fakeEncoderEmptyHeaderEnv, "1")
 	for _, mode := range []types.StorageMode{types.StorageLocal, types.StorageBoth, types.StorageS3} {
 		t.Run(string(mode), func(t *testing.T) {
 			pcm := make([]byte, 4096) // Digital silence is real audio, not an empty run.
@@ -62,8 +62,8 @@ func assertNoRecording(t *testing.T, path string) {
 }
 
 func TestEmptyFailedFinalizePreservesOutputForInspection(t *testing.T) {
-	t.Setenv(fakeFFmpegEmptyHeaderEnv, "1")
-	t.Setenv(fakeFFmpegFailFinalizeEnv, "1")
+	t.Setenv(fakeEncoderEmptyHeaderEnv, "1")
+	t.Setenv(fakeEncoderFailFinalizeEnv, "1")
 	r, eventPath := errorTestRecorder(t, localOnDemandRecorder(t, "failed-empty"))
 	if err := r.Start(); err != nil {
 		t.Fatal(err)
@@ -74,11 +74,11 @@ func TestEmptyFailedFinalizePreservesOutputForInspection(t *testing.T) {
 	if data, err := os.ReadFile(file); err != nil || string(data) != "header without audio" { //nolint:gosec // Test temp recording.
 		t.Fatalf("failed output = %q, %v; want preserved", data, err)
 	}
-	assertRecorderErrorEvent(t, eventPath, filepath.Base(file), "No space left on device")
+	assertRecorderErrorEvent(t, eventPath, filepath.Base(file), errDiskFull.Error())
 }
 
 func TestFailedFinalizeRemovesUntouchedPlaceholder(t *testing.T) {
-	t.Setenv(fakeFFmpegFailFinalizeEnv, "1")
+	t.Setenv(fakeEncoderFailFinalizeEnv, "1")
 	r, eventPath := errorTestRecorder(t, localOnDemandRecorder(t, "failed-untouched"))
 	file := startCaptureTestRecorder(t, r)
 	r.Stop()
@@ -86,11 +86,11 @@ func TestFailedFinalizeRemovesUntouchedPlaceholder(t *testing.T) {
 	if _, ok := ticketFor(r.outbox, file); ok {
 		t.Fatal("ticket left for a removed recording")
 	}
-	assertRecorderErrorEvent(t, eventPath, filepath.Base(file), "No space left on device")
+	assertRecorderErrorEvent(t, eventPath, filepath.Base(file), errDiskFull.Error())
 }
 
 func TestFailedPlaceholderRemovalIsReportedWithTheFinalizeError(t *testing.T) {
-	t.Setenv(fakeFFmpegFailFinalizeEnv, "1")
+	t.Setenv(fakeEncoderFailFinalizeEnv, "1")
 	originalRemove := removeEmptyRecording
 	removeEmptyRecording = func(path string) error { return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission} }
 	t.Cleanup(func() { removeEmptyRecording = originalRemove })
@@ -98,7 +98,7 @@ func TestFailedPlaceholderRemovalIsReportedWithTheFinalizeError(t *testing.T) {
 	file := startCaptureTestRecorder(t, r)
 	r.Stop()
 	assertRecordingQuarantined(t, r, file)
-	details := assertRecorderErrorEvent(t, eventPath, filepath.Base(file), "No space left on device")
+	details := assertRecorderErrorEvent(t, eventPath, filepath.Base(file), errDiskFull.Error())
 	if msg, _ := details["error"].(string); !strings.Contains(msg, "remove empty recording") {
 		t.Fatalf("one report must also name the failed removal: %q", msg)
 	}

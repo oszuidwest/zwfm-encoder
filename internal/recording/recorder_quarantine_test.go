@@ -18,8 +18,8 @@ import (
 )
 
 func TestFailedRecordingIsNotRecoveredAfterRestart(t *testing.T) {
-	t.Setenv(fakeFFmpegEmptyHeaderEnv, "1")
-	t.Setenv(fakeFFmpegFailFinalizeEnv, "1")
+	t.Setenv(fakeEncoderEmptyHeaderEnv, "1")
+	t.Setenv(fakeEncoderFailFinalizeEnv, "1")
 	for _, mode := range []types.StorageMode{types.StorageLocal, types.StorageBoth, types.StorageS3} {
 		t.Run(string(mode), func(t *testing.T) {
 			for _, audio := range []bool{false, true} {
@@ -46,8 +46,8 @@ func TestFailedRecordingIsNotRecoveredAfterRestart(t *testing.T) {
 					r.Stop()
 					assertRecordedCapture(t, file, want)
 					assertRecordingQuarantined(t, r, file)
-					assertSingleRecorderError(t, r, events, file, "No space left on device")
-					if tk, _ := ticketFor(r.outbox, file); !strings.Contains(tk.LastError, "No space left on device") {
+					assertSingleRecorderError(t, r, events, file, errDiskFull.Error())
+					if tk, _ := ticketFor(r.outbox, file); !strings.Contains(tk.LastError, errDiskFull.Error()) {
 						t.Fatalf("failed ticket does not hold the reason: %q", tk.LastError)
 					}
 					restarted := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: r.spoolDir})
@@ -84,7 +84,7 @@ func assertSingleRecorderError(t *testing.T, r *GenericRecorder, eventsPath, fil
 }
 
 func TestFailedEmptyRemovalStaysQuarantinedAfterRestart(t *testing.T) {
-	t.Setenv(fakeFFmpegEmptyHeaderEnv, "1")
+	t.Setenv(fakeEncoderEmptyHeaderEnv, "1")
 	cfg := testS3Recorder()
 	cfg.RecordingMode, cfg.S3Endpoint = types.RecordingOnDemand, "http://127.0.0.1:1"
 	r, events := errorTestRecorder(t, cfg)
@@ -102,9 +102,9 @@ func TestFailedEmptyRemovalStaysQuarantinedAfterRestart(t *testing.T) {
 }
 
 func TestWriterTimeoutReportsOneErrorAndQuarantinesPartialAudio(t *testing.T) {
-	t.Setenv(fakeFFmpegFailWriteEnv, "1")
-	t.Setenv(fakeFFmpegBlockWriterEnv, "1")
-	t.Setenv(fakeFFmpegFinalizeEnv, "0s")
+	t.Setenv(fakeEncoderFailWriteEnv, "1")
+	t.Setenv(fakeEncoderBlockWriterEnv, "1")
+	t.Setenv(fakeEncoderFinalizeEnv, "0s")
 	originalTimeout := writerDrainTimeout
 	writerDrainTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { writerDrainTimeout = originalTimeout })
@@ -130,7 +130,7 @@ func TestWriterTimeoutReportsOneErrorAndQuarantinesPartialAudio(t *testing.T) {
 
 func TestTicketReservesNameWithoutAnAudioFile(t *testing.T) {
 	cfg := localOnDemandRecorder(t, "ticket-collision")
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	for _, at := range []time.Time{time.Now(), time.Now().Add(time.Minute)} {
 		// A failed recording whose file is gone still owns its name.
 		if err := r.outbox.newTicket(&ticket{Path: filepath.Join(cfg.LocalPath, r.generateFilename(at))}); err != nil {
@@ -152,7 +152,7 @@ func TestTicketCreationFailureDoesNotStartEncoder(t *testing.T) {
 		t.Skip("directory permissions do not stop root or Windows")
 	}
 	cfg := localOnDemandRecorder(t, "ticket-create-failure")
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	if err := os.Chmod(r.outbox.dir, 0o500); err != nil { //nolint:gosec // A test dir must stay traversable.
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestTicketWriteFailurePublishesFinalState(t *testing.T) {
 		t.Skip("directory permissions do not stop root or Windows")
 	}
 	for fail, want := range map[string]ticketState{"1": ticketFailed, "0": ticketReady} {
-		t.Setenv(fakeFFmpegFailFinalizeEnv, fail)
+		t.Setenv(fakeEncoderFailFinalizeEnv, fail)
 		cfg := testS3Recorder()
 		cfg.RecordingMode, cfg.StorageMode, cfg.LocalPath = types.RecordingOnDemand, types.StorageBoth, t.TempDir()
 		r, _ := errorTestRecorder(t, cfg)
@@ -217,7 +217,7 @@ func TestDiscardMarksAReplacedReservationAsFailed(t *testing.T) {
 
 func TestRecorderIDCannotBeReaddedWhileItsRemovalStops(t *testing.T) {
 	t.Parallel()
-	m, err := NewManager("", t.TempDir(), 60, nil)
+	m, err := NewManager(t.TempDir(), 60, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,10 +245,10 @@ func TestRecorderIDCannotBeReaddedWhileItsRemovalStops(t *testing.T) {
 	}
 }
 
-// After a failed write, a sync in progress does not hold up the FFmpeg drain.
+// TestFailedWriteDrainDoesNotWaitForSync checks that the encoder can finish while a sync is pending.
 func TestFailedWriteDrainDoesNotWaitForSync(t *testing.T) {
 	cfg := localOnDemandRecorder(t, "failed-drain")
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	seg, _, err := r.openSegment(&prepareJob{cfg: *cfg, at: time.Now(), dir: cfg.LocalPath, lock: new(sync.Mutex)})
 	if err != nil {
 		t.Fatal(err)
@@ -270,6 +270,6 @@ func TestFailedWriteDrainDoesNotWaitForSync(t *testing.T) {
 		t.Fatalf("finishEncoder() = %v, want %v", err, writeErr)
 	}
 	if !drained {
-		t.Fatal("FFmpeg drain waited for the sync to stop")
+		t.Fatal("encoder drain waited for the sync to stop")
 	}
 }

@@ -10,8 +10,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -317,9 +315,13 @@ func TestSlowRestartIsReportedWhileItWaits(t *testing.T) {
 func TestRestartsKeepRecordingsRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
+		notADir := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		probe := &types.Recorder{
-			ID: "probe", Name: "probe", Enabled: true, Codec: types.CodecMP3, // MP3 needs FFmpeg; PCM does not.
-			RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
+			ID: "probe", Name: "probe", Enabled: true, Codec: types.CodecPCM,
+			RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: notADir,
 		}
 		if err := e.recordingManager.AddRecorder(probe); err != nil {
 			t.Fatal(err)
@@ -328,7 +330,6 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 			t.Fatal(err)
 		}
 		state := func() types.ProcessState { synctest.Wait(); return e.recordingManager.Statuses()[probe.ID].State }
-		// Without FFmpeg the run fails, and stays failed until something stops it.
 		if got := state(); got != types.ProcessError {
 			t.Fatalf("probe state = %s, want error", got)
 		}
@@ -353,50 +354,29 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 	})
 }
 
-// R1 with audio flowing: restarts, a failed one included, and an input change
-// keep writing the same file.
+// TestRestartsKeepActiveRecordingInOneFile checks recording continuity across
+// successful and failed source restarts by comparing PCM output byte for byte.
 func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
-	for _, codec := range []types.Codec{types.CodecMP3, types.CodecPCM} {
-		t.Run(string(codec), func(t *testing.T) { testRestartsKeepActiveRecordingInOneFile(t, codec) })
-	}
-}
-
-func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
-	ffmpeg := filepath.Join(t.TempDir(), "ffmpeg")
+	// The writer logs each gap's duration before writing the first returning chunk.
+	fills := &silenceLog{Handler: slog.NewTextHandler(io.Discard, nil)}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(fills))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	var before []int // silent frames ahead of each fed chunk
 	holds := func(data []byte, fed [][]byte) bool {
-		return !slices.ContainsFunc(fed, func(pcm []byte) bool { return !bytes.Contains(data, pcm) })
-	}
-	if codec == types.CodecPCM {
-		// A pause past the recorder's silence gap fills silence. The writer logs
-		// the fill when PCM returns, before that PCM reaches the file, so the
-		// expected stream gets the same zeros in front of the chunk that ended it.
-		fills := &silenceLog{Handler: slog.NewTextHandler(io.Discard, nil)}
-		previous := slog.Default()
-		slog.SetDefault(slog.New(fills))
-		t.Cleanup(func() { slog.SetDefault(previous) })
-		var before []int // silent frames ahead of each fed chunk
-		holds = func(data []byte, fed [][]byte) bool {
-			before = append(before, make([]int, len(fed)-len(before))...)
-			before[len(fed)-1] += int(fills.frames.Swap(0))
-			var pcm []byte
-			for i, chunk := range fed {
-				pcm = append(append(pcm, make([]byte, before[i]*audio.Channels*2)...), chunk...)
-			}
-			return bytes.Equal(data, pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes]))
+		before = append(before, make([]int, len(fed)-len(before))...)
+		before[len(fed)-1] += int(fills.frames.Swap(0))
+		var pcm []byte
+		for i, chunk := range fed {
+			pcm = append(append(pcm, make([]byte, before[i]*audio.Channels*2)...), chunk...)
 		}
-	} else {
-		if runtime.GOOS == "windows" {
-			t.Skip("the FFmpeg stand-in is a shell script")
-		}
-		if err := os.WriteFile(ffmpeg, []byte("#!/bin/sh\nfor out do :; done\ncat > \"$out\"\n"), 0o700); err != nil { //nolint:gosec // Executable test stand-in.
-			t.Fatal(err)
-		}
+		return bytes.Equal(data, pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes]))
 	}
 	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.recordingManager.Close()
 	var err error
-	if e.recordingManager, err = recording.NewManager(ffmpeg, t.TempDir(), 0, nil); err != nil {
+	if e.recordingManager, err = recording.NewManager(t.TempDir(), 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	e.config.Audio.Input = "dante://tx/Left/Right"
@@ -411,7 +391,7 @@ func testRestartsKeepActiveRecordingInOneFile(t *testing.T, codec types.Codec) {
 		t.Fatal(err)
 	}
 	cfg := &types.Recorder{
-		ID: "live", Name: "live", Enabled: true, Codec: codec,
+		ID: "live", Name: "live", Enabled: true, Codec: types.CodecPCM,
 		RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
 	}
 	if err := e.recordingManager.AddRecorder(cfg); err != nil {

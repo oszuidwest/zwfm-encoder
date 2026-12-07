@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// crashTests is false: without process groups the harness cannot kill a
-// whole tree or see orphaned FFmpeg children exit, so crash scenarios skip.
+// crashTests is disabled because the crash harness requires Unix process groups.
 const crashTests = false
 
 func ownGroup(*exec.Cmd) {}

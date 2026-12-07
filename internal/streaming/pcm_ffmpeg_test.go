@@ -8,11 +8,10 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"strconv"
 	"testing"
 
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
-	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 // Golden tests against a real FFmpeg. Their names match the 'FFmpeg|MPEGTS'
@@ -30,6 +29,10 @@ func requireFFmpegTools(t *testing.T) (ffmpegPath, ffprobePath string) {
 		t.Skip("ffmpeg or ffprobe not available")
 	}
 	return ffmpegPath, ffprobePath
+}
+
+func pcmInputArgs() []string {
+	return []string{"-f", "s16le", "-ar", strconv.Itoa(pcmts.SampleRate), "-ac", "2", "-i", "pipe:0"}
 }
 
 // runTool runs a tool on stdin and returns its stdout. Unless allowStderr is
@@ -113,7 +116,7 @@ func TestPCMEncoderSamplesMatchFFmpegS302M(t *testing.T) {
 	pcm := testPCM(350*pcmts.BlockFrames + 100)
 	// FFmpeg logs warnings for this pipeline, so stderr is allowed.
 	ffmpegTS := runTool(t, true, pcm, ffmpegPath,
-		append(ffmpeg.BaseInputArgs(), "-c:a", "s302m", "-strict", "-2", "-f", "mpegts", "pipe:1")...)
+		append(pcmInputArgs(), "-c:a", "s302m", "-strict", "-2", "-f", "mpegts", "pipe:1")...)
 	ourTS := pcmts.NewMuxer().AppendBlock(nil, pcm)
 
 	// Both streams go through FFmpeg's own demuxer, not a parser of ours.
@@ -173,8 +176,7 @@ func TestOpusQualityWithFFmpeg(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		args := append(ffmpeg.BaseInputArgs(), "-v", "error", "-c:a")
-		args = append(args, types.BuildCodecArgs(types.CodecOpus, kbit)...)
+		args := append(pcmInputArgs(), "-v", "error", "-c:a", "libopus", "-b:a", strconv.Itoa(kbit)+"k", "-frame_duration", "10")
 		ref := runTool(t, false, pcm, ff, append(args, "-f", "mpegts", "pipe:1")...)
 		read := func(ts []byte, codec, format string) []byte {
 			return runTool(t, false, ts, ff, "-v", "error", "-f", "mpegts", "-i", "pipe:0", "-map", "0:a", "-c:a", codec, "-f", format, "pipe:1")

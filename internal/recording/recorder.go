@@ -25,11 +25,10 @@ const recorderCloseTimeout = 10 * time.Second
 // (preparing a file, starting its encoder, finalizing) runs in helpers that
 // report back to the loop. Status and Config read snapshots the loop publishes.
 type GenericRecorder struct {
-	id         string
-	ffmpegPath string
-	spoolDir   string
-	outbox     *outbox
-	events     eventWriter
+	id       string
+	spoolDir string
+	outbox   *outbox
+	events   eventWriter
 
 	inbox     chan func()   // Work for the loop, run in order.
 	quit      chan struct{} // Closed by close.
@@ -52,7 +51,6 @@ type GenericRecorder struct {
 // GenericRecorderConfig holds the parameters for creating a GenericRecorder.
 type GenericRecorderConfig struct {
 	Recorder           *types.Recorder
-	FFmpegPath         string
 	SpoolDir           string
 	MaxDurationMinutes int
 	EventLogger        *eventlog.Logger
@@ -63,14 +61,13 @@ type GenericRecorderConfig struct {
 func NewGenericRecorder(cfg GenericRecorderConfig) *GenericRecorder {
 	recorder := *cfg.Recorder
 	r := &GenericRecorder{
-		id:         cfg.Recorder.ID,
-		ffmpegPath: cfg.FFmpegPath,
-		spoolDir:   cfg.SpoolDir,
-		outbox:     cfg.Outbox,
-		events:     eventWriter{logger: cfg.EventLogger},
-		inbox:      make(chan func()),
-		quit:       make(chan struct{}),
-		exited:     make(chan struct{}),
+		id:       cfg.Recorder.ID,
+		spoolDir: cfg.SpoolDir,
+		outbox:   cfg.Outbox,
+		events:   eventWriter{logger: cfg.EventLogger},
+		inbox:    make(chan func()),
+		quit:     make(chan struct{}),
+		exited:   make(chan struct{}),
 		run: run{
 			cfg:           recorder,
 			maxMinutes:    cfg.MaxDurationMinutes,

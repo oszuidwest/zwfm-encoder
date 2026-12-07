@@ -18,8 +18,8 @@ func TestRecordersReserveDifferentFilesBeforeEncoding(t *testing.T) {
 	cfg := localOnDemandRecorder(t, "same-name")
 	second := *cfg
 	second.ID = "second"
-	a := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
-	b := newTestRecorder(t, GenericRecorderConfig{Recorder: &second, FFmpegPath: os.Args[0]})
+	a := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+	b := newTestRecorder(t, GenericRecorderConfig{Recorder: &second})
 	files := make([]string, 2)
 	for i, r := range []*GenericRecorder{a, b} {
 		t.Cleanup(func() { r.Stop() })
@@ -50,7 +50,7 @@ func TestReservationCollisionKeepsConcurrentForeignFile(t *testing.T) {
 				}
 			}
 			cfg := localOnDemandRecorder(t, "collision")
-			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 			originalReserve := reserveRecordingFile
 			var foreign string
 			target := filepath.Join(t.TempDir(), "outside.ts")
@@ -92,7 +92,7 @@ func TestReservationCollisionKeepsConcurrentForeignFile(t *testing.T) {
 
 func TestReservationErrorDoesNotLaunchEncoder(t *testing.T) {
 	cfg := localOnDemandRecorder(t, "permission-error")
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	originalReserve := reserveRecordingFile
 	var calls atomic.Int32
 	reserveRecordingFile = func(path string) (*os.File, error) {
@@ -130,10 +130,11 @@ func TestReleaseReportsDisappearedOutput(t *testing.T) {
 
 func TestFailedEncoderStartReleasesReservation(t *testing.T) {
 	cfg := localOnDemandRecorder(t, "failed-start")
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: filepath.Join(t.TempDir(), "missing-ffmpeg")})
+	t.Setenv(fakeEncoderFailStartEnv, "1")
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	startSettled(t, r) // Returns after the failed-start cleanup.
 	if r.Status().State != types.ProcessError {
-		t.Fatalf("missing FFmpeg did not fail the start: %+v", r.Status())
+		t.Fatalf("a failing encoder did not fail the start: %+v", r.Status())
 	}
 	if entries, err := os.ReadDir(cfg.LocalPath); err != nil || len(entries) != 0 {
 		t.Fatalf("failed startup left reserved files: %v, %v", entries, err)

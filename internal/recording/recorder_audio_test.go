@@ -1,7 +1,6 @@
 package recording
 
 import (
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -89,9 +88,9 @@ func TestWriteAudioNoopWhenNotRecording(t *testing.T) {
 }
 
 func TestCaptureRecordingFlagFollowsLifecycle(t *testing.T) {
-	t.Setenv(fakeFFmpegFailWriteEnv, "1")
+	t.Setenv(fakeEncoderFailWriteEnv, "1")
 	r := newTestRecorder(t, GenericRecorderConfig{
-		Recorder: localOnDemandRecorder(t, "capture-state"), FFmpegPath: os.Args[0], SpoolDir: t.TempDir(),
+		Recorder: localOnDemandRecorder(t, "capture-state"), SpoolDir: t.TempDir(),
 	})
 	t.Cleanup(func() { r.Stop() })
 	for range 2 {
@@ -114,7 +113,7 @@ func TestCaptureRecordingFlagFollowsLifecycle(t *testing.T) {
 
 func TestManagerWriteAudioSharesOneCopyAcrossRecorders(t *testing.T) {
 	t.Parallel()
-	m, err := NewManager("", t.TempDir(), 60, nil)
+	m, err := NewManager(t.TempDir(), 60, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

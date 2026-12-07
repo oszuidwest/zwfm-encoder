@@ -6,19 +6,16 @@ import (
 	"log"
 	"log/slog"
 	"net"
-	"os"
-	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc/proctest"
 	"github.com/oszuidwest/zwfm-encoder/internal/streaming"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -41,7 +38,7 @@ func TestStopCancelsDelayedProductionConsumerStarts(t *testing.T) {
 			t.Cleanup(e.alertOrchestrator.Close)
 			e.state, e.sourceRunID = types.StateRunning, 1
 			e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
-			e.streamManager = streaming.NewManager(nonexistentFFmpeg)
+			e.streamManager = failingStreams()
 			e.config.Streaming.Streams = []types.Stream{
 				{ID: "disabled", Host: "localhost", Port: 9000, Codec: types.CodecMP3},
 				{ID: "enabled", Enabled: true, Host: "localhost", Port: 9001, Codec: types.CodecMP3},
@@ -241,9 +238,6 @@ func (h *delayedStartLog) Handle(ctx context.Context, record slog.Record) error 
 // settings, or with the next source run while the input is being reopened.
 func TestSavedStreamFollowsSettings(t *testing.T) {
 	// Keep this test serial: one case swaps the package-wide default logger.
-	if runtime.GOOS == "windows" {
-		t.Skip("the FFmpeg stand-in is a shell script")
-	}
 	for _, tc := range []struct {
 		name                            string
 		enabled, outage, backDuringStop bool
@@ -257,12 +251,8 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSourceLifecycleTestEncoder(t)
 			t.Cleanup(e.alertOrchestrator.Close)
-			// Each start appends its PID and arguments to ffmpeg.args.
-			ffmpeg := filepath.Join(t.TempDir(), "ffmpeg")
-			if err := os.WriteFile(ffmpeg, []byte("#!/bin/sh\necho \"$$ $@\" >> \"$0.args\"\nexec sleep 60\n"), 0o700); err != nil { //nolint:gosec // Executable test stand-in.
-				t.Fatal(err)
-			}
-			e.streamManager = streaming.NewManager(ffmpeg)
+			runs := &encoderRuns{}
+			e.streamManager = streaming.NewManagerWith(runs.start)
 			port := acceptingSRTServer(t)
 			stream := types.Stream{ID: "s1", Enabled: true, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3, Bitrate: 192}
 			unsaved := types.Stream{ID: "s2", Enabled: true, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3, Bitrate: 128}
@@ -278,8 +268,8 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			savedProcess := fakeFFmpegProcess(t, ffmpeg, "-b:a 192k")
-			unsavedProcess := fakeFFmpegProcess(t, ffmpeg, "-b:a 128k")
+			savedProcess := runs.latest(t, 192)
+			unsavedProcess := runs.latest(t, 128)
 
 			if tc.outage {
 				// Run 1 failed; runSourceLoop backs off in StateStarting.
@@ -329,11 +319,11 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 				if status, exists := e.streamManager.Statuses()["s1"]; exists {
 					t.Fatalf("disabled stream still has a process in state %q", status.State)
 				}
-			} else if err := fakeFFmpegProcess(t, ffmpeg, "-b:a 256k").Signal(syscall.Signal(0)); err != nil {
-				t.Fatalf("the edited stream lost its FFmpeg process: %v", err)
+			} else if runs.latest(t, 256).Ended() {
+				t.Fatal("the edited stream lost its encoder")
 			}
-			if err := unsavedProcess.Signal(syscall.Signal(0)); err != nil {
-				t.Fatalf("the unsaved stream lost its FFmpeg process: %v", err)
+			if unsavedProcess.Ended() {
+				t.Fatal("the unsaved stream lost its encoder")
 			}
 		})
 	}
@@ -392,35 +382,43 @@ func restartWhileRunPublishes(t *testing.T, e *Encoder, streamID string, publish
 
 // assertExited fails unless the saved stream's old process is gone; Stop waits
 // for it, so it must be gone once RestartStream returns.
-func assertExited(t *testing.T, process *os.Process) {
+func assertExited(t *testing.T, run *proctest.Fake) {
 	t.Helper()
-	if err := process.Signal(syscall.Signal(0)); err == nil {
-		t.Fatal("the saved stream's old FFmpeg process still answers signal 0")
+	select {
+	case <-run.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("the saved stream's old encoder still runs")
 	}
 }
 
-// fakeFFmpegProcess waits until the FFmpeg stand-in at path logs a start with
-// marker in its arguments, and returns the process of the latest such start.
-func fakeFFmpegProcess(t *testing.T, path, marker string) *os.Process {
+type encoderRuns struct {
+	mu   sync.Mutex
+	runs map[int][]*proctest.Fake
+}
+
+func (r *encoderRuns) start(ctx context.Context, stream *types.Stream) (proc.Process, error) {
+	run := proctest.Start(ctx, proctest.Behavior{IgnoreStdinEnd: true})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.runs == nil {
+		r.runs = map[int][]*proctest.Fake{}
+	}
+	r.runs[stream.Bitrate] = append(r.runs[stream.Bitrate], run)
+	return run, nil
+}
+
+func (r *encoderRuns) latest(t *testing.T, kbit int) *proctest.Fake {
 	t.Helper()
 	deadline := time.Now().Add(types.StreamRestartDelay + 3*time.Second)
 	for {
-		args, _ := os.ReadFile(path + ".args") //nolint:gosec // Test temp dir.
-		pid := 0
-		for line := range strings.Lines(string(args)) {
-			if strings.Contains(line, marker) {
-				pid, _ = strconv.Atoi(strings.Fields(line)[0])
-			}
-		}
-		if pid != 0 {
-			process, err := os.FindProcess(pid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return process
+		r.mu.Lock()
+		runs := r.runs[kbit]
+		r.mu.Unlock()
+		if len(runs) > 0 {
+			return runs[len(runs)-1]
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("FFmpeg starts = %q, want one with %s", args, marker)
+			t.Fatalf("no encoder started at %d kbit/s", kbit)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -432,14 +430,14 @@ func TestStreamThatFailsToStartIsRetried(t *testing.T) {
 			config:        config.New(""),
 			state:         types.StateRunning,
 			stopChan:      make(chan struct{}),
-			streamManager: streaming.NewManager(nonexistentFFmpeg),
+			streamManager: failingStreams(),
 		}
 		defer close(e.stopChan)
 		e.config.Streaming.Streams = []types.Stream{{ID: "s1", Enabled: true, Host: "localhost", Port: 9000, Codec: types.CodecMP3}}
 		var lastEvent string
 		e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _ int) { lastEvent = event }, nil)
 		if err := e.StartStream("s1"); err == nil {
-			t.Fatal("StartStream succeeded without FFmpeg")
+			t.Fatal("StartStream succeeded without an encoder")
 		}
 		synctest.Wait()
 		if lastEvent != "stream_retry" {
