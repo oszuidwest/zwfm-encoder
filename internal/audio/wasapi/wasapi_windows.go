@@ -17,6 +17,9 @@ const (
 	// event may never fire again.
 	packetWait      = 500 * time.Millisecond
 	maxDrainPackets = 10
+
+	// DefaultDevice selects the console role's default capture endpoint at open time.
+	DefaultDevice = "default"
 )
 
 // Open starts shared-mode capture from an endpoint ID or [DefaultDevice].
@@ -183,10 +186,6 @@ func Devices() ([]capture.Device, error) {
 		return nil, err
 	}
 	defer enumerator.release()
-	return listEndpoints(enumerator)
-}
-
-func listEndpoints(enumerator *comObject) ([]capture.Device, error) {
 	collection, err := enumCaptureEndpoints(enumerator)
 	if err != nil {
 		return nil, err

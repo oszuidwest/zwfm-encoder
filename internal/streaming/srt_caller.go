@@ -80,7 +80,7 @@ func startSRTCaller(
 	endpoint := stream.Endpoint()
 	sinks := make(chan io.Writer, 1)
 	c.dialing.Go(func() { c.connect(endpoint, dial, sinks) })
-	go c.run(endpoint, sinks, stream.Codec.MPEGTS())
+	go c.run(endpoint, sinks, stream.Codec != types.CodecMP3)
 	return c, nil
 }
 

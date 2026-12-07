@@ -286,13 +286,15 @@ func eventClosesIncident(open *historicalIncident, event groupedEvent) bool {
 		return event.view.Message != StreamEndedNormallyMessage
 	}
 	// Listener starts resolve incidents even without a StreamStable event.
-	return event.view.Type == StreamStarted && isListenerStreamEvent(event)
+	return isListenerStreamStart(event)
 }
 
 func isStoppedEnd(details map[string]any) bool {
 	return detailString(details, "reason") == endReasonStopped
 }
 
+// isRemovedStreamIncident reports whether a stream incident's stream ID is no
+// longer configured. Other incidents have no stream ID and never match.
 func isRemovedStreamIncident(incident *historicalIncident, streamExists func(string) bool) bool {
 	streamID := incident.first.view.StreamID
 	return streamExists != nil && streamID != "" && !streamExists(streamID)
@@ -576,11 +578,7 @@ func incidentTitle(t EventType) string {
 }
 
 func isListenerStreamStart(event groupedEvent) bool {
-	return event.view.Type == StreamStarted && isListenerStreamEvent(event)
-}
-
-func isListenerStreamEvent(event groupedEvent) bool {
-	return detailString(event.details, "mode") == "listener"
+	return event.view.Type == StreamStarted && detailString(event.details, "mode") == "listener"
 }
 
 func activityTitle(event groupedEvent) string {

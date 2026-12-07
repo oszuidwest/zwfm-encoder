@@ -109,13 +109,6 @@ func TestValidateBitrate(t *testing.T) {
 		})
 	}
 }
-func TestCodecMPEGTS(t *testing.T) {
-	for codec, want := range map[Codec]bool{CodecMP3: false, CodecOpus: true, CodecPCM: true} {
-		if got := codec.MPEGTS(); got != want {
-			t.Errorf("%s.MPEGTS() = %t, want %t", codec, got, want)
-		}
-	}
-}
 func TestStreamValidateModeAware(t *testing.T) {
 	tests := []streamValidateCase{
 		streamCase("legacy caller with empty password remains valid", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3}),

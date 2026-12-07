@@ -210,11 +210,6 @@ var codecPresets = map[Codec]codecPreset{
 	CodecPCM:  {fileExt: "ts", contentType: "audio/mp2t"},
 }
 
-// MPEGTS reports whether the codec's output is an MPEG transport stream.
-func (c Codec) MPEGTS() bool {
-	return c != CodecMP3
-}
-
 // FileExtension returns the recording file extension (without dot) for this codec.
 func (c Codec) FileExtension() string {
 	if preset, ok := codecPresets[c]; ok {

@@ -93,7 +93,7 @@ const (
 type Event struct {
 	Timestamp time.Time `json:"ts"` // RFC3339
 	Type      EventType `json:"type"`
-	Run       string    `json:"run,omitempty"` // Run identifies the logger instance that wrote the event.
+	Run       string    `json:"run,omitempty"` // differs per encoder process
 	StreamID  string    `json:"stream_id,omitempty"`
 	Message   string    `json:"msg,omitempty"`
 	Details   any       `json:"details,omitempty"`

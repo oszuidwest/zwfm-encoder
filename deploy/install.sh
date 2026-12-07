@@ -316,7 +316,6 @@ mkdir -p "$CONFIG_DIR"
 chown encoder:encoder "$CONFIG_DIR"
 chmod 700 "$CONFIG_DIR"
 
-
 # Handle configuration based on update vs fresh install
 if [ "$KEEP_CONFIG" == "y" ]; then
   echo -e "${GREEN}✓ Keeping existing configuration${NC}"
