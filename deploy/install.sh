@@ -268,14 +268,10 @@ echo -e "${GREEN}✓ Version: ${LATEST_RELEASE}${NC}"
 # Download encoder binary
 ENCODER_ASSET_INFO=$(printf '%s' "$RELEASE_JSON" | jq -r \
   --arg versioned "encoder-${LATEST_RELEASE}-linux-arm64" '
-    def asset_rank:
-      if .name == $versioned then 0
-      elif (.name | test("^encoder-.+-linux-arm64$")) then 1
-      else 99
-      end;
-
-    (.assets // [] | map(select(asset_rank < 99)) | sort_by(asset_rank) | .[0] // empty) as $asset
-    | if $asset == "" then empty else [$asset.name, $asset.browser_download_url] | @tsv end
+    (.assets // []) as $assets
+    | first($assets[] | select(.name == $versioned))
+      // first($assets[] | select(.name | test("^encoder-.+-linux-arm64$")))
+    | [.name, .browser_download_url] | @tsv
   ')
 if [ -z "$ENCODER_ASSET_INFO" ]; then
   AVAILABLE_ASSETS=$(printf '%s' "$RELEASE_JSON" | jq -r '(.assets // []) | map(.name) | join(", ")')

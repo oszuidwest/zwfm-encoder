@@ -223,7 +223,7 @@ func (s *groupingState) process(event groupedEvent) {
 		if target := audioIncidentForDump(
 			s.closed[s.runStart:],
 			detailString(event.details, "trigger"),
-			detailInt64(event.details, "incident_id"),
+			key.incidentID,
 		); target != nil {
 			target.dump = true
 			target.add(event)
@@ -236,7 +236,7 @@ func (s *groupingState) process(event groupedEvent) {
 	}
 
 	if incident == nil {
-		incident = newHistoricalIncident(event, key.source)
+		incident = newHistoricalIncident(event, key)
 		s.openByKey[key] = incident
 	}
 	incident.add(event)
@@ -298,11 +298,11 @@ func consumedEventIDs(eventCount int, groups ...[]*historicalIncident) []bool {
 	return consumed
 }
 
-func newHistoricalIncident(event groupedEvent, key string) *historicalIncident {
+func newHistoricalIncident(event groupedEvent, key incidentGroupKey) *historicalIncident {
 	startTs := eventTimeValue(event.view.Timestamp)
 	return &historicalIncident{
-		key:        key,
-		incidentID: detailInt64(event.details, "incident_id"),
+		key:        key.source,
+		incidentID: key.incidentID,
 		closeType:  eventCloses[event.view.Type],
 		firstType:  event.view.Type,
 		first:      event,
