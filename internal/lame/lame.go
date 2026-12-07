@@ -135,33 +135,27 @@ func (e *Encoder) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
 	if e.gfp == 0 {
 		return dst, errors.New("lame encoder closed")
 	}
-	dst, err := e.encode(dst, pcm)
-	if err != nil || !end {
-		return dst, err
+	if frames := len(pcm) / frameBytes; frames > 0 {
+		e.samples = grow(e.samples, frames*channels)
+		for i := range e.samples {
+			e.samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:])) //nolint:gosec // G115: s16le samples
+		}
+		e.out = grow(e.out, frames*5/4+7200)                                                         // The lame.h size estimate uses samples per channel.
+		n := e.l.encodeInterleave(e.gfp, &e.samples[0], int32(frames), &e.out[0], int32(len(e.out))) //nolint:gosec // G115: LAME takes C int lengths.
+		if n < 0 {
+			return dst, fmt.Errorf("lame_encode_buffer_interleaved failed: %d", n)
+		}
+		dst = append(dst, e.out[:n]...)
 	}
-	e.out = grow(e.out, 7200)                                 // Minimum flush buffer size recommended by lame.h.
-	n := e.l.encodeFlush(e.gfp, &e.out[0], int32(len(e.out))) //nolint:gosec // G115: buffer fits int32
-	if n < 0 {
-		return dst, fmt.Errorf("lame_encode_flush failed: %d", n)
+	if end {
+		e.out = grow(e.out, 7200)                                 // Minimum flush buffer size recommended by lame.h.
+		n := e.l.encodeFlush(e.gfp, &e.out[0], int32(len(e.out))) //nolint:gosec // G115: buffer fits int32
+		if n < 0 {
+			return dst, fmt.Errorf("lame_encode_flush failed: %d", n)
+		}
+		dst = append(dst, e.out[:n]...)
 	}
-	return append(dst, e.out[:n]...), nil
-}
-
-func (e *Encoder) encode(dst, pcm []byte) ([]byte, error) {
-	frames := len(pcm) / frameBytes
-	if frames == 0 {
-		return dst, nil
-	}
-	e.samples = grow(e.samples, frames*channels)
-	for i := range e.samples {
-		e.samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:])) //nolint:gosec // G115: s16le samples
-	}
-	e.out = grow(e.out, frames*5/4+7200)                                                         // The lame.h size estimate uses samples per channel.
-	n := e.l.encodeInterleave(e.gfp, &e.samples[0], int32(frames), &e.out[0], int32(len(e.out))) //nolint:gosec // G115: LAME takes C int lengths.
-	if n < 0 {
-		return dst, fmt.Errorf("lame_encode_buffer_interleaved failed: %d", n)
-	}
-	return append(dst, e.out[:n]...), nil
+	return dst, nil
 }
 
 // Close releases the encoder without flushing it and may be called repeatedly.

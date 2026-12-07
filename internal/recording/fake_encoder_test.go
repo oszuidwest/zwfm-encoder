@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -125,20 +126,14 @@ func startFakeEncoder(file *os.File) (*fakeEncoder, error) {
 func (f *fakeEncoder) run() error {
 	if f.stream {
 		_, err := io.Copy(io.NewOffsetWriter(f.file, 0), dropZeros{f.stdinR})
-		if f.ctx.Err() != nil {
-			return context.Cause(f.ctx)
-		}
-		return err
+		return cmp.Or(context.Cause(f.ctx), err)
 	}
 	r := io.Reader(f.stdinR)
 	if f.limit >= 0 {
 		r = io.LimitReader(r, f.limit)
 	}
 	data, err := io.ReadAll(r)
-	if f.ctx.Err() != nil {
-		return context.Cause(f.ctx)
-	}
-	if err != nil {
+	if err := cmp.Or(context.Cause(f.ctx), err); err != nil {
 		return err
 	}
 	if len(data) == 0 && f.emptyHeader {

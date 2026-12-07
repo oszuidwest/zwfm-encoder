@@ -3,6 +3,7 @@ package lame_test
 import (
 	"encoding/binary"
 	"math"
+	"sync"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/lame"
@@ -69,20 +70,18 @@ func TestEncoderAfterCloseFails(t *testing.T) {
 func TestEncodersRunConcurrently(t *testing.T) {
 	lametest.Require(t)
 	pcm := sine(sampleRate / 10)
-	done := make(chan error)
+	var wg sync.WaitGroup
 	for range 8 {
-		go func() {
+		wg.Go(func() {
 			enc, err := lame.NewEncoder(192)
 			if err == nil {
 				_, err = enc.AppendPCM(nil, pcm, true)
 				_ = enc.Close()
 			}
-			done <- err
-		}()
+			if err != nil {
+				t.Error(err)
+			}
+		})
 	}
-	for range 8 {
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-	}
+	wg.Wait()
 }

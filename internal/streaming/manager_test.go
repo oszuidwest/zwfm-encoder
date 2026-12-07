@@ -448,14 +448,9 @@ func TestWriteAudioFanOutAllocationContract(t *testing.T) {
 
 func TestCallerKeepsRetryingPastOldLimit(t *testing.T) {
 	var phase atomic.Int32
+	starts := [...]StartEncoderFunc{fakeStart(exitsAtOnce), failingStart, fakeStart(longRunning)}
 	start := func(ctx context.Context, stream *types.Stream) (proc.Process, error) {
-		switch phase.Load() {
-		case 0:
-			return fakeStart(exitsAtOnce)(ctx, stream)
-		case 1:
-			return failingStart(ctx, stream)
-		}
-		return fakeStart(longRunning)(ctx, stream)
+		return starts[phase.Load()](ctx, stream)
 	}
 	stream := validStream()
 	m, _ := startStreamWith(t, start, stream)
