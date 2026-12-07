@@ -159,8 +159,8 @@ func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 }
 
 func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
+	port := testnet.FreeUDPPort(t) // Before t.Parallel, so no FFmpeg forked by a sibling inherits the probe.
 	t.Parallel()
-	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
 	m, events := startPCMStream(t, stream)
 	feedAudio(t, m)
