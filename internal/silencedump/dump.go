@@ -357,7 +357,7 @@ func (c *Capturer) resetLocked() {
 // writeReplacing writes a new file and renames it over path, which replaces a
 // symlink there instead of following it.
 func writeReplacing(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".dump-*")
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.mp3") // retention also matches a leftover
 	if err != nil {
 		return err
 	}

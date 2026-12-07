@@ -33,8 +33,10 @@ func MP3Frames(t testing.TB, data []byte) []int {
 		if rate != 1 || index == 0 || int(index) >= len(kbits) {
 			t.Fatalf("frame at byte %d: bitrate index %d, sample rate index %d", off, index, rate)
 		}
+		if off += 144*kbits[index]*1000/48000 + padding; off > len(data) {
+			t.Fatalf("frame %d is cut off at byte %d", len(got), len(data))
+		}
 		got = append(got, kbits[index])
-		off += 144*kbits[index]*1000/48000 + padding
 	}
 	return got
 }
