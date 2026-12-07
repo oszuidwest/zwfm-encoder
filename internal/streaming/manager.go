@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
@@ -53,9 +53,12 @@ type EventCallback func(
 	err string, retryCount int,
 )
 
+// StartEncoderFunc starts a stream encoder with readable stdout and a lifetime bounded by ctx.
+type StartEncoderFunc func(ctx context.Context, stream *types.Stream) (proc.Process, error)
+
 // Manager orchestrates multiple streams.
 type Manager struct {
-	ffmpegPath    string
+	startEncoder  StartEncoderFunc
 	streams       map[string]*Stream
 	mu            sync.RWMutex // Protects streams map
 	onEvent       EventCallback
@@ -65,7 +68,7 @@ type Manager struct {
 // Stream represents a managed SRT stream to a server.
 type Stream struct {
 	cancel     context.CancelCauseFunc // Stop owns cancellation, including a not-yet-published process.
-	result     ffmpeg.Process
+	result     proc.Process
 	state      types.ProcessState
 	mode       types.StreamMode // snapshot of the launch-time mode, already defaulted via ModeOrDefault
 	lastError  string
@@ -84,7 +87,7 @@ type Stream struct {
 }
 
 type encoderRun struct {
-	result     ffmpeg.Process
+	result     proc.Process
 	audioCh    chan []byte
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
@@ -112,12 +115,16 @@ func (r *encoderRun) closeAudioCh() {
 	})
 }
 
-// NewManager creates a Manager with the given FFmpeg path.
-func NewManager(ffmpegPath string) *Manager {
-	return &Manager{
-		ffmpegPath: ffmpegPath,
-		streams:    make(map[string]*Stream),
-	}
+// NewManager creates a Manager that encodes in process.
+func NewManager() *Manager {
+	return NewManagerWith(func(ctx context.Context, stream *types.Stream) (proc.Process, error) {
+		return proc.AsProcess(pcmts.StartEncoder(ctx, nil, stream.Codec, stream.Bitrate))
+	})
+}
+
+// NewManagerWith creates a Manager that calls start for each encoder run.
+func NewManagerWith(start StartEncoderFunc) *Manager {
+	return &Manager{startEncoder: start, streams: make(map[string]*Stream)}
 }
 
 // SetEventCallback configures the event handler and stream name resolver.
@@ -182,7 +189,7 @@ func (m *Manager) runWriter(streamID string, s *Stream) {
 		}
 
 		// ErrStdinClosed is expected during shutdown - not a real error
-		if errors.Is(err, ffmpeg.ErrStdinClosed) {
+		if errors.Is(err, proc.ErrStdinClosed) {
 			return
 		}
 
@@ -234,7 +241,7 @@ func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bo
 		return nil, err
 	}
 	// Stop may cancel the claim while old resources are released. The caller
-	// exec then refuses to start, and the listener binds only while it owns
+	// encoder then refuses to start, and the listener binds only while it owns
 	// the claim.
 	var started *Stream
 	if stream.ModeOrDefault() == types.StreamModeListener {
@@ -243,7 +250,7 @@ func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bo
 		started, err = m.startCaller(ctx, stream, placeholder)
 	}
 	if err != nil && errors.Is(context.Cause(ctx), errStoppedByUser) {
-		// Stop removed the claim mid-startup; as after a successful exec, that
+		// Stop removed the claim mid-startup; as after a successful start, that
 		// is not a failure.
 		return nil, nil
 	}
@@ -317,7 +324,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 
 	slog.Info("starting stream", "stream_id", stream.ID, "host", stream.Host, "port", stream.Port, "codec", stream.Codec)
 
-	result, err := m.startCallerProcess(ctx, stream)
+	result, err := proc.AsProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), m.startEncoder))
 	if err != nil {
 		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
@@ -337,7 +344,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	m.mu.Lock()
 	if m.streams[stream.ID] != placeholder {
 		// Placeholder was removed by Stop/Remove during startup.
-		// Kill the process we just spawned and bail out.
+		// Stop the encoder we just started and bail out.
 		m.mu.Unlock()
 		result.Cancel(errStoppedByUser)
 		result.CloseStdin()
@@ -383,19 +390,6 @@ func (m *Manager) keepFailedStart(streamID string, placeholder *Stream, err erro
 	}
 	m.emitEventWithMode(streamID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0)
 	return placeholder, err
-}
-
-func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (ffmpeg.Process, error) {
-	return ffmpeg.AsProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), func(ctx context.Context) (ffmpeg.Process, error) {
-		return m.startEncoder(ctx, stream)
-	}))
-}
-
-func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (ffmpeg.Process, error) {
-	if stream.Codec.EncodesInProcess() {
-		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil, stream.Codec, stream.Bitrate))
-	}
-	return ffmpeg.AsProcess(ffmpeg.StartProcessWithStdoutContext(ctx, m.ffmpegPath, BuildPipeArgs(stream)))
 }
 
 func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
@@ -476,10 +470,6 @@ func (m *Manager) startListenerEncoderRun(
 		_ = result.Wait()
 		return fmt.Errorf("listener encoder stdout pipe unavailable")
 	}
-	// Killing a launcher such as a Chocolatey shim leaves FFmpeg running with
-	// the pipes; stdin EOF ends it.
-	context.AfterFunc(result.Context(), result.CloseStdin)
-
 	run := &encoderRun{
 		result:     result,
 		audioCh:    make(chan []byte, audioBufferSize),
@@ -507,7 +497,7 @@ func (m *Manager) runListenerWriter(streamID string, run *encoderRun) {
 		if err == nil {
 			continue
 		}
-		if errors.Is(err, ffmpeg.ErrStdinClosed) {
+		if errors.Is(err, proc.ErrStdinClosed) {
 			return
 		}
 		slog.Warn("listener encoder stdin write failed", "stream_id", streamID, "error", err)
@@ -630,7 +620,7 @@ func (m *Manager) Stop(streamID string) error {
 		stream.cancel(errStoppedByUser)
 	}
 
-	// Cancel before removal: startup may own a listener or be about to exec.
+	// Cancel before removal: startup may own a listener or be about to start the encoder.
 	if stream.state == types.ProcessStarting {
 		delete(m.streams, streamID)
 		m.mu.Unlock()
@@ -679,7 +669,7 @@ func (m *Manager) Stop(streamID string) error {
 	// Stop's cancel above already canceled the run; this keeps the cause explicit.
 	result.Cancel(errStoppedByUser)
 	// The run must end before writerWg.Wait: that unblocks a writer stuck in WriteStdin.
-	_ = ffmpeg.WaitEscalating(result, 5*time.Second, 2*time.Second,
+	_ = proc.WaitEscalating(result, 5*time.Second, 2*time.Second,
 		func() { slog.Warn("stream did not stop in time, sending signal", "stream_id", streamID) },
 		func() { slog.Error("stream force killed", "stream_id", streamID) })
 	stream.writerWg.Wait()
@@ -911,14 +901,9 @@ func classifyStreamExit(
 	return streamExitNormalStop
 }
 
-func resolveExitError(result ffmpeg.Process, err error) string {
+func resolveExitError(err error) string {
 	if err == nil {
 		return ""
-	}
-	if result != nil {
-		if errMsg := util.ExtractLastError(result.Stderr()); errMsg != "" {
-			return errMsg
-		}
 	}
 	return err.Error()
 }
@@ -932,7 +917,7 @@ func (m *Manager) handleStreamExit(
 ) bool {
 	class := classifyStreamExit(owned.mode, err, cause)
 	failed := class == streamExitFailure && err != nil
-	errMsg := resolveExitError(owned.result, err)
+	errMsg := resolveExitError(err)
 
 	m.mu.Lock()
 	if !m.ownsLocked(streamID, owned) {
@@ -1105,7 +1090,7 @@ monitor:
 			return
 		}
 
-		errMsg := cmp.Or(resolveExitError(run.result, err), "listener encoder exited")
+		errMsg := cmp.Or(resolveExitError(err), "listener encoder exited")
 		m.recordListenerEncoderFailure(streamID, stream, backoff, errMsg, runDuration)
 
 		for {

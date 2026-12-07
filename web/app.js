@@ -463,7 +463,7 @@ document.addEventListener('alpine:init', () => {
 
         version: { current: '', latest: '', update_available: false, commit: '', build_time: '' },
 
-        ffmpegAvailable: true, // Assume available until we get status
+        mp3Available: true, // Assume available until we get status
         recordingAvailable: true, // Assume available until we get status
 
         // Notification test state (unified object for all test types)
@@ -795,7 +795,7 @@ document.addEventListener('alpine:init', () => {
 
         // Runtime updates arrive here; loadConfig() owns saved configuration.
         handleStatus(msg) {
-            this.ffmpegAvailable = msg.ffmpeg_available ?? true;
+            this.mp3Available = msg.mp3_available ?? true;
             this.recordingAvailable = msg.recording_available ?? true;
 
             this.encoder.state = msg.encoder.state;

@@ -19,15 +19,13 @@ import (
 
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
-	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// inProcessRecorder has no FFmpeg, so only the in-process encoder can write.
 func inProcessRecorder(t *testing.T, id string, codec types.Codec, mode types.RecordingMode) *GenericRecorder {
 	t.Helper()
 	cfg := localOnDemandRecorder(t, id)
 	cfg.Codec, cfg.RecordingMode = codec, mode
-	return newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: filepath.Join(t.TempDir(), "no-ffmpeg")})
+	return newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 }
 
 func testPCM(frames int, seed uint32) []byte {
@@ -376,7 +374,7 @@ func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 		{"interrupted", snapshot, blocks},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		cmd := util.CommandContext(ctx, ffmpegPath, "-nostdin", "-v", "error", "-i", tc.path,
+		cmd := exec.CommandContext(ctx, ffmpegPath, "-nostdin", "-v", "error", "-i", tc.path, //nolint:gosec // G204: FFmpeg from PATH, test arguments.
 			"-map", "0:a", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1")
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

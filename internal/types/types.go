@@ -198,25 +198,17 @@ func (s *Stream) Endpoint() string {
 	return net.JoinHostPort(host, strconv.Itoa(s.Port))
 }
 
-// codecPreset defines a codec's container and, for FFmpeg codecs, its encoder.
 type codecPreset struct {
-	encoder        string
 	format         string
 	fileExt        string
 	contentType    string
-	defaultBitrate int // kbit/s; 0 omits -b:a
-	extraArgs      []string
+	defaultBitrate int // kbit/s
 }
 
 var codecPresets = map[Codec]codecPreset{
-	CodecMP3:  {encoder: "libmp3lame", format: "mp3", fileExt: "mp3", contentType: "audio/mpeg", defaultBitrate: 320},
-	CodecOpus: {encoder: "libopus", format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", defaultBitrate: 128, extraArgs: []string{"-frame_duration", "10"}},
+	CodecMP3:  {format: "mp3", fileExt: "mp3", contentType: "audio/mpeg", defaultBitrate: 320},
+	CodecOpus: {format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", defaultBitrate: 128},
 	CodecPCM:  {format: "mpegts", fileExt: "ts", contentType: "audio/mp2t"},
-}
-
-// EncodesInProcess reports whether this codec streams and records without FFmpeg.
-func (c Codec) EncodesInProcess() bool {
-	return c == CodecPCM || c == CodecOpus
 }
 
 // Format returns the output format for this codec.
@@ -252,25 +244,6 @@ func (c Codec) DefaultBitrate() int {
 	return codecPresets[c].defaultBitrate
 }
 
-// BuildCodecArgs returns FFmpeg encoder arguments for MP3 or Opus at the given bitrate.
-// A bitrate of 0 uses the codec's default settings.
-func BuildCodecArgs(codec Codec, bitrate int) []string {
-	preset := codecPresets[codec]
-	args := []string{preset.encoder}
-	if preset.defaultBitrate > 0 {
-		kbit := preset.defaultBitrate
-		if bitrate > 0 {
-			kbit = bitrate
-		}
-		args = append(args, "-b:a", strconv.Itoa(kbit)+"k")
-	}
-	args = append(args, preset.extraArgs...)
-	return args
-}
-
-// validateBitrate checks whether the bitrate is valid for the given codec.
-// A bitrate of 0 is always valid (uses codec default). The codec itself is
-// validated separately via validateCodec by each entity's Validate method.
 func validateBitrate(codec Codec, bitrate int) error {
 	if bitrate == 0 {
 		return nil
@@ -487,7 +460,7 @@ type EncoderStatus struct {
 // WSRuntimeStatus contains runtime status sent to clients periodically.
 type WSRuntimeStatus struct {
 	Type               string                   `json:"type"` // Always "status"
-	FFmpegAvailable    bool                     `json:"ffmpeg_available"`
+	MP3Available       bool                     `json:"mp3_available"`
 	RecordingAvailable bool                     `json:"recording_available"`
 	Encoder            EncoderStatus            `json:"encoder"`
 	StreamStatus       map[string]ProcessStatus `json:"stream_status"`

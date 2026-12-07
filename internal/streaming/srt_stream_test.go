@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"net"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc/proctest"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
@@ -26,12 +26,12 @@ func pcmCallerStream(port int) *types.Stream {
 const callerPassword = "caller-secret"
 
 var callerCodecs = []struct {
-	name   string
-	codec  types.Codec
-	ffmpeg func(t *testing.T) string
+	name  string
+	codec types.Codec
+	start StartEncoderFunc
 }{
-	{"pcm", types.CodecPCM, func(*testing.T) string { return noFFmpeg }},
-	{"mp3", types.CodecMP3, func(t *testing.T) string { return writeFakeFFmpeg(t, "#!/bin/sh\nexec cat\n") }},
+	{"pcm", types.CodecPCM, nil},
+	{"mp3", types.CodecMP3, fakeStart(proctest.Behavior{Echo: true})}, // The caller forwards raw MP3 bytes without parsing frames.
 }
 
 func acceptEncrypted(req srt.ConnRequest) srt.ConnType {
@@ -60,14 +60,12 @@ func feedAudio(t *testing.T, m *Manager) {
 	t.Cleanup(func() { close(stop); <-done })
 }
 
-func startPCMStream(t *testing.T, stream *types.Stream) (*Manager, *streamEventRecorder) {
+func startStreamWith(t *testing.T, start StartEncoderFunc, stream *types.Stream) (*Manager, *streamEventRecorder) {
 	t.Helper()
-	return startStreamWith(t, noFFmpeg, stream)
-}
-
-func startStreamWith(t *testing.T, ffmpegPath string, stream *types.Stream) (*Manager, *streamEventRecorder) {
-	t.Helper()
-	m := NewManager(ffmpegPath)
+	m := NewManager()
+	if start != nil {
+		m = NewManagerWith(start)
+	}
 	events := recordStreamEvents(m)
 	if started, err := m.Start(stream); err != nil || !started {
 		t.Fatalf("Start() = %v, %v; want started", started, err)
@@ -89,7 +87,7 @@ func TestCallerStreamLifecycle(t *testing.T) {
 			})
 			stream := pcmCallerStream(port)
 			stream.Codec, stream.Password = tc.codec, callerPassword
-			m, events := startStreamWith(t, tc.ffmpeg(t), stream)
+			m, events := startStreamWith(t, tc.start, stream)
 			monitorDone := startMonitor(t, m, stream)
 			feedAudio(t, m)
 
@@ -137,7 +135,7 @@ func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 			})
 			stream := pcmCallerStream(port)
 			stream.Codec = tc.codec
-			m, events := startStreamWith(t, tc.ffmpeg(t), stream)
+			m, events := startStreamWith(t, tc.start, stream)
 			m.mu.Lock()
 			m.streams[stream.ID].backoff = util.NewBackoff(100*time.Millisecond, 100*time.Millisecond)
 			m.mu.Unlock()
@@ -159,10 +157,10 @@ func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 }
 
 func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
-	port := testnet.FreeUDPPort(t) // Before t.Parallel, so no FFmpeg forked by a sibling inherits the probe.
+	port := testnet.FreeUDPPort(t)
 	t.Parallel()
 	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
-	m, events := startPCMStream(t, stream)
+	m, events := startStreamWith(t, nil, stream)
 	feedAudio(t, m)
 
 	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
@@ -201,7 +199,7 @@ func TestListenerRebindsAfterSRTListenerStops(t *testing.T) {
 	t.Parallel()
 	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
-	m, events := startPCMStream(t, stream)
+	m, events := startStreamWith(t, nil, stream)
 	old := m.current(stream.ID)
 	old.backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
 	startMonitor(t, m, stream)
@@ -211,66 +209,10 @@ func TestListenerRebindsAfterSRTListenerStops(t *testing.T) {
 	_ = dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port))).Close()
 }
 
-func TestStopEndsEncoderBehindLauncher(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		mode   types.StreamMode
-		reject bool
-	}{
-		{"caller", types.StreamModeCaller, false},
-		{"caller rejected", types.StreamModeCaller, true},
-		{"listener", types.StreamModeListener, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			// Like a Chocolatey shim: killing the launcher leaves its child with the pipes.
-			launcher := writeFakeFFmpeg(t, "#!/bin/sh\ncat <&0 &\necho $! > \"$0.child\"\nwait\n")
-			child := func() int {
-				b, _ := os.ReadFile(launcher + ".child") //nolint:gosec // Test temp dir.
-				pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
-				return pid
-			}
-			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType {
-				// No t here: a retry can arrive after the subtest; the test checks the child.
-				for deadline := time.Now().Add(15 * time.Second); child() == 0 && time.Now().Before(deadline); {
-					time.Sleep(10 * time.Millisecond)
-				}
-				if tc.reject {
-					return srt.REJECT
-				}
-				return srt.PUBLISH
-			}, func(conn srt.Conn) { _, _ = io.Copy(io.Discard, conn) })
-			stream := pcmCallerStream(port)
-			if stream.Codec, stream.Mode = types.CodecMP3, tc.mode; tc.mode == types.StreamModeListener {
-				stream.Port, stream.StreamID = testnet.FreeUDPPort(t), ""
-			}
-			m, events := startStreamWith(t, launcher, stream)
-			feedAudio(t, m)
-			if tc.reject {
-				startMonitor(t, m, stream)
-			}
-			waitUntil(t, "the launcher's child", func() bool { return child() != 0 })
-			// Runs first, so a hung Stop fails the test instead of hanging the run.
-			t.Cleanup(func() {
-				if p, err := os.FindProcess(child()); err == nil {
-					_ = p.Kill()
-				}
-			})
-			if tc.reject {
-				events.waitFor(t, "stream_retry", 1)
-			}
-			stopped := make(chan struct{})
-			go func() { _ = m.Stop(stream.ID); close(stopped) }()
-			waitDone(t, stopped, "Stop")
-		})
-	}
-}
-
 func TestOpusStreamEncoderUsesStreamBitrate(t *testing.T) {
 	t.Parallel()
 	pcm := testPCM(30 * pcmts.BlockFrames)
-	p, err := NewManager(noFFmpeg).startEncoder(t.Context(), &types.Stream{Codec: types.CodecOpus, Bitrate: 64})
+	p, err := NewManager().startEncoder(t.Context(), &types.Stream{Codec: types.CodecOpus, Bitrate: 64})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package types
 
 import (
 	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -106,27 +105,6 @@ func TestValidateBitrate(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("validateBitrate(%q, %d) error = %v", tt.codec, tt.bitrate, err)
-			}
-		})
-	}
-}
-func TestBuildCodecArgs(t *testing.T) {
-	tests := []struct {
-		name    string
-		codec   Codec
-		bitrate int
-		want    []string
-	}{
-		{name: "mp3 default", codec: CodecMP3, bitrate: 0, want: []string{"libmp3lame", "-b:a", "320k"}},
-		{name: "mp3 custom bitrate", codec: CodecMP3, bitrate: 192, want: []string{"libmp3lame", "-b:a", "192k"}},
-		{name: "opus default includes frame duration", codec: CodecOpus, bitrate: 0, want: []string{"libopus", "-b:a", "128k", "-frame_duration", "10"}},
-		{name: "opus custom bitrate includes frame duration", codec: CodecOpus, bitrate: 96, want: []string{"libopus", "-b:a", "96k", "-frame_duration", "10"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := BuildCodecArgs(tt.codec, tt.bitrate)
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("BuildCodecArgs(%q, %d) = %#v, want %#v", tt.codec, tt.bitrate, got, tt.want)
 			}
 		})
 	}

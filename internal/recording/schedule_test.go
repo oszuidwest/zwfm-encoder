@@ -20,7 +20,7 @@ import (
 // the parent audits all destinations, including removed and updated recorders.
 func TestInvariantSchedule(t *testing.T) {
 	if !crashTests {
-		t.Skip("crash steps need process groups")
+		t.Skip("crash steps run on Unix only")
 	}
 	seed := os.Getenv("ZWFM_SCHEDULE_SEED")
 	if seed == "" {
@@ -35,7 +35,7 @@ func TestInvariantSchedule(t *testing.T) {
 	want := runSchedule(t, false)
 	for from := "0"; from != "done"; {
 		t.Setenv("CORPUS_FROM", from)
-		runCrashChild(t, "schedule", true, os.Getenv("CORPUS_SPOOL"), nil)
+		runCrashChild(t, "schedule", os.Getenv("CORPUS_SPOOL"), nil)
 		data, err := os.ReadFile(os.Getenv("CORPUS_PROGRESS")) //nolint:gosec // Test temp file.
 		if err != nil {
 			t.Fatal(err)

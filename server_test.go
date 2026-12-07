@@ -369,7 +369,7 @@ func TestWebSocketRouteServesSessionUntilDisconnect(t *testing.T) {
 	t.Parallel()
 
 	cfg := freshServer(t).config
-	enc, err := encoder.New(cfg, "", filepath.Join(t.TempDir(), "encoder.jsonl"))
+	enc, err := encoder.New(cfg, false, filepath.Join(t.TempDir(), "encoder.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

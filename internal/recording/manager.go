@@ -35,7 +35,6 @@ type Manager struct {
 	removing           map[string]struct{}                // IDs whose removed recorder is still stopping.
 	audioRecorders     atomic.Pointer[[]*GenericRecorder] // Immutable capture view; no I/O/management locks.
 	spoolDir           string
-	ffmpegPath         string
 	maxDurationMinutes int  // Global max duration for on-demand recorders
 	running            bool // Whether encoder is running (recorders should be active)
 	eventLogger        *eventlog.Logger
@@ -51,7 +50,7 @@ type Manager struct {
 }
 
 // NewManager creates a new recording manager.
-func NewManager(ffmpegPath, spoolDir string, maxDurationMinutes int, eventLogger *eventlog.Logger) (*Manager, error) {
+func NewManager(spoolDir string, maxDurationMinutes int, eventLogger *eventlog.Logger) (*Manager, error) {
 	if spoolDir == "" {
 		spoolDir = DefaultSpoolDir()
 	}
@@ -99,7 +98,6 @@ func NewManager(ffmpegPath, spoolDir string, maxDurationMinutes int, eventLogger
 		recorders:          make(map[string]*GenericRecorder),
 		removing:           make(map[string]struct{}),
 		spoolDir:           spoolDir,
-		ffmpegPath:         ffmpegPath,
 		maxDurationMinutes: maxDurationMinutes,
 		eventLogger:        eventLogger,
 		outbox:             ob,
@@ -230,7 +228,6 @@ func (m *Manager) AddRecorder(cfg *types.Recorder) error {
 
 	recorder := NewGenericRecorder(GenericRecorderConfig{
 		Recorder:           cfg,
-		FFmpegPath:         m.ffmpegPath,
 		SpoolDir:           m.spoolDir,
 		MaxDurationMinutes: m.maxDurationMinutes,
 		EventLogger:        m.eventLogger,

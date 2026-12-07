@@ -1,6 +1,7 @@
 package streaming
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -43,12 +44,25 @@ func (r *streamEventRecorder) names() []string {
 func (r *streamEventRecorder) last(eventName string) streamEventForTest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return lastStreamEvent(r.events, eventName)
+	for _, event := range slices.Backward(r.events) {
+		if event.event == eventName {
+			return event
+		}
+	}
+	return streamEventForTest{}
 }
 
 func (r *streamEventRecorder) waitFor(t *testing.T, eventName string, want int) {
 	t.Helper()
-	waitForStreamEventCount(t, &r.mu, &r.events, eventName, want)
+	waitUntil(t, fmt.Sprintf("%d %q events", want, eventName), func() bool {
+		count := 0
+		for _, name := range r.names() {
+			if name == eventName {
+				count++
+			}
+		}
+		return count >= want
+	})
 }
 
 func waitMonitorDone(t *testing.T, done <-chan struct{}) {
@@ -77,7 +91,7 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			m := NewManager("ffmpeg")
+			m := NewManager()
 			events := recordStreamEvents(m)
 			m.streams["s1"] = &Stream{state: tc.state, mode: tc.mode}
 
@@ -103,7 +117,7 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 	t.Parallel()
 
-	m := NewManager("ffmpeg")
+	m := NewManager()
 	events := recordStreamEvents(m)
 	entry := &Stream{state: types.ProcessStopping, mode: types.StreamModeCaller}
 	m.streams["s1"] = entry
@@ -123,12 +137,8 @@ func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 }
 
 func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
-	m := NewManager(fakeLongRunningExecutable(t))
-	events := recordStreamEvents(m)
 	stream := validStream()
-	if started, err := m.Start(stream); err != nil || !started {
-		t.Fatalf("Start() = %v, %v; want started", started, err)
-	}
+	m, events := startStreamWith(t, fakeStart(longRunning), stream)
 
 	stopChan := make(chan struct{})
 	t.Cleanup(func() { close(stopChan) })
@@ -154,38 +164,29 @@ func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
 
 func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		setup func(t *testing.T) (*Manager, *types.Stream)
-		// wantErr is text the error event and status must contain.
-		wantErr func(stream *types.Stream) string
+		name        string
+		rejectCodec types.Codec // The empty codec exercises an encoder exit without a rejecting server.
+		start       StartEncoderFunc
 	}{
-		{"ffmpeg exits", func(t *testing.T) (*Manager, *types.Stream) {
-			return NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n")), validStream()
-		}, func(*types.Stream) string { return "exit status 1" }},
-		{"pcm connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
-			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
-			return NewManager(noFFmpeg), pcmCallerStream(port)
-		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
-		{"ffmpeg connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
-			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
-			stream := pcmCallerStream(port)
-			stream.Codec = types.CodecMP3
-			return NewManager(fakeLongRunningExecutable(t)), stream
-		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
+		{"encoder exits", "", fakeStart(exitsAtOnce)},
+		{"pcm connection rejected", types.CodecPCM, nil},
+		{"mp3 connection rejected", types.CodecMP3, fakeStart(longRunning)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, stream := tc.setup(t)
-			events := recordStreamEvents(m)
-			if started, err := m.Start(stream); err != nil || !started {
-				t.Fatalf("Start() = %v, %v; want started", started, err)
+			stream, wantErr := validStream(), "exit status 1"
+			if tc.rejectCodec != "" {
+				port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
+				stream = pcmCallerStream(port)
+				stream.Codec = tc.rejectCodec
+				wantErr = "connect to " + stream.Endpoint()
 			}
+			m, events := startStreamWith(t, tc.start, stream)
 			m.mu.Lock()
 			m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
 			m.mu.Unlock()
 			done := startMonitor(t, m, stream)
 
 			events.waitFor(t, "stream_retry", 1)
-			wantErr := tc.wantErr(stream)
 			if got := events.last("stream_error").err; !strings.Contains(got, wantErr) {
 				t.Fatalf("stream_error = %q, want it to contain %q", got, wantErr)
 			}
@@ -210,17 +211,15 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 
 func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		codec  types.Codec
-		ffmpeg func(t *testing.T) string
+		name  string
+		codec types.Codec
+		start StartEncoderFunc
 	}{
-		{"ffmpeg", types.CodecMP3, fakeLongRunningExecutable},
-		{"pcm", types.CodecPCM, func(*testing.T) string { return noFFmpeg }},
+		{"fake encoder", types.CodecMP3, fakeStart(longRunning)},
+		{"pcm", types.CodecPCM, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			port := testnet.FreeUDPPort(t)
-			m := NewManager(tc.ffmpeg(t))
-			events := recordStreamEvents(m)
 			stream := &types.Stream{
 				ID:      "listener-stop",
 				Enabled: true,
@@ -229,9 +228,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 				Port:    port,
 				Codec:   tc.codec,
 			}
-			if started, err := m.Start(stream); err != nil || !started {
-				t.Fatalf("Start(listener) = %v, %v; want started", started, err)
-			}
+			m, events := startStreamWith(t, tc.start, stream)
 			m.mu.Lock()
 			m.streams[stream.ID].backoff = util.NewBackoff(time.Hour, time.Hour)
 			m.mu.Unlock()
@@ -260,7 +257,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 }
 
 func TestListenerStatusPrefersStreamError(t *testing.T) {
-	m := NewManager(noFFmpeg)
+	m := NewManager()
 	m.streams["l"] = &Stream{mode: types.StreamModeListener, state: types.ProcessError, lastError: "listener failed", encoderLastErr: "encoder failed"}
 	if got := m.Statuses()["l"].Error; got != "listener failed" {
 		t.Fatalf("status error = %q, want the listener error", got)
@@ -268,8 +265,8 @@ func TestListenerStatusPrefersStreamError(t *testing.T) {
 }
 
 func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
-	m := NewManager(writeFakeFFmpeg(t, "#!/bin/sh\nexit 1\n"))
 	stream := validStream()
+	m, _ := startStreamWith(t, fakeStart(exitsAtOnce), stream)
 	var replaced atomic.Bool
 	var restarted bool
 	var restartErr error
@@ -280,9 +277,6 @@ func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
 			restarted, restartErr = m.Start(stream)
 		}
 	}, nil)
-	if started, err := m.Start(stream); err != nil || !started {
-		t.Fatalf("Start() = %v, %v; want started", started, err)
-	}
 	waitMonitorDone(t, startMonitor(t, m, stream))
 
 	if !restarted || restartErr != nil {

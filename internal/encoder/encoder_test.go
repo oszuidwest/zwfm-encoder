@@ -15,6 +15,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/notify"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc"
 	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/silencedump"
 	"github.com/oszuidwest/zwfm-encoder/internal/streaming"
@@ -27,7 +28,11 @@ func init() { recording.ClockSynced = func() bool { return true } }
 
 const testStreamRestartDelay = 200 * time.Millisecond
 
-const nonexistentFFmpeg = "/nonexistent/ffmpeg-binary-for-test"
+func failingStreams() *streaming.Manager {
+	return streaming.NewManagerWith(func(context.Context, *types.Stream) (proc.Process, error) {
+		return nil, errors.New("start mp3 encoder: libmp3lame not found")
+	})
+}
 
 func TestStopTimeoutPreventsOverlappingSourceLoops(t *testing.T) {
 	e := newSourceLifecycleTestEncoder(t)
@@ -386,7 +391,7 @@ func newSourceLifecycleTestEncoder(t *testing.T) *Encoder {
 	cfg.Streaming.Streams = []types.Stream{}
 	cfg.Recording.Recorders = []types.Recorder{}
 	cfg.Recording.MaxDurationMinutes = config.DefaultRecordingMaxDurationMinutes
-	recordingManager, err := recording.NewManager("", t.TempDir(), config.DefaultRecordingMaxDurationMinutes, nil)
+	recordingManager, err := recording.NewManager(t.TempDir(), config.DefaultRecordingMaxDurationMinutes, nil)
 	if err != nil {
 		t.Fatalf("recording.NewManager() error = %v", err)
 	}
@@ -397,9 +402,9 @@ func newSourceLifecycleTestEncoder(t *testing.T) *Encoder {
 		inputStableDelay:    types.StableThreshold,
 		inputStartupTimeout: inputStartupTimeout,
 		inputStallTimeout:   inputStallTimeout,
-		streamManager:       streaming.NewManager(""),
+		streamManager:       streaming.NewManager(),
 		recordingManager:    recordingManager,
-		silenceDumpManager:  silencedump.NewManager("", 0, false, 0, nil),
+		silenceDumpManager:  silencedump.NewManager(false, 0, false, 0, nil),
 		state:               types.StateStopped,
 		backoff:             util.NewBackoff(types.InitialRetryDelay, types.SourceMaxRetryDelay),
 		silenceDetect:       audio.NewSilenceDetector(),

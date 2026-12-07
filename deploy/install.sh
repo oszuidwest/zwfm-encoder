@@ -218,8 +218,8 @@ if [ "$DO_UPDATES" == "y" ]; then
 fi
 
 # Install dependencies; alsa-utils provides alsamixer and restores mixer settings at boot
-echo -e "${BLUE}►► Installing FFmpeg, alsa-utils, and jq...${NC}"
-apt_install --silent ffmpeg alsa-utils jq
+echo -e "${BLUE}►► Installing libmp3lame, alsa-utils, and jq...${NC}"
+apt_install --silent libmp3lame0 alsa-utils jq
 
 # Create dedicated service user
 if ! id -u encoder &>/dev/null; then

@@ -24,7 +24,7 @@ func fakeClockSync(t *testing.T) *atomic.Bool {
 func TestRecorderWaitsForClockSync(t *testing.T) {
 	synced := fakeClockSync(t)
 	cfg := localOnDemandRecorder(t, "clock")
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0], SpoolDir: t.TempDir()})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	if err := r.Start(); err != nil {
 		t.Fatal(err)
 	}

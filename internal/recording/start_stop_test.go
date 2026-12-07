@@ -2,8 +2,6 @@ package recording
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,7 +31,7 @@ func TestStaleStartValidationCannotChangeStoppedOrNewRun(t *testing.T) {
 				return original(path)
 			}
 			cfg := localOnDemandRecorder(t, "validation")
-			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 			if err := r.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -87,15 +85,15 @@ func TestFailedHourlyRecorderRetriesAtNextHour(t *testing.T) {
 			cfg := localOnDemandRecorder(t, "retry")
 			cfg.RecordingMode = types.RecordingHourly
 			m, r := newTestManager(t, cfg)
-			r.ffmpegPath = filepath.Join(t.TempDir(), "missing-ffmpeg")
+			t.Setenv(fakeEncoderFailStartEnv, "1")
 			if err := m.Start(); err != nil {
 				t.Fatal(err)
 			}
 			r.settle()
 			if got := r.Status().State; got != types.ProcessError {
-				t.Fatalf("start with a missing FFmpeg: state %s, want error", got)
+				t.Fatalf("start with a failing encoder: state %s, want error", got)
 			}
-			r.ffmpegPath = os.Args[0]
+			t.Setenv(fakeEncoderFailStartEnv, "")
 			if tc.change != nil {
 				saved := r.Config()
 				if err := tc.change(m, &saved); err != nil {
@@ -112,18 +110,11 @@ func TestFailedHourlyRecorderRetriesAtNextHour(t *testing.T) {
 	}
 }
 
-// newTestManager returns a manager with cfg, recording through the fake FFmpeg,
-// which finalizes at once.
 func newTestManager(t *testing.T, cfg *types.Recorder) (*Manager, *GenericRecorder) {
 	t.Helper()
 	neverRotate(t)
-	t.Setenv(fakeFFmpegFinalizeEnv, "0s")
-	// os.Executable, not os.Args: gosec taints the args into the spool paths.
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := NewManager(executable, t.TempDir(), 60, nil)
+	t.Setenv(fakeEncoderFinalizeEnv, "0s")
+	m, err := NewManager(t.TempDir(), 60, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +373,7 @@ func TestUpdateTearsDownFailedRecorder(t *testing.T) {
 		{"hourly saved", types.RecordingHourly, func(cfg *types.Recorder) { cfg.LocalPath += "-fixed" }, types.ProcessRunning},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(fakeFFmpegFailWriteEnv, "1")
+			t.Setenv(fakeEncoderFailWriteEnv, "1")
 			cfg := localOnDemandRecorder(t, "failed")
 			cfg.RecordingMode = tc.mode
 			m, r := startedTestManager(t, cfg)
@@ -395,7 +386,7 @@ func TestUpdateTearsDownFailedRecorder(t *testing.T) {
 			writeUntilRecorderLeavesRunning(t, r)
 			waitForRecorderState(t, r, types.ProcessError)
 			r.settle() // The write-error cleanup has finished.
-			t.Setenv(fakeFFmpegFailWriteEnv, "")
+			t.Setenv(fakeEncoderFailWriteEnv, "")
 			saved := r.Config()
 			tc.save(&saved)
 			if err := m.UpdateRecorder(&saved); err != nil {

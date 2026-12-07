@@ -22,7 +22,7 @@ func TestBlockedFilenameCheckDoesNotStopCaptureFanout(t *testing.T) {
 		{name: "rotation", rotation: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, err := NewManager(os.Args[0], t.TempDir(), 0, nil)
+			m, err := NewManager(t.TempDir(), 0, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

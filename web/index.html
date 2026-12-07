@@ -35,16 +35,15 @@
         <span class="message" x-text="banner.message"></span>
     </div>
 
-    <!-- FFmpeg not available banner - persistent, non-dismissable -->
     <div class="alert-banner"
          data-variant="danger"
          role="alert"
          aria-live="assertive"
-         x-show="!ffmpegAvailable && (config.silence_dump?.enabled || [...streams, ...recorders].some(o => o.codec === 'mp3'))"
+         x-show="!mp3Available && (config.silence_dump?.enabled || [...streams, ...recorders].some(o => o.codec === 'mp3'))"
          x-transition:enter="banner-enter"
          x-transition:leave="banner-leave"
          x-cloak>
-        <span class="message">FFmpeg not found. MP3 streams, MP3 recorders and incident dumps need FFmpeg: install it and restart the application.</span>
+        <span class="message">libmp3lame not found. MP3 streams, MP3 recorders and incident dumps need libmp3lame: install it and restart the application.</span>
     </div>
 
     <!-- Recording not available banner - persistent, non-dismissable -->
@@ -900,7 +899,7 @@
                             <div class="text">
                                 <p><a href="https://alpinejs.dev" target="_blank" rel="noopener" title="Visit Alpine.js website"><strong>Alpine.js</strong></a> - MIT License<br>Lightweight JavaScript framework for reactive UI</p>
                                 <p><a href="https://heroicons.com" target="_blank" rel="noopener" title="Visit Heroicons website"><strong>Heroicons</strong></a> - MIT License<br>Beautiful hand-crafted SVG icons by Tailwind Labs</p>
-                                <p><a href="https://ffmpeg.org" target="_blank" rel="noopener" title="Visit FFmpeg website"><strong>FFmpeg</strong></a> - LGPL/GPL License<br>MP3 encoding</p>
+                                <p><a href="https://lame.sourceforge.io" target="_blank" rel="noopener" title="Visit the LAME website"><strong>LAME</strong></a> - LGPL License<br>MP3 encoding, through the system's libmp3lame</p>
                                 <p><a href="https://github.com/thesyncim/gopus" target="_blank" rel="noopener" title="View thesyncim/gopus on GitHub"><strong>gopus</strong></a> - BSD 3-Clause License<br>Opus encoding in Go, ported from <a href="https://opus-codec.org" target="_blank" rel="noopener" title="Visit the Opus website">libopus</a> (BSD 3-Clause License, <a href="/notices.txt" target="_blank" rel="noopener">notices</a>)</p>
                                 <p><a href="https://github.com/datarhei/gosrt" target="_blank" rel="noopener" title="View datarhei/gosrt on GitHub"><strong>datarhei/gosrt</strong></a> - MIT License<br>SRT implementation for Go</p>
                                 <p><a href="https://github.com/coder/websocket" target="_blank" rel="noopener" title="View coder/websocket on GitHub"><strong>coder/websocket</strong></a> - ISC License<br>WebSocket implementation for Go</p>
@@ -1019,7 +1018,7 @@
                                 <div class="group">
                                     <label for="stream-codec">Codec</label>
                                     <select id="stream-codec" x-model="streamForm.codec" @change="streamForm.bitrate = 0; markStreamFormDirty()">
-                                        <option value="mp3" :disabled="!ffmpegAvailable" x-text="ffmpegAvailable ? 'MP3' : 'MP3 (needs FFmpeg)'">MP3</option>
+                                        <option value="mp3" :disabled="!mp3Available" x-text="mp3Available ? 'MP3' : 'MP3 (needs libmp3lame)'">MP3</option>
                                         <option value="opus">Opus</option>
                                         <option value="pcm">PCM (uncompressed)</option>
                                     </select>
@@ -1112,7 +1111,7 @@
                                 <div class="group">
                                     <label for="recorder-codec">Codec</label>
                                     <select id="recorder-codec" x-model="recorderForm.codec" @change="recorderForm.bitrate = 0; markRecorderFormDirty()">
-                                        <option value="mp3" :disabled="!ffmpegAvailable" x-text="ffmpegAvailable ? 'MP3' : 'MP3 (needs FFmpeg)'">MP3</option>
+                                        <option value="mp3" :disabled="!mp3Available" x-text="mp3Available ? 'MP3' : 'MP3 (needs libmp3lame)'">MP3</option>
                                         <option value="opus">Opus</option>
                                         <option value="pcm">PCM (uncompressed)</option>
                                     </select>

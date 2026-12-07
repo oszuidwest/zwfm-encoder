@@ -14,8 +14,8 @@ import (
 	"time"
 
 	srt "github.com/datarhei/gosrt"
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -25,7 +25,6 @@ type fakeEncoder struct {
 	cancel context.CancelCauseFunc
 	stdout *io.PipeReader
 	out    *io.PipeWriter
-	stderr string
 	killed atomic.Bool
 	ended  atomic.Bool
 
@@ -36,9 +35,9 @@ type fakeEncoder struct {
 
 var errFakeKilled = errors.New("fake encoder killed")
 
-func startFakeEncoder(ctx context.Context, stderr string) *fakeEncoder {
+func startFakeEncoder(ctx context.Context) *fakeEncoder {
 	ctx, cancel := context.WithCancelCause(ctx)
-	e := &fakeEncoder{ctx: ctx, cancel: cancel, stderr: stderr, done: make(chan struct{})}
+	e := &fakeEncoder{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	e.stdout, e.out = io.Pipe()
 	context.AfterFunc(ctx, func() { e.exit(context.Cause(ctx)) })
 	return e
@@ -66,11 +65,10 @@ func (e *fakeEncoder) Wait() error              { <-e.done; return e.err }
 func (e *fakeEncoder) Cancel(cause error)       { e.cancel(cause) }
 func (e *fakeEncoder) Kill() error              { e.killed.Store(true); e.exit(errFakeKilled); return nil }
 func (e *fakeEncoder) Context() context.Context { return e.ctx }
-func (e *fakeEncoder) Stderr() string           { return e.stderr }
 func (e *fakeEncoder) Stdout() io.Reader        { return e.stdout }
 
 func (e *fakeEncoder) EscalateUntil(done <-chan struct{}, signalTimeout, killTimeout time.Duration, onSignal, onKill func()) {
-	ffmpeg.Escalate(done, signalTimeout, killTimeout, func() { onSignal(); e.CloseStdin() }, func() { onKill(); _ = e.Kill() })
+	proc.Escalate(done, signalTimeout, killTimeout, func() { onSignal(); e.CloseStdin() }, func() { onKill(); _ = e.Kill() })
 }
 
 // write ends with an empty write, which returns only once the caller has handled the chunks.
@@ -163,8 +161,8 @@ func startFakeCaller(t *testing.T, codec types.Codec, dial dialFunc) (*srtCaller
 	t.Helper()
 	var enc *fakeEncoder
 	c, err := startSRTCaller(context.Background(), &types.Stream{Host: "127.0.0.1", Port: 9000, Codec: codec}, dial,
-		func(ctx context.Context) (ffmpeg.Process, error) {
-			enc = startFakeEncoder(ctx, "[aost] warning from the encoder")
+		func(ctx context.Context, _ *types.Stream) (proc.Process, error) {
+			enc = startFakeEncoder(ctx)
 			return enc, nil
 		})
 	if err != nil {
@@ -234,14 +232,13 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 func TestSRTCallerEnds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name       string
-		conn       func() *fakeConn
-		dial       func(*fakeConn) dialFunc
-		end        func(*fakeConn, *fakeEncoder, *srtCaller)
-		wantErr    string
-		wantCause  error
-		wantKill   bool
-		wantStderr bool
+		name      string
+		conn      func() *fakeConn
+		dial      func(*fakeConn) dialFunc
+		end       func(*fakeConn, *fakeEncoder, *srtCaller)
+		wantErr   string
+		wantCause error
+		wantKill  bool
 	}{
 		{
 			name: "dial fails",
@@ -273,18 +270,18 @@ func TestSRTCallerEnds(t *testing.T) {
 		{
 			name:    "encoder fails",
 			end:     func(_ *fakeConn, enc *fakeEncoder, _ *srtCaller) { enc.exit(errors.New("exit status 1")) },
-			wantErr: "exit status 1", wantStderr: true,
+			wantErr: "exit status 1",
 		},
 		{
 			name:    "stop",
 			end:     func(_ *fakeConn, _ *fakeEncoder, c *srtCaller) { c.Cancel(errStoppedByUser) },
-			wantErr: errStoppedByUser.Error(), wantCause: errStoppedByUser, wantStderr: true,
+			wantErr: errStoppedByUser.Error(), wantCause: errStoppedByUser,
 		},
 		{
 			name:    "stop while connecting",
 			dial:    func(conn *fakeConn) dialFunc { return gatedDial(conn, nil) },
 			end:     func(_ *fakeConn, _ *fakeEncoder, c *srtCaller) { c.Cancel(errStoppedByUser) },
-			wantErr: errStoppedByUser.Error(), wantCause: errStoppedByUser, wantStderr: true,
+			wantErr: errStoppedByUser.Error(), wantCause: errStoppedByUser,
 		},
 		{
 			name: "close stdin while connecting",
@@ -325,9 +322,6 @@ func TestSRTCallerEnds(t *testing.T) {
 			} else if enc.killed.Load() {
 				t.Fatal("encoder killed, want it left running")
 			}
-			if got := c.Stderr() != ""; got != tc.wantStderr {
-				t.Fatalf("Stderr() = %q; want the encoder's only when it explains the error", c.Stderr())
-			}
 			if tc.dial == nil {
 				waitDone(t, conn.closed, "the connection to close")
 			}
@@ -357,9 +351,8 @@ func TestSRTCallerReleasesConnectionWhenOutputEnds(t *testing.T) {
 			enc.endOutput()
 			waitDone(t, released, "the run to let go of the connection")
 			enc.exit(errors.New("exit status 1"))
-			if err := c.Wait(); err == nil || err.Error() != "exit status 1" || c.Stderr() == "" || enc.killed.Load() {
-				t.Fatalf("Wait() = %v, Stderr() = %q, killed = %t; want the encoder's error, explained, without a kill",
-					err, c.Stderr(), enc.killed.Load())
+			if err := c.Wait(); err == nil || err.Error() != "exit status 1" || enc.killed.Load() {
+				t.Fatalf("Wait() = %v, killed = %t; want the encoder's error without a kill", err, enc.killed.Load())
 			}
 		})
 	}
@@ -402,8 +395,8 @@ func TestSRTCallerLoopback(t *testing.T) {
 		conn, err := dialSRT(stream, cfg)(ctx)
 		return readingConn{conn, reading}, err
 	}
-	c, err := startSRTCaller(context.Background(), stream, dial, func(ctx context.Context) (ffmpeg.Process, error) {
-		return ffmpeg.AsProcess(pcmts.StartEncoder(ctx, nil, types.CodecPCM, 0))
+	c, err := startSRTCaller(context.Background(), stream, dial, func(ctx context.Context, _ *types.Stream) (proc.Process, error) {
+		return proc.AsProcess(pcmts.StartEncoder(ctx, nil, types.CodecPCM, 0))
 	})
 	if err != nil {
 		t.Fatal(err)

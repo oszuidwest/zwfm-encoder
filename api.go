@@ -991,7 +991,7 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config.Snapshot()
 	encoderStatus := s.encoder.Status()
 	resp, httpStatus := buildReadyResponse(&readyInputs{
-		ffmpegAvailable:    s.encoder.FFmpegAvailable(),
+		mp3Available:       s.encoder.MP3Available(),
 		recordingAvailable: s.encoder.RecordingAvailable(),
 		encoderStatus:      encoderStatus,
 		streams:            cfg.Streams,
@@ -1006,7 +1006,7 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 }
 
 type readyInputs struct {
-	ffmpegAvailable    bool
+	mp3Available       bool
 	recordingAvailable bool
 	encoderStatus      types.EncoderStatus
 	streams            []types.Stream
@@ -1020,7 +1020,7 @@ type readyInputs struct {
 
 func buildReadyResponse(in *readyInputs) (resp ReadyResponse, httpStatus int) {
 	components := map[string]ReadyComponent{
-		"process":           readyProcess(in.ffmpegAvailable, &in.encoderStatus),
+		"process":           readyProcess(in.mp3Available, &in.encoderStatus),
 		"input":             readyInput(&in.encoderStatus),
 		"streams":           readyStreams(in.streams, in.streamStatuses),
 		"silence":           readySilence(&in.audioLevels),
@@ -1046,10 +1046,10 @@ func buildReadyResponse(in *readyInputs) (resp ReadyResponse, httpStatus int) {
 	}, httpStatus
 }
 
-func readyProcess(ffmpegAvailable bool, status *types.EncoderStatus) ReadyComponent {
+func readyProcess(mp3Available bool, status *types.EncoderStatus) ReadyComponent {
 	details := map[string]any{
-		"ffmpeg_available": ffmpegAvailable,
-		"encoder_state":    status.State,
+		"mp3_available": mp3Available,
+		"encoder_state": status.State,
 	}
 	if status.State != types.StateRunning {
 		return ReadyComponent{OK: false, Message: "encoder is not running", Details: details}

@@ -15,12 +15,12 @@ import (
 func TestFailedSyncKeepsAudioUndurable(t *testing.T) {
 	cfg := testS3Recorder()
 	cfg.RecordingMode, cfg.StorageMode, cfg.LocalPath = types.RecordingOnDemand, types.StorageBoth, t.TempDir()
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	file := startCaptureTestRecorder(t, r)
 	seg := r.currentSegment()
 	seg.stopSync()
 	seg.stopSync = func() {}
-	if err := os.WriteFile(file, []byte("audio"), 0o600); err != nil { // As FFmpeg would have.
+	if err := os.WriteFile(file, []byte("audio"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	original := fsync
@@ -61,9 +61,9 @@ func TestRunningRecordingIsSyncedPeriodically(t *testing.T) {
 	syncInterval = 10 * time.Millisecond
 	t.Cleanup(func() { syncInterval = previous })
 	cfg := localOnDemandRecorder(t, "Studio")
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0]})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	file := startCaptureTestRecorder(t, r)
-	if err := os.WriteFile(file, []byte("audio"), 0o600); err != nil { // As FFmpeg would have.
+	if err := os.WriteFile(file, []byte("audio"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if !WaitFor(5*time.Second, func() bool { tk, _ := ticketFor(r.outbox, file); return tk.SyncedBytes == int64(len("audio")) }) {
@@ -76,7 +76,7 @@ func TestRunningRecordingIsSyncedPeriodically(t *testing.T) {
 func TestDirectoryBarrierIsRetried(t *testing.T) {
 	for name, prepare := range map[string]func(string) error{
 		"spool parent": func(dir string) error {
-			m, err := NewManager("", dir, 0, nil)
+			m, err := NewManager(dir, 0, nil)
 			if err == nil {
 				m.Close()
 			}

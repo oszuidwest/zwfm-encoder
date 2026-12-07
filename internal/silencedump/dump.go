@@ -3,8 +3,6 @@
 package silencedump
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,8 +12,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
-	"github.com/oszuidwest/zwfm-encoder/internal/util"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame"
 )
 
 const (
@@ -28,9 +25,7 @@ const (
 	// Buffer capacity in bytes.
 	bufferCapacity = bufferSeconds * audio.BytesPerSecond // ~6.7 MB
 
-	// MP3 encoding settings.
-	mp3Bitrate    = "64k"
-	encodeTimeout = 30 * time.Second
+	mp3Kbit = 64
 
 	// Output subdirectory name prefix (inside system temp dir).
 	outputDirPrefix = "encoder-silence-dumps"
@@ -92,28 +87,16 @@ type Capturer struct {
 	captures map[captureKey]*captureState
 
 	// Configuration.
-	ffmpegPath  string
 	outputDir   string
 	enabled     bool
 	onDumpReady DumpCallback
-}
-
-// NewCapturer creates an audio incident dump capturer.
-// Its ring buffer is allocated lazily while capture is enabled.
-func NewCapturer(ffmpegPath, outputDir string, onDumpReady DumpCallback) *Capturer {
-	return &Capturer{
-		ffmpegPath:  ffmpegPath,
-		outputDir:   outputDir,
-		enabled:     ffmpegPath != "",
-		onDumpReady: onDumpReady,
-	}
 }
 
 // SetEnabled sets whether dump capture is active. Disabling releases the ring
 // buffer and clears any capture in progress.
 func (c *Capturer) SetEnabled(enabled bool) {
 	c.mu.Lock()
-	c.enabled = enabled && c.ffmpegPath != ""
+	c.enabled = enabled
 	if !c.enabled {
 		c.buffer = nil
 		c.resetLocked()
@@ -257,7 +240,6 @@ func (c *Capturer) extractAndEncode(key captureKey, state *captureState) {
 	// Snapshot shared state before encoding asynchronously.
 	incidentStart := state.startedAt
 	incidentDuration := time.Duration(state.endPos-state.startPos) * time.Second / time.Duration(audio.BytesPerSecond)
-	ffmpegPath := c.ffmpegPath
 	outputDir := c.outputDir
 	callback := c.onDumpReady
 
@@ -265,7 +247,7 @@ func (c *Capturer) extractAndEncode(key captureKey, state *captureState) {
 	state.savedIncident = nil
 
 	go func() {
-		result := encodeToMP3(ffmpegPath, outputDir, pcm, key.trigger, key.incidentID, incidentStart, incidentDuration)
+		result := encodeToMP3(outputDir, pcm, key.trigger, key.incidentID, incidentStart, incidentDuration)
 		if callback != nil {
 			callback(result)
 		}
@@ -308,7 +290,7 @@ func dumpFilename(trigger Trigger, incidentID audio.IncidentID, incidentStart ti
 
 // encodeToMP3 encodes PCM audio to an MP3 file.
 func encodeToMP3(
-	ffmpegPath, outputDir string, pcm []byte,
+	outputDir string, pcm []byte,
 	trigger Trigger, incidentID audio.IncidentID, incidentStart time.Time, duration time.Duration,
 ) *EncodeResult {
 	result := &EncodeResult{
@@ -326,39 +308,23 @@ func encodeToMP3(
 	result.Filename = dumpFilename(trigger, incidentID, incidentStart)
 	result.FilePath = filepath.Join(outputDir, result.Filename)
 
-	ctx, cancel := context.WithTimeoutCause(
-		context.Background(),
-		encodeTimeout,
-		errors.New("ffmpeg encode timeout"),
-	)
-	defer cancel()
-
-	args := ffmpeg.BaseInputArgs()
-	args = append(args,
-		"-c:a", "libmp3lame",
-		"-b:a", mp3Bitrate,
-		"-f", "mp3",
-		"-y", // Overwrite if exists
-		result.FilePath,
-	)
-
-	cmd := util.CommandContext(ctx, ffmpegPath, args...)
-	cmd.Stdin = bytes.NewReader(pcm)
-
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		result.Error = fmt.Errorf("ffmpeg encoding failed: %w, stderr: %s", err, stderr.String())
-		return result
-	}
-
-	info, err := os.Stat(result.FilePath)
+	enc, err := lame.NewEncoder(mp3Kbit)
 	if err != nil {
-		result.Error = fmt.Errorf("stat output file: %w", err)
+		result.Error = fmt.Errorf("start mp3 encoder: %w", err)
 		return result
 	}
-	result.FileSize = info.Size()
+	mp3, err := enc.AppendPCM(nil, pcm, true)
+	_ = enc.Close()
+	if err != nil {
+		result.Error = fmt.Errorf("encode mp3: %w", err)
+		return result
+	}
+	if err := writeReplacing(result.FilePath, mp3); err != nil {
+		result.Error = fmt.Errorf("write mp3: %w", err)
+		return result
+	}
+
+	result.FileSize = int64(len(mp3))
 
 	slog.Info("audio dump encoded",
 		"trigger", trigger,
@@ -386,4 +352,22 @@ func (c *Capturer) resetLocked() {
 	c.writePos = 0
 	c.totalWritten = 0
 	clear(c.captures)
+}
+
+// writeReplacing writes a new file and renames it over path, which replaces a
+// symlink there instead of following it.
+func writeReplacing(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.mp3") // retention also matches a leftover
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	err = errors.Join(err, f.Chmod(0o644), f.Close()) // Other users may read incident dumps.
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }

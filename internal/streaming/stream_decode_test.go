@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -13,29 +12,32 @@ import (
 	"time"
 
 	srt "github.com/datarhei/gosrt"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame/lametest"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-//nolint:gocyclo // One table for an FFmpeg and an in-process codec.
-func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
+// TestCallerStreamsDecodeWithFFmpeg checks that an independent decoder accepts the SRT payload.
+//
+//nolint:gocyclo // One table for a raw and a transport-stream codec.
+func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)
 	for _, tc := range []struct {
 		codec            types.Codec
-		encoder, format  string
+		format           string
 		wantCodecName    string
 		transportPackets bool
 	}{
-		{types.CodecMP3, "libmp3lame", "mp3", "mp3", false},
-		{types.CodecOpus, "", "mpegts", "opus", true}, // encoded in process
+		{types.CodecMP3, "mp3", "mp3", false},
+		{types.CodecOpus, "mpegts", "opus", true},
 	} {
 		t.Run(string(tc.codec), func(t *testing.T) {
 			t.Parallel()
-			if tc.encoder != "" && !ffmpegHasEncoder(t, ffmpegPath, tc.encoder) && os.Getenv("REQUIRE_FFMPEG") == "" {
-				t.Skipf("ffmpeg encoder %s not available", tc.encoder)
+			if tc.codec == types.CodecMP3 {
+				lametest.Require(t)
 			}
 			var (
 				mu   sync.Mutex
@@ -57,7 +59,7 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			})
 			stream := pcmCallerStream(port)
 			stream.Codec, stream.Password = tc.codec, callerPassword
-			m, _ := startStreamWith(t, ffmpegPath, stream)
+			m, _ := startStreamWith(t, nil, stream)
 			feedAudio(t, m)
 			waitUntil(t, "a second of the stream", func() bool { mu.Lock(); defer mu.Unlock(); return size >= 20000 })
 			if err := m.Stop(stream.ID); err != nil {
@@ -108,16 +110,12 @@ func TestFFmpegCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	}
 }
 
-// At most 3 s of audio: FFmpeg 7.1 and 8.0 read 4.3 s by default before their first output.
-func TestFFmpegListenerStreamServesLateSubscriber(t *testing.T) {
+func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 	t.Parallel()
-	ffmpegPath, _ := requireFFmpegTools(t)
-	if !ffmpegHasEncoder(t, ffmpegPath, "libmp3lame") && os.Getenv("REQUIRE_FFMPEG") == "" {
-		t.Skip("ffmpeg encoder libmp3lame not available")
-	}
+	lametest.Require(t)
 	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "mp3-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3}
-	m, events := startStreamWith(t, ffmpegPath, stream)
+	m, events := startStreamWith(t, nil, stream)
 	received, fed := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(fed)

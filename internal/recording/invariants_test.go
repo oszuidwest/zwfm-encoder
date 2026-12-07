@@ -1,12 +1,6 @@
 package recording_test
 
-// Invariant corpus for the recording subsystem.
-//
-// Each scenario drives the recording Manager through its public API, a fake
-// FFmpeg that copies PCM verbatim, a fake S3 store and the filesystem, and
-// checks one guarantee the subsystem must give (see
-// docs/recording-redesign.md). Scenarios do not look inside the package, so
-// the same corpus judges the current code and a redesign.
+// The recording invariants are defined in docs/recording-redesign.md.
 import (
 	"bufio"
 	"bytes"
@@ -45,8 +39,6 @@ func undelivered(m *recording.Manager) int {
 	return b.Pending + b.Failed + b.Lost
 }
 
-// stopBound is how long stopping may take when nothing but the network is
-// slow; the fake FFmpeg finalizes in 100ms.
 const stopBound = 5 * time.Second
 
 // fakeS3 stores objects under their key. Like a store with conditional
@@ -262,7 +254,7 @@ func corpusRecorder(t *testing.T, id string, storage types.StorageMode, mode typ
 // before stopping, so a violating Stop cannot hang the test binary.
 func newCorpusManager(t *testing.T, spool string, s3 *fakeS3, recorders ...*types.Recorder) *recording.Manager {
 	t.Helper()
-	m, err := recording.NewManager(os.Args[0], spool, 0, nil)
+	m, err := recording.NewManager(spool, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +302,7 @@ func feed(m *recording.Manager, payload string) {
 	for chunk := range slices.Chunk([]byte(payload), 512) {
 		m.WriteAudio(chunk)
 	}
-	time.Sleep(100 * time.Millisecond) // Let the writer hand the chunks to FFmpeg.
+	time.Sleep(100 * time.Millisecond) // Writes above only enqueue audio.
 }
 
 // stopWithin runs stop and reports whether it returned within bound; it always
@@ -569,7 +561,7 @@ func TestInvariantOverdue(t *testing.T) {
 	t.Run("Overdue/AlertedAndCleared", func(t *testing.T) {
 		s3 := newFakeS3(t, "deny")
 		cfg := corpusRecorder(t, "ov", types.StorageS3, types.RecordingOnDemand, s3)
-		m, err := recording.NewManager(os.Args[0], t.TempDir(), 0, nil)
+		m, err := recording.NewManager(t.TempDir(), 0, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -838,7 +830,7 @@ func TestInvariantErrorStaysVisible(t *testing.T) {
 	t.Run("ErrorStaysVisible/FinalizeFailure", func(t *testing.T) {
 		cfg := corpusRecorder(t, "ev", types.StorageLocal, types.RecordingOnDemand, nil)
 		m := newCorpusManager(t, t.TempDir(), nil, cfg)
-		t.Setenv("ZWFM_RECORDING_FAKE_FFMPEG_FAIL_FINALIZE", "1")
+		t.Setenv("ZWFM_RECORDING_FAKE_ENCODER_FAIL_FINALIZE", "1")
 		record(t, m, cfg.ID, payload("failing"))
 		if err := m.StopRecorder(cfg.ID); err != nil {
 			t.Fatal(err)
@@ -849,60 +841,49 @@ func TestInvariantErrorStaysVisible(t *testing.T) {
 	})
 }
 
-// I3: a recording survives a crash: after restart, every file that holds
-// audio reaches S3 exactly once. "service" kills the service process alone, so
-// its FFmpeg children see stdin close and finalize; "tree" kills the whole
-// process tree, FFmpeg included, as systemd's KillMode=mixed can. The fake
-// FFmpeg streams its output, so a killed one leaves what it had written. Power
-// loss is out of reach here.
+// TestInvariantDurable checks exactly-once recovery of finalized and interrupted recordings (I3).
 func TestInvariantDurable(t *testing.T) {
 	if !crashTests {
-		t.Skip("crash scenarios need process groups")
+		t.Skip("crash scenarios run on Unix only")
 	}
-	for _, crash := range []string{"service", "tree"} {
-		for _, storage := range []types.StorageMode{types.StorageS3, types.StorageBoth} {
-			t.Run(crash+"-"+string(storage), func(t *testing.T) {
-				s3 := newFakeS3(t, "hang")
-				spool := t.TempDir()
-				cfg := corpusRecorder(t, "du", storage, types.RecordingHourly, s3)
-				runCrashChild(t, "queued-uploads", crash == "tree", spool, cfg)
+	for _, storage := range []types.StorageMode{types.StorageS3, types.StorageBoth} {
+		t.Run(string(storage), func(t *testing.T) {
+			s3 := newFakeS3(t, "hang")
+			spool := t.TempDir()
+			cfg := corpusRecorder(t, "du", storage, types.RecordingHourly, s3)
+			runCrashChild(t, "queued-uploads", spool, cfg)
 
-				// Restart: the recorder is disabled so only recovery can upload.
-				s3.heal()
-				cfg.Enabled = false
-				m := newCorpusManager(t, spool, s3, cfg)
-				hours := []string{payload("hour-1"), payload("hour-2"), payload("hour-3"), payload("hour-4")}
-				waitFor(10*time.Second, func() bool {
-					recording.RetryUploadsNow(m)
-					return !slices.ContainsFunc(hours, func(h string) bool { return s3.count(h) == 0 })
-				})
-				delivered := func(t *testing.T, numbers ...int) {
-					for _, n := range numbers {
-						if got := s3.count(hours[n-1]); got != 1 {
-							t.Errorf("hour %d is in S3 %d times after restart, want once", n, got)
-						}
+			// Disable capture so recovery is the only source of uploads.
+			s3.heal()
+			cfg.Enabled = false
+			m := newCorpusManager(t, spool, s3, cfg)
+			hours := []string{payload("hour-1"), payload("hour-2"), payload("hour-3"), payload("hour-4")}
+			waitFor(10*time.Second, func() bool {
+				recording.RetryUploadsNow(m)
+				return !slices.ContainsFunc(hours, func(h string) bool { return s3.count(h) == 0 })
+			})
+			delivered := func(t *testing.T, numbers ...int) {
+				for _, n := range numbers {
+					if got := s3.count(hours[n-1]); got != 1 {
+						t.Errorf("hour %d is in S3 %d times after restart, want once", n, got)
 					}
 				}
-				prefix := "Durable/" + crash + "/"
-				t.Run(prefix+"QueuedFinalized/"+string(storage), func(t *testing.T) {
-					delivered(t, 1, 2, 3) // Finalized: one in flight, two queued behind it.
-				})
-				t.Run(prefix+"InterruptedActive/"+string(storage), func(t *testing.T) {
-					delivered(t, 4) // Still being recorded at the crash.
-				})
+			}
+			t.Run("Durable/QueuedFinalized/"+string(storage), func(t *testing.T) {
+				delivered(t, 1, 2, 3)
 			})
-		}
+			t.Run("Durable/InterruptedActive/"+string(storage), func(t *testing.T) {
+				delivered(t, 4)
+			})
+		})
 	}
 }
 
-// I3, I4 at every sync: the service is killed with its FFmpeg, or the power
-// is cut, before any one file or directory sync in a recording's life, from
-// startup through recording and finalization to delivery. After a restart the
-// audio that survived is delivered exactly once, a local copy is kept, and
-// nothing is left undelivered.
+// TestInvariantCrashPoints checks recovery across sync boundaries (I3 and I4).
+// The power-cut cases restore the last synced file and directory contents.
 func TestInvariantCrashPoints(t *testing.T) {
 	if !crashTests {
-		t.Skip("crash scenarios need process groups")
+		t.Skip("crash scenarios run on Unix only")
 	}
 	for _, storage := range []types.StorageMode{types.StorageLocal, types.StorageS3, types.StorageBoth} {
 		t.Run("CrashPoints/"+string(storage), func(t *testing.T) {
@@ -930,7 +911,7 @@ func crashAt(t *testing.T, storage types.StorageMode, k int, powerCut bool) int 
 	s3, spool := newFakeS3(t, "ok"), t.TempDir()
 	cfg := corpusRecorder(t, "cp", storage, types.RecordingOnDemand, s3)
 	image := filepath.Join(t.TempDir(), "image.json")
-	runCrashChild(t, "sync-crash", true, spool, cfg, "CORPUS_SYNC="+strconv.Itoa(k), "CORPUS_IMAGE="+image)
+	runCrashChild(t, "sync-crash", spool, cfg, "CORPUS_SYNC="+strconv.Itoa(k), "CORPUS_IMAGE="+image)
 	var img recording.DurableImage
 	data, err := os.ReadFile(image) //nolint:gosec // Test temp dir.
 	if err == nil {
@@ -969,10 +950,8 @@ func crashAt(t *testing.T, storage types.StorageMode, k int, powerCut bool) int 
 	return img.Syncs
 }
 
-// runCrashChild runs a corpus child scenario and SIGKILLs it once it reports
-// its crash point: the child alone, or its whole process tree. It returns
-// once every process of the tree has exited.
-func runCrashChild(t *testing.T, scenario string, tree bool, spool string, cfg *types.Recorder, env ...string) {
+// runCrashChild kills the child at its reported crash point.
+func runCrashChild(t *testing.T, scenario, spool string, cfg *types.Recorder, env ...string) {
 	t.Helper()
 	cfgJSON, err := json.Marshal(cfg)
 	if err != nil {
@@ -981,13 +960,9 @@ func runCrashChild(t *testing.T, scenario string, tree bool, spool string, cfg *
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$") //nolint:gosec // Re-executes this test binary.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, "ZWFM_RECORDING_FAKE_FFMPEG=")
-	})
-	cmd.Env = append(cmd.Env, recording.CorpusChildEnv+"="+scenario, "CORPUS_SPOOL="+spool,
-		"CORPUS_RECORDER="+string(cfgJSON), "ZWFM_RECORDING_FAKE_FFMPEG_STREAM=1")
+	cmd.Env = append(os.Environ(), recording.CorpusChildEnv+"="+scenario, "CORPUS_SPOOL="+spool,
+		"CORPUS_RECORDER="+string(cfgJSON), "ZWFM_RECORDING_FAKE_ENCODER_STREAM=1")
 	cmd.Env = append(cmd.Env, env...)
-	ownGroup(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -997,33 +972,14 @@ func runCrashChild(t *testing.T, scenario string, tree bool, spool string, cfg *
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	ready := make(chan bool, 1)
-	go func() {
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			if scanner.Text() == "CRASH-POINT" {
-				ready <- true
-				return
-			}
-		}
-		ready <- false
-	}()
-	var reached bool
-	select {
-	case reached = <-ready:
-	case <-ctx.Done():
-	}
-	if tree && reached {
-		killGroup(cmd.Process.Pid)
+	reached := false
+	for scanner := bufio.NewScanner(stdout); !reached && scanner.Scan(); {
+		reached = scanner.Text() == "CRASH-POINT"
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	if !reached {
-		killGroup(cmd.Process.Pid)
 		t.Fatalf("child never reached its crash point: %s", stderr.String())
-	}
-	if !waitGroupGone(cmd.Process.Pid, 10*time.Second) {
-		t.Fatal("FFmpeg children of the killed service did not exit")
 	}
 }
 
@@ -1036,7 +992,7 @@ func init() {
 			return 2
 		}
 		recording.ManualTimers(nil)
-		m, err := recording.NewManager(os.Args[0], os.Getenv("CORPUS_SPOOL"), 0, nil)
+		m, err := recording.NewManager(os.Getenv("CORPUS_SPOOL"), 0, nil)
 		if err != nil {
 			return 2
 		}
@@ -1052,7 +1008,6 @@ func init() {
 			recording.FireTimers(m)
 		}
 		feed(m, payload("hour-4"))
-		// Crash only once the streaming FFmpeg has written all of hour 4.
 		dirs := []string{os.Getenv("CORPUS_SPOOL"), cfg.LocalPath}
 		if !waitFor(10*time.Second, func() bool { return fileHolds(dirs, payload("hour-4")) }) {
 			return 4
@@ -1070,7 +1025,7 @@ func init() {
 		k, _ := strconv.Atoi(os.Getenv("CORPUS_SYNC"))
 		end := recording.CrashAtSync(k, os.Getenv("CORPUS_IMAGE"))
 		spool := os.Getenv("CORPUS_SPOOL")
-		m, err := recording.NewManager(os.Args[0], spool, 0, nil)
+		m, err := recording.NewManager(spool, 0, nil)
 		if err != nil {
 			return 2
 		}

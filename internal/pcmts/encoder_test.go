@@ -7,7 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/oszuidwest/zwfm-encoder/internal/ffmpeg"
+	"github.com/oszuidwest/zwfm-encoder/internal/proc"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -51,7 +51,7 @@ func TestEncoderLifecycle(t *testing.T) {
 			_, _ = e.WriteStdin(pcm[:5000]) // a partial block carries over
 			_, _ = e.WriteStdin(pcm[5000:])
 			e.CloseStdin()
-			if _, err := e.WriteStdin(tail); !errors.Is(err, ffmpeg.ErrStdinClosed) {
+			if _, err := e.WriteStdin(tail); !errors.Is(err, proc.ErrStdinClosed) {
 				t.Fatalf("WriteStdin() after CloseStdin = %v, want ErrStdinClosed", err)
 			}
 		}, nil, nil, NewMuxer().AppendBlock(nil, pcm)},
@@ -126,8 +126,7 @@ func (failingMuxer) AppendPCM(dst, _ []byte, end bool) ([]byte, error) {
 	return append(dst, "done"...), errCodec
 }
 
-// A codec failure fails only its own run, like a crashed FFmpeg, after the
-// output it finished.
+// TestEncoderCodecFailureFailsTheRun checks that readers receive completed output before the codec error.
 func TestEncoderCodecFailureFailsTheRun(t *testing.T) {
 	t.Parallel()
 	e := start(context.Background(), nil, failingMuxer{})

@@ -89,12 +89,8 @@ func TestFilenamePreparationRevalidatesConfigAndRun(t *testing.T) {
 			name = "new run"
 		}
 		t.Run(name, func(t *testing.T) {
-			executable, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
 			cfg := localOnDemandRecorder(t, "test")
-			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: executable, SpoolDir: t.TempDir()})
+			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 			entered, blocked := make(chan struct{}), make(chan struct{})
 			release := sync.OnceFunc(func() { close(blocked) })
 			originalReserve := reserveRecordingFile
@@ -144,7 +140,7 @@ func TestFilenamePreparationRevalidatesConfigAndRun(t *testing.T) {
 
 func TestHungFilenameCheckDoesNotMultiplyAcrossRestarts(t *testing.T) {
 	cfg := localOnDemandRecorder(t, "hung")
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, FFmpegPath: os.Args[0], SpoolDir: t.TempDir()})
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	var active, peak atomic.Int32
 	blocked := make(chan struct{})
 	release := sync.OnceFunc(func() { close(blocked) })

@@ -6,7 +6,7 @@ import (
 )
 
 func TestStartStopConcurrent(t *testing.T) {
-	m := NewManager("", 0, false, 0, nil)
+	m := NewManager(false, 0, false, 0, nil)
 	const iterations = 200
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -27,7 +27,7 @@ func TestStartStopConcurrent(t *testing.T) {
 }
 
 func TestStartStopCycle(t *testing.T) {
-	m := NewManager("", 0, false, 0, nil)
+	m := NewManager(false, 0, false, 0, nil)
 	for range 5 {
 		m.Start()
 		m.Start() // Confirms Start is idempotent.
@@ -37,7 +37,7 @@ func TestStartStopCycle(t *testing.T) {
 }
 
 func TestManagerStartIfActiveCannotReviveEndedSource(t *testing.T) {
-	m := NewManager("", 0, false, 0, nil)
+	m := NewManager(false, 0, false, 0, nil)
 	m.Start()
 	m.Stop()
 	// Checked under the lock Stop takes, or a start can pass it just before Stop.

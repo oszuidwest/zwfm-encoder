@@ -1,7 +1,6 @@
 package recording
 
 import (
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -11,14 +10,10 @@ import (
 
 func TestModeChangesRescheduleRecordingBounds(t *testing.T) {
 	neverRotate(t)
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	cfg := localOnDemandRecorder(t, "mode-bounds")
 	cfg.RecordingMode = types.RecordingHourly
 	r := newTestRecorder(t, GenericRecorderConfig{
-		Recorder: cfg, FFmpegPath: executable, SpoolDir: t.TempDir(), MaxDurationMinutes: 60,
+		Recorder: cfg, MaxDurationMinutes: 60,
 	})
 	t.Cleanup(func() { r.Stop() })
 	startCaptureTestRecorder(t, r)
@@ -99,7 +94,7 @@ func TestDurationLimitDiscardsQueuedCallbackAfterWriteError(t *testing.T) {
 			name = "unlimited restart"
 		}
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(fakeFFmpegFailWriteEnv, "1")
+			t.Setenv(fakeEncoderFailWriteEnv, "1")
 			cfg := localOnDemandRecorder(t, "duration")
 			m, r := startedTestManager(t, cfg)
 			if err := m.StartRecorder(cfg.ID); err != nil {
@@ -114,7 +109,7 @@ func TestDurationLimitDiscardsQueuedCallbackAfterWriteError(t *testing.T) {
 			if status := r.Status(); status.State != types.ProcessError || status.Error == "" {
 				t.Fatalf("old duration callback cleared the write error: %+v", status)
 			}
-			t.Setenv(fakeFFmpegFailWriteEnv, "")
+			t.Setenv(fakeEncoderFailWriteEnv, "")
 			if !limited {
 				m.SetMaxDurationMinutes(0)
 			}

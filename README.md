@@ -23,16 +23,16 @@ Audio streaming software for [ZuidWest FM](https://www.zuidwestfm.nl/) (Linux), 
 | macOS | Development only | CoreAudio (built in) |
 | Windows | Experimental | WASAPI (built in) |
 
-On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. An input saved by an earlier version (`audio=<name>`) is looked up by name; if no input or several inputs match, select the input again. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
+On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. An input saved by an earlier version (`audio=<name>`) is looked up by name; if no input or several inputs match, select the input again. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`. MP3 needs `libmp3lame.dll` or `libmp3lame-0.dll` next to `encoder.exe`; RareWares publishes an x64 build.
 
-On macOS the recording spool is `~/Library/Application Support/encoder/recordings`. The encoder captures audio through CoreAudio from the input chosen in the web interface. Allow microphone access for the app that starts it, such as Terminal, in System Settings > Privacy & Security > Microphone; while access is denied, capture does not start. An input saved as an FFmpeg device number such as `:0` no longer opens: select the input again in the web interface.
+On macOS the recording spool is `~/Library/Application Support/encoder/recordings`. The encoder captures audio through CoreAudio from the input chosen in the web interface. Allow microphone access for the app that starts it, such as Terminal, in System Settings > Privacy & Security > Microphone; while access is denied, capture does not start. An input saved as an FFmpeg device number such as `:0` no longer opens: select the input again in the web interface. MP3 needs libmp3lame: `brew install lame`.
 
 ## Requirements
 
 - Raspberry Pi 4 or 5
 - [HiFiBerry Digi+ I/O](https://www.hifiberry.com/shop/boards/hifiberry-digi-io/) or [HiFiBerry DAC+ ADC](https://www.hifiberry.com/shop/boards/dacplus-adc/) (not needed with a Dante-compatible input)
 - Raspberry Pi OS Trixie Lite (64-bit)
-- `ffmpeg` (only for MP3 streams, MP3 recordings and incident dumps; SRT, Opus and PCM are built in)
+- `libmp3lame0` (only for MP3 streams, MP3 recordings and incident dumps; the installer adds it; SRT, Opus and PCM are built in)
 - `alsa-utils` (optional; provides `alsamixer` and restores mixer settings at boot)
 
 ## Installation
@@ -62,7 +62,7 @@ Configuration is stored in `/etc/encoder/config.json`. For development, use the 
 
 Most settings are made in the web interface. These are not:
 
-- `system`: `port`, `bind_address`, `username`, `password`, `trusted_proxies`, `ffmpeg_path`
+- `system`: `port`, `bind_address`, `username`, `password`, `trusted_proxies`
 - `web`: `station_name`, `color_light`, `color_dark`
 - `audio.input` for a [Dante-compatible input](#dante-compatible-input)
 - `notifications.heartbeat.url` for the [heartbeat](#heartbeat)
