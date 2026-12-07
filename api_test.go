@@ -616,10 +616,7 @@ func assertEventView(
 }
 
 func healthFixture() healthInputs {
-	return healthInputs{
-		encoderStatus: types.EncoderStatus{State: types.StateRunning},
-		audioLevels:   audio.AudioLevels{},
-	}
+	return healthInputs{encoderStatus: types.EncoderStatus{State: types.StateRunning}}
 }
 
 func TestBuildHealthResponse(t *testing.T) {

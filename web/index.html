@@ -40,11 +40,11 @@
          data-variant="danger"
          role="alert"
          aria-live="assertive"
-         x-show="!ffmpegAvailable && [...streams, ...recorders].some(o => o.codec === 'mp3')"
+         x-show="!ffmpegAvailable && (config.silence_dump?.enabled || [...streams, ...recorders].some(o => o.codec === 'mp3'))"
          x-transition:enter="banner-enter"
          x-transition:leave="banner-leave"
          x-cloak>
-        <span class="message">FFmpeg not found. MP3 streams and recorders need FFmpeg: install it and restart the application.</span>
+        <span class="message">FFmpeg not found. MP3 streams, MP3 recorders and incident dumps need FFmpeg: install it and restart the application.</span>
     </div>
 
     <!-- Recording not available banner - persistent, non-dismissable -->
