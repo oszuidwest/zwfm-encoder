@@ -740,6 +740,14 @@ func TestNotificationTestEndpointPreflights(t *testing.T) {
 			call:       (*Server).handleAPITestWebhook,
 		},
 		{
+			name:       "webhook invalid url",
+			path:       "/api/notifications/test/webhook",
+			body:       `{"webhook_url":"not a url"}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "Webhook URL is invalid",
+			call:       (*Server).handleAPITestWebhook,
+		},
+		{
 			name:       "email missing secret",
 			path:       "/api/notifications/test/email",
 			body:       `{"graph_tenant_id":"tenant","graph_client_id":"client"}`,

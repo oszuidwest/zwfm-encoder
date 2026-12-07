@@ -789,7 +789,11 @@ func (s *Server) handleAPITestWebhook(w http.ResponseWriter, r *http.Request) {
 	webhookURL := deref(req.WebhookURL, cfg.WebhookURL)
 
 	if issues := types.ValidateWebhookURL(webhookURL, validation.RequireComplete); len(issues) > 0 {
-		s.writeError(w, http.StatusBadRequest, "No webhook URL configured")
+		msg := "No webhook URL configured"
+		if issues[0].Code == types.WebhookURLInvalid {
+			msg = "Webhook URL is invalid"
+		}
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
