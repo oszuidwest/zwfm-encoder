@@ -102,6 +102,7 @@ type Encoder struct {
 	startTime           time.Time
 	retryCount          int
 	backoff             *util.Backoff
+	streamStops         map[string]uint64                 // StopStream calls per stream ID; protected by mu
 	inputLostAt         time.Time                         // start of the open outage; zero when no input_lost awaits its input_restored
 	audioMu             sync.Mutex                        // guards audioRunID, steadyAudioSince, lastAudioAt and audioEnded
 	audioRunID          uint64                            // source run the audio times belong to
@@ -724,6 +725,7 @@ func (e *Encoder) ApplySettingsEffects() {
 func (e *Encoder) startStream(streamID string, runID uint64) error {
 	e.mu.RLock()
 	stopChan := e.stopChan
+	stops := e.streamStops[streamID]
 	e.mu.RUnlock()
 	active := func() bool { return e.consumerStartAllowed(runID, stopChan) }
 	if !active() {
@@ -738,7 +740,14 @@ func (e *Encoder) startStream(streamID string, runID uint64) error {
 		return ErrStreamDisabled
 	}
 
-	started, err := e.streamManager.StartIfActive(stream, active)
+	// A save stops the stream after writing its config, so a stop since stops was
+	// read means this copy may predate that save.
+	started, err := e.streamManager.StartIfActive(stream, func() bool {
+		e.mu.RLock()
+		stopped := e.streamStops[streamID] != stops
+		e.mu.RUnlock()
+		return !stopped && active()
+	})
 	if started != nil {
 		go e.streamManager.MonitorAndRetry(streamID, started, e, stopChan)
 	}
@@ -751,6 +760,12 @@ func (e *Encoder) startStream(streamID string, runID uint64) error {
 
 // StopStream terminates the stream with the given ID.
 func (e *Encoder) StopStream(streamID string) error {
+	e.mu.Lock()
+	if e.streamStops == nil {
+		e.streamStops = make(map[string]uint64)
+	}
+	e.streamStops[streamID]++
+	e.mu.Unlock()
 	return e.streamManager.Stop(streamID)
 }
 

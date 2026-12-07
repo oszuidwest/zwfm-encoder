@@ -429,7 +429,12 @@ func (s *Server) handleDeleteStream(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("failed to stop stream before delete", "stream_id", id, "error", err)
 	}
 
-	if err := s.config.RemoveStream(id); err != nil {
+	err := s.config.RemoveStream(id)
+	if config.Committed(err) {
+		// Also stop a start that claimed the stream between that stop and the removal.
+		_ = s.encoder.StopStream(id)
+	}
+	if err != nil {
 		s.writeConfigError(w, err)
 		return
 	}
