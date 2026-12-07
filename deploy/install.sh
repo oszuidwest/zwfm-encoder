@@ -15,7 +15,8 @@ BASH_FUNCTIONS_REF="main"
 FUNCTIONS_LIB_PATH=$(mktemp)
 FUNCTIONS_LIB_URL="https://raw.githubusercontent.com/oszuidwest/bash-functions/${BASH_FUNCTIONS_REF}/common-functions.sh"
 
-trap 'rm -f "$FUNCTIONS_LIB_PATH"' EXIT
+CONFIG_TMP=""
+trap 'rm -f -- "$FUNCTIONS_LIB_PATH" "$CONFIG_TMP"' EXIT
 
 # General Raspberry Pi configuration
 CONFIG_TXT_PATHS=("/boot/firmware/config.txt" "/boot/config.txt")
@@ -314,11 +315,8 @@ chmod 700 "$CONFIG_DIR"
 if [ "$KEEP_CONFIG" == "y" ]; then
   echo -e "${GREEN}✓ Keeping existing configuration${NC}"
 else
-  # Backup existing config if present (fresh install will overwrite)
-  if [ -f "$CONFIG_FILE" ]; then
-    echo -e "${BLUE}►► Backing up existing configuration...${NC}"
-    file_backup "$CONFIG_FILE"
-  fi
+  # Stage in root-owned /etc to avoid redirected writes, then rename into place.
+  CONFIG_TMP=$(mktemp -p "$(dirname "$CONFIG_DIR")" encoder-config.XXXXXX)
 
   # Generate configuration file using jq (minimal config, app fills defaults)
   echo -e "${BLUE}►► Generating configuration file...${NC}"
@@ -332,11 +330,17 @@ else
       system: ({ port: $port, bind_address: $bind_address, username: $username, password: . }),
       web: { station_name: $station_name },
       notifications: { heartbeat: { url: $heartbeat_url } }
-    }' > "$CONFIG_FILE"
+    }' > "$CONFIG_TMP"
 
   # Set proper ownership and permissions
-  chown encoder:encoder "$CONFIG_FILE"
-  chmod 600 "$CONFIG_FILE"
+  chown encoder:encoder "$CONFIG_TMP"
+  chmod 600 "$CONFIG_TMP"
+  if [ -f "$CONFIG_FILE" ]; then
+    CONFIG_BACKUP="${CONFIG_FILE}.bak.$(date +%Y%m%d%H%M%S)"
+    ln -PT "$CONFIG_FILE" "$CONFIG_BACKUP"
+    echo -e "${YELLOW}Backup of '${CONFIG_FILE}' created at '${CONFIG_BACKUP}'.${NC}"
+  fi
+  mv -T "$CONFIG_TMP" "$CONFIG_FILE"
   unset WEB_PASSWORD
   echo -e "${GREEN}✓ Configuration saved to ${CONFIG_FILE}${NC}"
 fi
