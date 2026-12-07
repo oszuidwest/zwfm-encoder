@@ -55,6 +55,7 @@ type fakeS3 struct {
 
 	mu           sync.Mutex
 	mode         string // "ok", "deny" or "hang"
+	deniedKey    string // PUTs signed with this access key are refused.
 	release      chan struct{}
 	held         int
 	conflictOnce bool // The next PUT finds a foreign object at its key.
@@ -148,7 +149,7 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "unexpected operation", http.StatusBadRequest)
 	case req.Header.Get("If-None-Match") != "*":
 		writeS3Error(w, http.StatusBadRequest, "UnconditionalWrite")
-	case s.mode == "deny":
+	case s.mode == "deny" || strings.Contains(req.Header.Get("Authorization"), "Credential="+s.deniedKey+"/"):
 		writeS3Error(w, http.StatusForbidden, "AccessDenied")
 	case s.conflictOnce:
 		s.conflictOnce = false
@@ -712,6 +713,30 @@ func TestInvariantConfigApplies(t *testing.T) {
 			}
 		})
 	}
+	// New keys alone keep the file, and its upload signs with them.
+	t.Run("ConfigApplies/KeysOnly", func(t *testing.T) {
+		s3 := newFakeS3(t, "ok")
+		cfg := corpusRecorder(t, "ck", types.StorageS3, types.RecordingOnDemand, s3)
+		m := newCorpusManager(t, t.TempDir(), s3, cfg)
+		record(t, m, cfg.ID, payload("before"))
+		s3.set(func(s *fakeS3) { s.deniedKey = cfg.S3AccessKeyID })
+		updated := *cfg
+		updated.S3AccessKeyID, updated.S3SecretAccessKey = "rotated", "rotated-secret"
+		if err := m.UpdateRecorder(&updated); err != nil {
+			t.Fatal(err)
+		}
+		recording.Settle(m)
+		feed(m, payload("after"))
+		if err := m.StopRecorder(cfg.ID); err != nil {
+			t.Fatal(err)
+		}
+		// One object; a slow save may add silence (zero bytes) between the payloads.
+		if !waitFor(5*time.Second, func() bool {
+			return strings.ReplaceAll(strings.Join(s3.bodies(), "\n"), "\x00", "") == payload("before")+payload("after")
+		}) {
+			t.Errorf("S3 holds %d recordings, want one with the audio from both sides of the save", len(s3.bodies()))
+		}
+	})
 }
 
 // I12: through an input outage the file keeps pace with the clock (silence),
