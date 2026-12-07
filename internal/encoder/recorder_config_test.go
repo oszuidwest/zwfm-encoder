@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
-	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -19,16 +18,13 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			e := newSourceLifecycleTestEncoder(t)
 			t.Cleanup(e.alertOrchestrator.Close)
-			path, spool := filepath.Join(t.TempDir(), "config.json"), t.TempDir()
+			path := filepath.Join(t.TempDir(), "config.json")
 			e.config = config.New(path)
 			if err := e.config.Load(); err != nil {
 				t.Fatal(err)
 			}
+			e.recordingManager.SetMaxDurationMinutes(0)
 			var err error
-			e.recordingManager, err = recording.NewManager(spool, 0, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
 			recorder := &types.Recorder{Name: "Before", Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
 				StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
 			// Config exists, but runtime has lost the recorder.
@@ -110,11 +106,8 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 			if err := e.config.Load(); err != nil {
 				t.Fatal(err)
 			}
+			e.recordingManager.SetMaxDurationMinutes(0)
 			var err error
-			e.recordingManager, err = recording.NewManager(t.TempDir(), 0, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
 			recorder := &types.Recorder{Name: "Before", Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
 				StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
 			if operation == "update" {

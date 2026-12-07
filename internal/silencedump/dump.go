@@ -92,16 +92,6 @@ type Capturer struct {
 	onDumpReady DumpCallback
 }
 
-// NewCapturer creates an audio incident dump capturer.
-// Its ring buffer is allocated lazily while capture is enabled.
-func NewCapturer(outputDir string, onDumpReady DumpCallback) *Capturer {
-	return &Capturer{
-		outputDir:   outputDir,
-		enabled:     true,
-		onDumpReady: onDumpReady,
-	}
-}
-
 // SetEnabled sets whether dump capture is active. Disabling releases the ring
 // buffer and clears any capture in progress.
 func (c *Capturer) SetEnabled(enabled bool) {

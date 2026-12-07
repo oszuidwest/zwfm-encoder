@@ -18,7 +18,6 @@ import (
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
-	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -374,11 +373,7 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 	}
 	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
-	e.recordingManager.Close()
-	var err error
-	if e.recordingManager, err = recording.NewManager(t.TempDir(), 0, nil); err != nil {
-		t.Fatal(err)
-	}
+	e.recordingManager.SetMaxDurationMinutes(0)
 	e.config.Audio.Input = "dante://tx/Left/Right"
 	sources := make(chan *io.PipeWriter, 1)
 	e.openDanteSource = func(ctx context.Context, _ string) (source, error) {

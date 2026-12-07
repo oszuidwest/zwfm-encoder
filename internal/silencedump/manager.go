@@ -15,9 +15,8 @@ import (
 type Manager struct {
 	mu sync.RWMutex
 
-	capturer    *Capturer
-	outputDir   string
-	onDumpReady DumpCallback
+	capturer  *Capturer
+	outputDir string
 
 	// Cleanup configuration
 	retentionDays int
@@ -33,13 +32,11 @@ func NewManager(canEncode bool, port int, enabled bool, retentionDays int, onDum
 
 	m := &Manager{
 		outputDir:     outputDir,
-		onDumpReady:   onDumpReady,
 		retentionDays: retentionDays,
 	}
 
 	if canEncode {
-		m.capturer = NewCapturer(outputDir, onDumpReady)
-		m.capturer.SetEnabled(enabled)
+		m.capturer = &Capturer{outputDir: outputDir, enabled: enabled, onDumpReady: onDumpReady}
 	}
 
 	return m

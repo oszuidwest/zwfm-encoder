@@ -49,23 +49,20 @@ func StartEncoder(ctx context.Context, out io.Writer, codec types.Codec, kbit in
 		return nil, fmt.Errorf("start %s encoder: %w", codec, err)
 	}
 	var mux muxer
+	var err error
+	kbit = cmp.Or(kbit, codec.DefaultBitrate())
 	switch codec {
 	case types.CodecPCM:
 		mux = NewMuxer()
 	case types.CodecOpus:
-		m, err := NewOpusMuxer(cmp.Or(kbit, codec.DefaultBitrate()))
-		if err != nil {
-			return nil, fmt.Errorf("start opus encoder: %w", err)
-		}
-		mux = m
+		mux, err = NewOpusMuxer(kbit)
 	case types.CodecMP3:
-		m, err := lame.NewEncoder(cmp.Or(kbit, codec.DefaultBitrate()))
-		if err != nil {
-			return nil, fmt.Errorf("start mp3 encoder: %w", err)
-		}
-		mux = m
+		mux, err = lame.NewEncoder(kbit)
 	default:
 		return nil, fmt.Errorf("start encoder: codec %q is not encoded in process", codec)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("start %s encoder: %w", codec, err)
 	}
 	return start(ctx, out, mux), nil
 }

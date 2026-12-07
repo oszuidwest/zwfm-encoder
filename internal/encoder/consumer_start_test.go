@@ -251,7 +251,7 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSourceLifecycleTestEncoder(t)
 			t.Cleanup(e.alertOrchestrator.Close)
-			runs := &encoderRuns{}
+			runs := &encoderRuns{runs: map[int]*proctest.Fake{}}
 			e.streamManager = streaming.NewManagerWith(runs.start)
 			port := acceptingSRTServer(t)
 			stream := types.Stream{ID: "s1", Enabled: true, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3, Bitrate: 192}
@@ -393,17 +393,14 @@ func assertExited(t *testing.T, run *proctest.Fake) {
 
 type encoderRuns struct {
 	mu   sync.Mutex
-	runs map[int][]*proctest.Fake
+	runs map[int]*proctest.Fake
 }
 
 func (r *encoderRuns) start(ctx context.Context, stream *types.Stream) (proc.Process, error) {
 	run := proctest.Start(ctx, proctest.Behavior{IgnoreStdinEnd: true})
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.runs == nil {
-		r.runs = map[int][]*proctest.Fake{}
-	}
-	r.runs[stream.Bitrate] = append(r.runs[stream.Bitrate], run)
+	r.runs[stream.Bitrate] = run
 	return run, nil
 }
 
@@ -412,10 +409,10 @@ func (r *encoderRuns) latest(t *testing.T, kbit int) *proctest.Fake {
 	deadline := time.Now().Add(types.StreamRestartDelay + 3*time.Second)
 	for {
 		r.mu.Lock()
-		runs := r.runs[kbit]
+		run := r.runs[kbit]
 		r.mu.Unlock()
-		if len(runs) > 0 {
-			return runs[len(runs)-1]
+		if run != nil {
+			return run
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("no encoder started at %d kbit/s", kbit)
