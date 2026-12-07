@@ -1019,7 +1019,7 @@
                                 <div class="group">
                                     <label for="stream-codec">Codec</label>
                                     <select id="stream-codec" x-model="streamForm.codec" @change="streamForm.bitrate = 0; markStreamFormDirty()">
-                                        <option value="mp3" :disabled="!ffmpegAvailable">MP3</option>
+                                        <option value="mp3" :disabled="!ffmpegAvailable" x-text="ffmpegAvailable ? 'MP3' : 'MP3 (needs FFmpeg)'">MP3</option>
                                         <option value="opus">Opus</option>
                                         <option value="pcm">PCM (uncompressed)</option>
                                     </select>
@@ -1112,7 +1112,7 @@
                                 <div class="group">
                                     <label for="recorder-codec">Codec</label>
                                     <select id="recorder-codec" x-model="recorderForm.codec" @change="recorderForm.bitrate = 0; markRecorderFormDirty()">
-                                        <option value="mp3" :disabled="!ffmpegAvailable">MP3</option>
+                                        <option value="mp3" :disabled="!ffmpegAvailable" x-text="ffmpegAvailable ? 'MP3' : 'MP3 (needs FFmpeg)'">MP3</option>
                                         <option value="opus">Opus</option>
                                         <option value="pcm">PCM (uncompressed)</option>
                                     </select>
