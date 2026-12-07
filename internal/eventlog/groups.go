@@ -190,7 +190,6 @@ func GroupEvents(events []EventView, streamExists func(streamID string) bool) Ev
 
 	sortItemsDesc(groups.Attention)
 	sortItemsDesc(groups.Resolved)
-	uniqueItemKeys(groups.Attention)
 	uniqueItemKeys(groups.Resolved)
 	return groups
 }
@@ -211,10 +210,11 @@ func uniqueItemKeys(items []EventGroupItem) {
 func (s *groupingState) process(event groupedEvent) {
 	s.enterRun(event.view.Run)
 	key := incidentGroupKeyForEvent(event)
-	if open := s.openByKey[key]; open != nil && eventClosesIncident(open, event) {
-		open.add(event)
-		open.stopped = event.view.Type == StreamStopped || isStoppedEnd(event.details)
-		s.closed = append(s.closed, open)
+	incident := s.openByKey[key]
+	if incident != nil && eventClosesIncident(incident, event) {
+		incident.add(event)
+		incident.stopped = event.view.Type == StreamStopped || isStoppedEnd(event.details)
+		s.closed = append(s.closed, incident)
 		delete(s.openByKey, key)
 		return
 	}
@@ -235,7 +235,6 @@ func (s *groupingState) process(event groupedEvent) {
 		return
 	}
 
-	incident := s.openByKey[key]
 	if incident == nil {
 		incident = newHistoricalIncident(event, key.source)
 		s.openByKey[key] = incident
@@ -341,7 +340,7 @@ func audioIncidentForDump(incidents []*historicalIncident, trigger string, incid
 	}
 	for _, incident := range slices.Backward(incidents) {
 		if incident.firstType == firstType && incident.incidentID == incidentID {
-			// A restart stopped this incident, so the dump is from a later run.
+			// An incident ended by a capture stop has no recovery dump.
 			if incident.stopped {
 				return nil
 			}

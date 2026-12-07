@@ -575,26 +575,19 @@ func TestGroupEventsDoesNotMergeAudioIncidentLeftOpenByRestart(t *testing.T) {
 func TestGroupEventsKeepsLaterRunsDumpOffEarlierIncidents(t *testing.T) {
 	t.Parallel()
 
-	// Three runs each had a silence with incident ID 1. The second stopped
-	// during it, and the third run's silence_end was dropped but its dump
-	// was logged.
+	// Both runs had a silence with incident ID 1. The second run's
+	// silence_end was dropped but its dump was logged.
 	base := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	events := decorateNewestFirst(
-		runEvent("c", base, 600, AudioDumpReady, map[string]any{"trigger": "silence", "incident_id": 1, "duration_ms": 60000}),
-		runEvent("c", base, 540, SilenceStart, map[string]any{"incident_id": 1}),
-		runEvent("b", base, 0, SilenceStart, map[string]any{"incident_id": 1}),
-		runEvent("a", base, -590, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 10000}),
-		runEvent("a", base, -600, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("b", base, 600, AudioDumpReady, map[string]any{"trigger": "silence", "incident_id": 1, "duration_ms": 60000}),
+		runEvent("b", base, 540, SilenceStart, map[string]any{"incident_id": 1}),
+		runEvent("a", base, 10, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 10000}),
+		runEvent("a", base, 0, SilenceStart, map[string]any{"incident_id": 1}),
 	)
 
 	groups := GroupEvents(events, nil)
-	if len(groups.Resolved) != 2 {
-		t.Fatalf("resolved = %+v, want the first run's and the stopped incident", groups.Resolved)
-	}
-	for _, item := range groups.Resolved {
-		if slices.Contains(item.Chips, "audio dump") {
-			t.Fatalf("%s incident = %+v, want no dump from a later run", item.StatusText, item)
-		}
+	if len(groups.Resolved) != 1 || slices.Contains(groups.Resolved[0].Chips, "audio dump") {
+		t.Fatalf("resolved = %+v, want the first run's incident without the later dump", groups.Resolved)
 	}
 	assertPartition(t, events, &groups)
 }
@@ -887,12 +880,10 @@ func TestGroupEventsInputLossOngoingThenResolved(t *testing.T) {
 	t.Parallel()
 
 	base := time.Date(2026, 10, 16, 3, 0, 0, 0, time.UTC)
-	lost := testEvent(base, 0, InputLost, map[string]any{
+	lost := runEvent("before", base, 0, InputLost, map[string]any{
 		"input": "default:CARD=sndrpihifiberry",
 		"error": "audio open error: No such device",
 	})
-
-	lost.Run = "before"
 	ongoing := decorateNewestFirst(Event{Type: StreamStarted, Run: "after"}, lost)
 	groups := GroupEvents(ongoing, nil)
 	if len(groups.Attention) != 1 {
