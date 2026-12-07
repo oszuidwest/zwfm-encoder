@@ -258,6 +258,11 @@ test('upload problems and low disks warn without taking the station off air', ()
     expect(s.level).toBe('warning');
 
     expect(status(app, { ...base, recording_available: false }).issues[0].title).toBe('Recording unavailable');
+
+    app.config.audio_input = '';
+    s = status(app, { encoder: { state: 'stopped' }, uploads: { lost: 1 }, recording_storage: [{ path: '/rec', low: true }] });
+    expect(pill(s)).toEqual(['warning', 'No input']);
+    expect(s.issues.map(i => i.key)).toEqual(['uploads', 'storage:/rec']);
 });
 
 test('rising drop counters warn; an old total or a restarted counter does not', () => {
@@ -282,6 +287,6 @@ test('rising drop counters warn; an old total or a restarted counter does not', 
     for (const samples of Object.values(app.dropSamples)) for (const sample of samples) sample.t -= 61_000;
     expect(at(52, 19, 8).issues).toEqual([]);
 
-    expect(at(2, 0, 1).issues).toEqual([]);
-    expect(at(14, 0, 1).issues.map(i => i.detail)).toEqual(['12 audio chunks dropped in the last minute']);
+    expect(at(undefined, 0, 1).issues).toEqual([]);
+    expect(at(12, 0, 1).issues.map(i => i.detail)).toEqual(['12 audio chunks dropped in the last minute']);
 });
