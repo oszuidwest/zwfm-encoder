@@ -234,6 +234,7 @@ func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
 	cfg, streamStatuses, recorderStatuses := s.outputStatuses()
 	status := s.encoder.Status()
 	status.StreamCount = len(cfg.Streams)
+	storage := s.encoder.RecordingStorageStatuses()
 
 	return types.WSRuntimeStatus{
 		Type:               "status",
@@ -246,7 +247,8 @@ func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
 		Version:            s.version.Info(),
 		EventSeq:           s.encoder.EventSeq(),
 		Uploads:            s.encoder.UploadBacklog(),
-		RecordingStorage:   s.encoder.RecordingStorageStatuses(),
+		RecordingStorage:   storage,
+		StorageProblem:     readyRecordingStorage(storage, cfg.Recorders).Message,
 	}
 }
 

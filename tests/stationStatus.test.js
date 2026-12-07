@@ -250,12 +250,16 @@ test('upload problems and low disks warn without taking the station off air', ()
             { path: '/rec', available_bytes: 1_400_000_000, total_bytes: 64e9, low: true, checked_at: '2026-12-07T21:00:00Z' },
             { path: '/mnt/usb', available_bytes: 0, total_bytes: 0, low: false, error: 'statfs /mnt/usb: no such file or directory', checked_at: '2026-12-07T21:00:00Z' },
         ],
+        // The server sends why /ready fails on storage; a low or unavailable disk already says it.
+        recording_storage_problem: 'recording storage is low, unavailable or stale',
     });
     expect(s.issues.map(i => [i.title, i.detail])).toEqual([
         ['Recording disk low: /rec', '1.4 GB free'],
         ['Recording disk unavailable: /mnt/usb', 'No such file or directory'],
     ]);
     expect(s.level).toBe('warning');
+    s = status(app, { ...base, recording_storage_problem: 'recording storage has not been checked' });
+    expect(s.issues.map(i => [i.title, i.detail])).toEqual([['Recording disk not checked', 'Recording storage has not been checked']]);
 
     expect(status(app, { ...base, recording_available: false }).issues[0].title).toBe('Recording unavailable');
 

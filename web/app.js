@@ -372,6 +372,7 @@ document.addEventListener('alpine:init', () => {
         deletingRecorders: {},
         uploads: { pending: 0, overdue: 0, failed: 0, lost: 0 },
         recordingStorage: [],
+        recordingStorageProblem: '',
         recorderForm: { ...DEFAULT_RECORDER, id: '' },
         recorderFormDirty: false,
 
@@ -557,6 +558,9 @@ document.addEventListener('alpine:init', () => {
                     warn(`storage:${disk.path}`, `Recording disk ${disk.error ? 'unavailable' : 'low'}: ${disk.path}`,
                         disk.error ? errorCause(disk.error) : `${formatBytes(disk.available_bytes)} free`);
                 }
+            }
+            if (this.recordingStorageProblem && !archiveIssues.some(i => i.key.startsWith('storage:'))) {
+                warn('storage', 'Recording disk not checked', errorCause(this.recordingStorageProblem));
             }
             if (!this.config.audio_input) {
                 return status(archiveIssues.length ? 'warning' : 'pending', 'No input', archiveIssues);
@@ -988,6 +992,7 @@ document.addEventListener('alpine:init', () => {
             this.recorderStatuses = msg.recorder_statuses || {};
             this.uploads = { pending: 0, overdue: 0, failed: 0, lost: 0, ...msg.uploads };
             this.recordingStorage = msg.recording_storage || [];
+            this.recordingStorageProblem = msg.recording_storage_problem || '';
 
             // Refresh visible history only when event_seq signals a new logged event.
             this.eventSeq = msg.event_seq ?? 0;

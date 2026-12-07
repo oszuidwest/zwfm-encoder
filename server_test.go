@@ -369,6 +369,7 @@ func TestWebSocketRouteServesSessionUntilDisconnect(t *testing.T) {
 	t.Parallel()
 
 	cfg := freshServer(t).config
+	cfg.Recording.Recorders = readyFixture().recorders // enabled, never scanned
 	enc, err := encoder.New(cfg, false, filepath.Join(t.TempDir(), "encoder.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -391,10 +392,14 @@ func TestWebSocketRouteServesSessionUntilDisconnect(t *testing.T) {
 	readType := func(want string) {
 		t.Helper()
 		var msg struct {
-			Type string `json:"type"`
+			Type           string `json:"type"`
+			StorageProblem string `json:"recording_storage_problem"`
 		}
 		if err := wsjson.Read(ctx, conn, &msg); err != nil || msg.Type != want {
 			t.Fatalf("message type = %q, %v; want %q", msg.Type, err, want)
+		}
+		if want == "status" && msg.StorageProblem != "recording storage has not been checked" {
+			t.Fatalf("storage verdict = %q, want the /ready one", msg.StorageProblem)
 		}
 	}
 	readType("status")

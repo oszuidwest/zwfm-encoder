@@ -484,6 +484,7 @@ type WSRuntimeStatus struct {
 	EventSeq           uint64                   `json:"event_seq"` // event-log change counter; clients refetch events only when it changes
 	Uploads            UploadBacklog            `json:"uploads"`
 	RecordingStorage   []RecordingStorageStatus `json:"recording_storage"`
+	StorageProblem     string                   `json:"recording_storage_problem,omitempty"` // why /ready fails on recording storage
 }
 
 // APIConfigResponse contains the complete encoder configuration for API responses.
