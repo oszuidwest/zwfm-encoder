@@ -54,7 +54,7 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			updates := make(chan []byte, 1)
-			s := &Server{config: cfg, wsClients: map[chan []byte]struct{}{updates: {}}}
+			s := &Server{config: cfg, encoder: newTestEncoder(t, cfg), wsClients: map[chan []byte]struct{}{updates: {}}}
 			handler := s.handleAPISettings
 			if tt.name == "regenerate-key" {
 				handler = s.handleAPIRegenerateKey
@@ -649,6 +649,21 @@ func TestBuildHealthResponse(t *testing.T) {
 	}
 }
 
+// newTestEncoder returns an encoder for handlers that save through it.
+func newTestEncoder(t *testing.T, cfg *config.Config) *encoder.Encoder {
+	t.Helper()
+	enc, err := encoder.New(cfg, "", filepath.Join(t.TempDir(), "encoder.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = enc.Close() })
+	// An operator stop, so a changed audio input does not start it.
+	if err := enc.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	return enc
+}
+
 func freshServer(t *testing.T) *Server {
 	t.Helper()
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
@@ -902,7 +917,7 @@ func seededServer(t *testing.T, upd *config.SettingsUpdate) *Server {
 	if err := cfg.ApplySettings(upd); err != nil {
 		t.Fatalf("ApplySettings() error = %v", err)
 	}
-	return &Server{config: cfg, encoder: &encoder.Encoder{}}
+	return &Server{config: cfg, encoder: newTestEncoder(t, cfg)}
 }
 
 // seededGraphSettings returns a saved Graph config that reaches runtime validation.
@@ -1026,7 +1041,7 @@ func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	if err := cfg.Load(); err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	s := &Server{config: cfg, encoder: &encoder.Encoder{}}
+	s := &Server{config: cfg, encoder: newTestEncoder(t, cfg)}
 	var update *config.SettingsUpdate
 	for pass := range 2 {
 		update = populatedAPISettingsUpdate(t, pass == 1)
@@ -1299,7 +1314,7 @@ func TestHandleStreamEndpointsRedactPassword(t *testing.T) {
 func TestHandleCreateStreamListenerDefaults(t *testing.T) {
 	t.Parallel()
 	s := freshServer(t)
-	s.encoder = &encoder.Encoder{}
+	s.encoder = newTestEncoder(t, s.config)
 	rec := runJSONHandler(t, s.handleCreateStream, http.MethodPost, "/api/streams", `{
 		"mode": "listener",
 		"host": "",
@@ -1416,12 +1431,7 @@ func TestHandleUpdateStreamPasswordKeepReplaceClear(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fixture := seededSensitiveServer(t)
-			enc, err := encoder.New(fixture.server.config, "", filepath.Join(t.TempDir(), "encoder.jsonl"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = enc.Close() })
-			fixture.server.encoder = enc
+			fixture.server.encoder = newTestEncoder(t, fixture.server.config)
 			rec := putStream(t, fixture.server, fixture.streamID, streamUpdateBody(t, tt.password, tt.clear))
 			assertStatus(t, rec, http.StatusOK)
 			stream := fixture.server.config.Stream(fixture.streamID)

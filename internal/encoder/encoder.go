@@ -692,6 +692,21 @@ func (e *Encoder) UpdateStream(stream *types.Stream) error {
 	return err
 }
 
+// AddStream saves a new stream and starts it while the encoder runs. A save in
+// the file but not confirmed by storage is still a change, so the stream starts.
+func (e *Encoder) AddStream(stream *types.Stream) error {
+	err := e.config.AddStream(stream)
+	if err != nil && !errors.Is(err, config.ErrSaveCommitted) {
+		return err
+	}
+	if e.State() == types.StateRunning {
+		if startErr := e.StartStream(stream.ID); startErr != nil {
+			slog.Warn("failed to start new stream", "stream_id", stream.ID, "error", startErr)
+		}
+	}
+	return err
+}
+
 // RestartStream restarts a stream only if its current source run remains active.
 // While the input is being reopened it only stops the stream, so the old
 // process cannot outlive the edit; the next source run starts it again.
@@ -728,6 +743,20 @@ func (e *Encoder) RestartStream(streamID string) {
 			slog.Warn("failed to restart stream", "stream_id", streamID, "error", err)
 		}
 	}()
+}
+
+// ApplySettings saves settings and applies them, restarting the input when it
+// changed. A save in the file but not confirmed by storage is still a change.
+func (e *Encoder) ApplySettings(s *config.SettingsUpdate, inputChanged bool) error {
+	err := e.config.ApplySettings(s)
+	if err != nil && !errors.Is(err, config.ErrSaveCommitted) {
+		return err
+	}
+	e.ApplySettingsEffects()
+	if inputChanged {
+		e.RestartInBackground()
+	}
+	return err
 }
 
 // ApplySettingsEffects synchronizes runtime services with saved settings.

@@ -243,17 +243,9 @@ func (s *Server) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Apply ALL settings atomically (single lock, single file write)
-	if err := s.config.ApplySettings(&req); err != nil {
+	if err := s.encoder.ApplySettings(&req, audioInputChanged); err != nil {
 		s.writeConfigError(w, err)
 		return
-	}
-
-	// Side effects after successful save
-	s.encoder.ApplySettingsEffects()
-
-	if audioInputChanged {
-		s.encoder.RestartInBackground()
 	}
 
 	s.broadcastConfigChanged()
@@ -343,15 +335,9 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persistence failures are server errors
-	if err := s.config.AddStream(stream); err != nil {
+	if err := s.encoder.AddStream(stream); err != nil {
 		s.writeConfigError(w, err)
 		return
-	}
-
-	if s.encoder.State() == types.StateRunning {
-		if err := s.encoder.StartStream(stream.ID); err != nil {
-			slog.Warn("failed to start new stream", "stream_id", stream.ID, "error", err)
-		}
 	}
 
 	s.broadcastConfigChanged()

@@ -20,6 +20,7 @@ import (
 
 	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
+	"github.com/oszuidwest/zwfm-encoder/internal/silencedump"
 	"github.com/oszuidwest/zwfm-encoder/internal/streaming"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -347,11 +348,65 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 	}
 }
 
+// A save in the file but not confirmed by storage is in effect, so the
+// runtime must follow it before the error is reported.
+func TestCommittedSaveReachesRuntimeWhenSyncFails(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		save    func(e *Encoder) error
+		applied func(e *Encoder) bool
+	}{
+		{
+			name: "stream added while running",
+			save: func(e *Encoder) error {
+				return e.AddStream(&types.Stream{Host: "127.0.0.1", Port: acceptingSRTServer(t), Codec: types.CodecOpus})
+			},
+			applied: func(e *Encoder) bool { return len(e.streamManager.Statuses()) == 1 },
+		},
+		{
+			name: "settings",
+			save: func(e *Encoder) error {
+				return e.ApplySettings(&config.SettingsUpdate{
+					SilenceThreshold:            config.DefaultSilenceThreshold,
+					SilenceDurationMs:           config.DefaultSilenceDurationMs,
+					SilenceRecoveryMs:           config.DefaultSilenceRecoveryMs,
+					PeakHoldMs:                  config.DefaultPeakHoldMs,
+					ChannelImbalanceThreshold:   config.DefaultChannelImbalanceThreshold,
+					ChannelImbalanceDurationMs:  config.DefaultChannelImbalanceDurationMs,
+					ChannelImbalanceRecoveryMs:  config.DefaultChannelImbalanceRecoveryMs,
+					RecordingMaxDurationMinutes: config.DefaultRecordingMaxDurationMinutes,
+					SilenceDumpEnabled:          true,
+				}, true)
+			},
+			applied: func(e *Encoder) bool { return e.silenceDumpManager.Enabled() && e.restartAgain },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSourceLifecycleTestEncoder(t)
+			t.Cleanup(e.alertOrchestrator.Close)
+			e.config = syncFailingConfig(t)
+			e.silenceDumpManager = silencedump.NewManager("ffmpeg", 0, false, 0, nil)
+			e.mu.Lock()
+			e.state, e.sourceRunID = types.StateRunning, 1
+			e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
+			// With a restart in progress, an input restart is only queued.
+			e.restarting = true
+			e.mu.Unlock()
+			if err := tc.save(e); !errors.Is(err, config.ErrSaveCommitted) {
+				t.Fatalf("save = %v, want %v", err, config.ErrSaveCommitted)
+			}
+			if !tc.applied(e) {
+				t.Fatal("the committed save did not reach the runtime")
+			}
+		})
+	}
+}
+
 // syncFailingConfig returns a config whose saves replace the file and then
 // fail to sync its directory: the rename works, opening the directory does not.
 func syncFailingConfig(t *testing.T) *config.Config {
 	t.Helper()
-	if os.Geteuid() == 0 {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs POSIX directory permissions as a regular user")
 	}
 	dir := t.TempDir()
