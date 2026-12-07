@@ -5,21 +5,11 @@ import (
 	"os"
 	"testing"
 
-	"github.com/oszuidwest/zwfm-encoder/internal/lame"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame/lametest"
 )
 
-func requireLAME(t *testing.T) {
-	t.Helper()
-	if err := lame.Available(); err != nil {
-		if os.Getenv("REQUIRE_LAME") != "" {
-			t.Fatalf("REQUIRE_LAME is set but %v", err)
-		}
-		t.Skip(err)
-	}
-}
-
 func TestRealLAMEWritesReservedMP3Output(t *testing.T) {
-	requireLAME(t)
+	lametest.Require(t)
 	useRealEncoder(t)
 	cfg := localOnDemandRecorder(t, "real-lame")
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})

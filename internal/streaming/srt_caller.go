@@ -120,7 +120,7 @@ func (c *srtCaller) run(endpoint string, sinks <-chan io.Writer, mpegts bool) {
 	c.send(endpoint, sinks, mpegts)
 	// From here on, a connection error must not replace the encoder's exit error.
 	c.fail(errCallerEnded)
-	encErr := c.Process.Wait() // exec requires Wait after all stdout reads
+	encErr := c.Process.Wait()
 	c.dialing.Wait()
 	if cause := context.Cause(c.failed); errors.Is(cause, errCallerEnded) || errors.Is(cause, context.Cause(c.ctx)) {
 		c.err = encErr

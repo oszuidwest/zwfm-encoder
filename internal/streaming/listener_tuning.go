@@ -11,16 +11,15 @@ import (
 const (
 	// listenerBufferDuration is the target buffered audio per subscriber.
 	listenerBufferDuration = 2 * time.Second
-	// minListenerQueueChunks keeps low-bitrate queues deep enough for bursts.
-	minListenerQueueChunks = 8
-	// maxListenerQueueChunks bounds memory per subscriber.
-	maxListenerQueueChunks = 256
 	// listenerLatencyPCM gives PCM retransmission time for its larger queue.
 	listenerLatencyPCM = time.Second
 	// opusChunkDuration is below the audio a stdout read holds at 256 kbit/s,
 	// the highest Opus bitrate (83 ms on average, measured), leaving room for
 	// shorter reads during VBR peaks.
 	opusChunkDuration = 60 * time.Millisecond
+	// mp3ChunkDuration is one MP3 frame: with 10 or 20 ms capture writes,
+	// stdout reads hold one frame on average (measured).
+	mp3ChunkDuration = 1152 * time.Second / pcmts.SampleRate
 )
 
 // listenerFanoutConfig returns an SRT fan-out config tuned for a listener stream.
@@ -36,16 +35,14 @@ func listenerFanoutConfig(stream *types.Stream) srtfanout.Config {
 }
 
 func listenerQueueChunks(stream *types.Stream) int {
+	chunk := mp3ChunkDuration
 	switch stream.Codec {
 	case types.CodecPCM:
-		return min(int(listenerBufferDuration/pcmts.BlockDuration), maxListenerQueueChunks)
+		chunk = pcmts.BlockDuration
 	case types.CodecOpus:
-		return int((listenerBufferDuration + opusChunkDuration - 1) / opusChunkDuration)
+		chunk = opusChunkDuration
 	}
-	bytesPerSec := listenerBytesPerSecond(stream)
-	targetBytes := bytesPerSec * int(listenerBufferDuration.Milliseconds()) / 1000
-	chunks := (targetBytes + encoderStdoutBufferSize - 1) / encoderStdoutBufferSize
-	return min(max(chunks, minListenerQueueChunks), maxListenerQueueChunks)
+	return int((listenerBufferDuration + chunk - 1) / chunk)
 }
 
 // listenerLatency returns PCM-specific SRT latency or the fan-out default.
@@ -54,13 +51,4 @@ func listenerLatency(stream *types.Stream) time.Duration {
 		return listenerLatencyPCM
 	}
 	return srtfanout.DefaultLatency
-}
-
-// listenerBytesPerSecond sizes the compressed codec's listener queue.
-func listenerBytesPerSecond(stream *types.Stream) int {
-	kbit := stream.Bitrate
-	if kbit <= 0 {
-		kbit = stream.Codec.DefaultBitrate()
-	}
-	return kbit * 1000 / 8
 }

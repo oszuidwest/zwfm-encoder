@@ -241,7 +241,7 @@ func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bo
 		return nil, err
 	}
 	// Stop may cancel the claim while old resources are released. The caller
-	// exec then refuses to start, and the listener binds only while it owns
+	// encoder then refuses to start, and the listener binds only while it owns
 	// the claim.
 	var started *Stream
 	if stream.ModeOrDefault() == types.StreamModeListener {
@@ -250,7 +250,7 @@ func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bo
 		started, err = m.startCaller(ctx, stream, placeholder)
 	}
 	if err != nil && errors.Is(context.Cause(ctx), errStoppedByUser) {
-		// Stop removed the claim mid-startup; as after a successful exec, that
+		// Stop removed the claim mid-startup; as after a successful start, that
 		// is not a failure.
 		return nil, nil
 	}
@@ -344,7 +344,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	m.mu.Lock()
 	if m.streams[stream.ID] != placeholder {
 		// Placeholder was removed by Stop/Remove during startup.
-		// Kill the process we just spawned and bail out.
+		// Stop the encoder we just started and bail out.
 		m.mu.Unlock()
 		result.Cancel(errStoppedByUser)
 		result.CloseStdin()
@@ -630,7 +630,7 @@ func (m *Manager) Stop(streamID string) error {
 		stream.cancel(errStoppedByUser)
 	}
 
-	// Cancel before removal: startup may own a listener or be about to exec.
+	// Cancel before removal: startup may own a listener or be about to start the encoder.
 	if stream.state == types.ProcessStarting {
 		delete(m.streams, streamID)
 		m.mu.Unlock()

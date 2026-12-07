@@ -110,7 +110,6 @@ type Encoder struct {
 	gfp     uintptr
 	samples []int16
 	out     []byte
-	partial []byte
 }
 
 // NewEncoder creates an MP3 encoder. For targets from 64 to 320 kbit/s,
@@ -141,36 +140,17 @@ func NewEncoder(kbit int) (*Encoder, error) {
 	return &Encoder{l: l, gfp: gfp}, nil
 }
 
-// AppendPCM appends encoded MP3 to dst, buffering incomplete PCM sample frames.
-// When end is true, it drops any incomplete sample frame and flushes LAME.
+// AppendPCM appends encoded MP3 to dst. Like the other pcmts muxers, it takes
+// whole sample frames; a trailing partial frame is dropped. When end is true,
+// it also flushes LAME.
 func (e *Encoder) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
 	if e.gfp == 0 {
 		return dst, errors.New("lame encoder closed")
 	}
-	if len(e.partial) > 0 {
-		need := frameBytes - len(e.partial)
-		if len(pcm) < need {
-			e.partial = append(e.partial, pcm...)
-			pcm = nil
-		} else {
-			e.partial = append(e.partial, pcm[:need]...)
-			var err error
-			if dst, err = e.encode(dst, e.partial); err != nil {
-				return dst, err
-			}
-			e.partial, pcm = e.partial[:0], pcm[need:]
-		}
-	}
-	whole := len(pcm) - len(pcm)%frameBytes
-	dst, err := e.encode(dst, pcm[:whole])
-	if err != nil {
+	dst, err := e.encode(dst, pcm)
+	if err != nil || !end {
 		return dst, err
 	}
-	e.partial = append(e.partial, pcm[whole:]...)
-	if !end {
-		return dst, nil
-	}
-	e.partial = e.partial[:0]
 	e.out = grow(e.out, 7200)                                 // Minimum flush buffer size recommended by lame.h.
 	n := e.l.encodeFlush(e.gfp, &e.out[0], int32(len(e.out))) //nolint:gosec // G115: buffer fits int32
 	if n < 0 {

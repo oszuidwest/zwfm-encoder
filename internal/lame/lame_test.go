@@ -52,15 +52,9 @@ func TestEncoderWritesConstantBitrateFrames(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewEncoder(%d) error = %v", kbit, err)
 		}
-		pcm := sine(sampleRate)
-		var out []byte
-		// Odd chunk sizes split sample frames between calls.
-		for chunk := pcm; len(chunk) > 0; {
-			n := min(1001, len(chunk))
-			if out, err = enc.AppendPCM(out, chunk[:n], false); err != nil {
-				t.Fatalf("AppendPCM() error = %v", err)
-			}
-			chunk = chunk[n:]
+		out, err := enc.AppendPCM(nil, sine(sampleRate), false)
+		if err != nil {
+			t.Fatalf("AppendPCM() error = %v", err)
 		}
 		if out, err = enc.AppendPCM(out, nil, true); err != nil {
 			t.Fatalf("AppendPCM(end) error = %v", err)

@@ -7,16 +7,11 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
-	"github.com/oszuidwest/zwfm-encoder/internal/lame"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame/lametest"
 )
 
 func TestEncodeToMP3WritesDump(t *testing.T) {
-	if err := lame.Available(); err != nil {
-		if os.Getenv("REQUIRE_LAME") != "" {
-			t.Fatalf("REQUIRE_LAME is set but %v", err)
-		}
-		t.Skip(err)
-	}
+	lametest.Require(t)
 	dir := t.TempDir()
 	start := time.Date(2026, 12, 7, 14, 30, 0, 0, time.UTC)
 	result := encodeToMP3(dir, make([]byte, 2*audio.BytesPerSecond), TriggerChannelImbalance, 7, start, time.Second)

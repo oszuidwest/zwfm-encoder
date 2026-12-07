@@ -23,8 +23,6 @@ const (
 	// fakeEncoderBlockWriterEnv keeps the reader open after the buffered output is written.
 	fakeEncoderBlockWriterEnv = "ZWFM_RECORDING_FAKE_ENCODER_BLOCK_WRITER"
 	fakeEncoderFailStartEnv   = "ZWFM_RECORDING_FAKE_ENCODER_FAIL_START"
-	// fakeEncoderFinalizeBarrierEnv delays the buffered write until the named file exists or ten seconds pass.
-	fakeEncoderFinalizeBarrierEnv = "ZWFM_RECORDING_FAKE_ENCODER_FINALIZE_BARRIER"
 	// fakeEncoderStreamEnv enables streaming so crash tests can recover an unfinished file.
 	fakeEncoderStreamEnv = "ZWFM_RECORDING_FAKE_ENCODER_STREAM"
 
@@ -81,7 +79,6 @@ type fakeEncoder struct {
 	failWrite                                      bool
 	limit                                          int64 // A negative limit allows unlimited buffered input.
 	finalize                                       time.Duration
-	barrier                                        string
 
 	done chan struct{}
 	err  error
@@ -102,7 +99,6 @@ func startFakeEncoder(file *os.File) (*fakeEncoder, error) {
 		failFinalize: os.Getenv(fakeEncoderFailFinalizeEnv) == "1",
 		limit:        -1,
 		finalize:     fakeEncoderFinalize,
-		barrier:      os.Getenv(fakeEncoderFinalizeBarrierEnv),
 		done:         make(chan struct{}),
 	}
 	switch os.Getenv(fakeEncoderFailWriteEnv) {
@@ -148,7 +144,7 @@ func (f *fakeEncoder) run() error {
 	if len(data) == 0 && f.emptyHeader {
 		data = []byte("header without audio")
 	}
-	if !f.pause(f.finalize) || !f.awaitBarrier() {
+	if !f.pause(f.finalize) {
 		return context.Cause(f.ctx)
 	}
 	if err := f.file.Truncate(0); err != nil {
@@ -179,21 +175,6 @@ func (f *fakeEncoder) pause(d time.Duration) bool {
 	case <-f.ctx.Done():
 		return false
 	}
-}
-
-func (f *fakeEncoder) awaitBarrier() bool {
-	if f.barrier == "" {
-		return true
-	}
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
-		if _, err := os.Stat(f.barrier); err == nil {
-			return true
-		}
-		if !f.pause(5 * time.Millisecond) {
-			return false
-		}
-	}
-	return true
 }
 
 // WriteStdin feeds PCM and returns [proc.ErrStdinClosed] after CloseStdin.

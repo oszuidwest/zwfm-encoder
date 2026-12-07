@@ -7,42 +7,23 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-func TestListenerQueueBuffersTargetDurationWithinBounds(t *testing.T) {
+func TestListenerQueueBuffersTargetDuration(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		codec   types.Codec
-		bitrate int
-		want    int
+		codec types.Codec
+		want  int
 	}{
 		// The PCM encoder writes one chunk per 10 ms block: 2 s / 10 ms.
-		{name: "pcm", codec: types.CodecPCM, want: 200},
+		{codec: types.CodecPCM, want: 200},
 		// Opus: ceil(2 s / 60 ms), at any bitrate.
-		{name: "opus", codec: types.CodecOpus, bitrate: 256, want: 34},
-		// MP3 default: ceil(40000 B/s * 2s / 4096) = 20 chunks.
-		{name: "mp3 default", codec: types.CodecMP3, want: 20},
-		// MP3 64k computes below the floor.
-		{name: "mp3 minimum", codec: types.CodecMP3, bitrate: 64, want: 8},
-		// A deliberately excessive bitrate is capped at the maximum.
-		{name: "maximum clamp", codec: types.CodecMP3, bitrate: 10000, want: maxListenerQueueChunks},
+		{codec: types.CodecOpus, want: 34},
+		// MP3: ceil(2 s / 24 ms), one frame per chunk.
+		{codec: types.CodecMP3, want: 84},
 	}
-	// Compressed codecs use kbit/s * 1000 / 8.
-	// Queue sizing remains clamped between the minimum and maximum chunk counts.
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			stream := &types.Stream{Codec: tt.codec, Bitrate: tt.bitrate}
-			chunks := listenerQueueChunks(stream)
-			if chunks != tt.want {
-				t.Fatalf("listenerQueueChunks() = %d, want %d", chunks, tt.want)
-			}
-
-			bufferedBytes := chunks * encoderStdoutBufferSize
-			targetBytes := listenerBytesPerSecond(stream) * int(listenerBufferDuration.Milliseconds()) / 1000
-			if chunks < maxListenerQueueChunks && bufferedBytes < targetBytes {
-				t.Fatalf("queue buffers %d bytes, want at least target %d bytes", bufferedBytes, targetBytes)
-			}
-		})
+		if got := listenerQueueChunks(&types.Stream{Codec: tt.codec}); got != tt.want {
+			t.Errorf("listenerQueueChunks(%s) = %d, want %d", tt.codec, got, tt.want)
+		}
 	}
 }
 

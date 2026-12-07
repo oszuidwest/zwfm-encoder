@@ -12,6 +12,7 @@ import (
 	"time"
 
 	srt "github.com/datarhei/gosrt"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame/lametest"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
@@ -36,7 +37,7 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 		t.Run(string(tc.codec), func(t *testing.T) {
 			t.Parallel()
 			if tc.codec == types.CodecMP3 {
-				requireLAME(t)
+				lametest.Require(t)
 			}
 			var (
 				mu   sync.Mutex
@@ -111,7 +112,7 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 
 func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 	t.Parallel()
-	requireLAME(t)
+	lametest.Require(t)
 	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "mp3-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3}
 	m, events := startStreamWith(t, nil, stream)
