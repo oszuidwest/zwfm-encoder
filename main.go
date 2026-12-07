@@ -85,11 +85,11 @@ func startApp(configPath string) (*app, error) {
 		return nil, err
 	}
 
-	mp3Err := lame.Available()
+	mp3Version, mp3Err := lame.Version()
 	if mp3Err != nil {
 		slog.Warn("MP3 streams, recordings and incident dumps are unavailable", "error", mp3Err)
 	} else {
-		slog.Info("libmp3lame loaded", "version", lame.Version())
+		slog.Info("libmp3lame loaded", "version", mp3Version)
 	}
 
 	enc, err := encoder.New(cfg, mp3Err == nil, eventlog.DefaultLogPath(cfg.Snapshot().WebPort))

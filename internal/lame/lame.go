@@ -43,11 +43,15 @@ type lib struct {
 var setupMu sync.Mutex
 
 var load = sync.OnceValues(func() (*lib, error) {
-	handle, err := openLibrary()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	var errs []error
+	for _, name := range candidates {
+		handle, err := openLibrary(name)
+		if err == nil {
+			return bind(handle)
+		}
+		errs = append(errs, err)
 	}
-	return bind(handle)
+	return nil, fmt.Errorf("%w: %w", ErrUnavailable, errors.Join(errs...))
 })
 
 // bind translates purego's panic on a missing symbol into [ErrUnavailable].
@@ -78,19 +82,13 @@ func bind(handle uintptr) (l *lib, err error) {
 	return l, nil
 }
 
-// Available returns nil if all required libmp3lame symbols are available.
-func Available() error {
-	_, err := load()
-	return err
-}
-
-// Version returns the libmp3lame version or an empty string on load failure.
-func Version() string {
+// Version returns the libmp3lame version, or an error if any required symbol is unavailable.
+func Version() (string, error) {
 	l, err := load()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return l.version()
+	return l.version(), nil
 }
 
 // Encoder converts 48 kHz s16le stereo PCM to constant-bitrate joint-stereo MP3.
