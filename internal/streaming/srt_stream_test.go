@@ -197,6 +197,20 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	assertUDPPortAvailable(t, port)
 }
 
+func TestListenerRebindsAfterSRTListenerStops(t *testing.T) {
+	t.Parallel()
+	port := testnet.FreeUDPPort(t)
+	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
+	m, events := startPCMStream(t, stream)
+	old := m.current(stream.ID)
+	old.backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
+	startMonitor(t, m, stream)
+	// Serve ends while the manager still owns the stream, as when Accept2 fails.
+	old.fanout.Shutdown()
+	events.waitFor(t, "stream_started", 2)
+	_ = dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port))).Close()
+}
+
 func TestStopEndsEncoderBehindLauncher(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

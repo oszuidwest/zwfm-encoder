@@ -2,6 +2,7 @@ package streaming
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -198,9 +199,9 @@ func (m *Manager) runWriter(streamID string, s *Stream) {
 	}
 }
 
-// Start launches a stream and reports whether it created a process, or a caller
-// entry kept in error for retry because its encoder failed to start; the latter
-// comes with that error.
+// Start launches a stream and reports whether it created a process, or an entry
+// kept in error for retry because the stream failed to start; the latter comes
+// with that error.
 //
 // The returned bool is false with a nil error when another path already owns the
 // stream or removed it during startup. Callers use it to avoid duplicate retry
@@ -223,8 +224,8 @@ func (m *Manager) StartIfActive(stream *types.Stream, active func() bool) (*Stre
 	return m.start(stream, nil, active)
 }
 
-// start launches stream and returns the running entry, or the caller entry kept
-// in error when its encoder failed to start, or nil when it did not create one.
+// start launches stream and returns the running entry, or the entry kept in
+// error when it failed to start, or nil when it did not create one.
 // A non-nil expected restricts the launch to replacing that exact entry, so a
 // retry monitor cannot revive a stream that Stop already removed.
 func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bool) (*Stream, error) {
@@ -274,7 +275,7 @@ func (m *Manager) claimStream(
 		m.mu.Unlock()
 		return nil, nil, nil // Already running or being started
 	}
-	if expected != nil && existing != expected {
+	if expected != nil && !m.ownsLocked(stream.ID, expected) {
 		m.mu.Unlock()
 		return nil, nil, nil // Stopped or replaced since the caller observed it
 	}
@@ -318,20 +319,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 
 	result, err := m.startCallerProcess(ctx, stream)
 	if err != nil {
-		// Keep the claim as a failed run, so the retry monitor backs off and retries it.
-		m.mu.Lock()
-		owned := m.streams[stream.ID] == placeholder
-		if owned {
-			placeholder.state, placeholder.lastError = types.ProcessError, err.Error()
-			placeholder.retryCount++
-			backoff.Next()
-		}
-		m.mu.Unlock()
-		if !owned {
-			return nil, err
-		}
-		m.emitEventWithMode(stream.ID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0)
-		return placeholder, err
+		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
 
 	s := &Stream{
@@ -379,6 +367,24 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	return s, nil
 }
 
+// keepFailedStart keeps the claim as a failed run, so the retry monitor backs
+// off and retries it. It returns no entry when Stop already took the claim.
+func (m *Manager) keepFailedStart(streamID string, placeholder *Stream, err error) (*Stream, error) {
+	m.mu.Lock()
+	owned := m.streams[streamID] == placeholder
+	if owned {
+		placeholder.state, placeholder.lastError = types.ProcessError, err.Error()
+		placeholder.retryCount++
+		placeholder.backoff.Next()
+	}
+	m.mu.Unlock()
+	if !owned {
+		return nil, err
+	}
+	m.emitEventWithMode(streamID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0)
+	return placeholder, err
+}
+
 func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (ffmpeg.Process, error) {
 	return ffmpeg.AsProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), func(ctx context.Context) (ffmpeg.Process, error) {
 		return m.startEncoder(ctx, stream)
@@ -397,8 +403,7 @@ func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream,
 
 	fanout, err := srtfanout.NewServer(listenerFanoutConfig(stream))
 	if err != nil {
-		m.removePlaceholder(stream.ID, placeholder)
-		return nil, err
+		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
 	// Bind under the lock Stop takes: Stop either removes the claim before the
 	// port is bound, or finds the listener on the placeholder and closes it.
@@ -414,8 +419,7 @@ func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream,
 		return nil, nil
 	}
 	if err != nil {
-		m.removePlaceholder(stream.ID, placeholder)
-		return nil, err
+		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
 
 	s := &Stream{
@@ -434,8 +438,7 @@ func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream,
 			slog.Warn("srt fanout shutdown after encoder start failure returned error",
 				"stream_id", stream.ID, "error", waitErr)
 		}
-		m.removePlaceholder(stream.ID, placeholder)
-		return nil, err
+		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
 
 	m.mu.Lock()
@@ -456,14 +459,6 @@ func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream,
 		0,
 	)
 	return s, nil
-}
-
-func (m *Manager) removePlaceholder(streamID string, placeholder *Stream) {
-	m.mu.Lock()
-	if m.streams[streamID] == placeholder {
-		delete(m.streams, streamID)
-	}
-	m.mu.Unlock()
 }
 
 func (m *Manager) startListenerEncoderRun(
@@ -815,9 +810,7 @@ func (m *Manager) Statuses() map[string]types.ProcessStatus {
 		if isListener {
 			stream.encoderMu.RLock()
 			encoderRunning = stream.encoder != nil
-			if stream.encoderLastErr != "" {
-				errMsg = stream.encoderLastErr
-			}
+			errMsg = cmp.Or(errMsg, stream.encoderLastErr)
 			stream.encoderMu.RUnlock()
 			if stream.fanout != nil {
 				clientCount = stream.fanout.ClientCount()
@@ -930,17 +923,16 @@ func resolveExitError(result ffmpeg.Process, err error) string {
 	return err.Error()
 }
 
-// handleStreamExit records the exit of the owned caller process and updates
+// handleStreamExit records the exit of the owned caller process or SRT listener and updates
 // its retry state. It returns false when the entry was stopped or replaced, in
 // which case Stop or the new owner handles the lifecycle and the monitor must
 // not act on the exit. Intentional stops are reported by Stop.
 func (m *Manager) handleStreamExit(
-	streamID string, owned *Stream, result ffmpeg.Process, err error, runDuration time.Duration,
+	streamID string, owned *Stream, cause, err error, runDuration time.Duration,
 ) bool {
-	cause := context.Cause(result.Context())
 	class := classifyStreamExit(owned.mode, err, cause)
 	failed := class == streamExitFailure && err != nil
-	errMsg := resolveExitError(result, err)
+	errMsg := resolveExitError(owned.result, err)
 
 	m.mu.Lock()
 	if !m.ownsLocked(streamID, owned) {
@@ -1009,8 +1001,7 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		default:
 		}
 
-		if owned.mode == types.StreamModeListener {
-			m.monitorListenerEncoder(streamID, owned, ctx, stopChan)
+		if owned.mode == types.StreamModeListener && !m.monitorListenerEncoder(streamID, owned, ctx, stopChan) {
 			return
 		}
 		if owned.backoff == nil {
@@ -1022,7 +1013,7 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		if result := owned.result; result != nil {
 			startTime := time.Now()
 			err := result.Wait()
-			if !m.handleStreamExit(streamID, owned, result, err, time.Since(startTime)) {
+			if !m.handleStreamExit(streamID, owned, context.Cause(result.Context()), err, time.Since(startTime)) {
 				return
 			}
 		}
@@ -1073,11 +1064,9 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 
 func (m *Manager) monitorListenerEncoder(
 	streamID string, stream *Stream, ctx StreamContext, stopChan <-chan struct{},
-) {
+) (retryStream bool) {
 	backoff := stream.backoff
-	if backoff == nil {
-		return
-	}
+monitor:
 	for {
 		select {
 		case <-stopChan:
@@ -1092,12 +1081,14 @@ func (m *Manager) monitorListenerEncoder(
 		run := stream.encoder
 		stream.encoderMu.RUnlock()
 		if run == nil {
-			return
+			return true // The listener failed to start; retry it.
 		}
 
 		select {
 		case <-stopChan:
 			return
+		case <-stream.fanout.ServeDone():
+			break monitor
 		case <-run.stdoutDone:
 		}
 
@@ -1114,10 +1105,7 @@ func (m *Manager) monitorListenerEncoder(
 			return
 		}
 
-		errMsg := resolveExitError(run.result, err)
-		if errMsg == "" {
-			errMsg = "listener encoder exited"
-		}
+		errMsg := cmp.Or(resolveExitError(run.result, err), "listener encoder exited")
 		m.recordListenerEncoderFailure(streamID, stream, backoff, errMsg, runDuration)
 
 		for {
@@ -1136,6 +1124,8 @@ func (m *Manager) monitorListenerEncoder(
 			select {
 			case <-stopChan:
 				return
+			case <-stream.fanout.ServeDone():
+				break monitor
 			case <-time.After(retryDelay):
 			}
 
@@ -1170,6 +1160,9 @@ func (m *Manager) monitorListenerEncoder(
 			break
 		}
 	}
+	m.stopEncoderRun(streamID, stream.detachEncoderRun(nil)) // Nothing to serve until the rebind.
+	stream.fanout.Shutdown()
+	return m.handleStreamExit(streamID, stream, nil, stream.fanout.Wait(), time.Since(stream.startTime))
 }
 
 // retryListenerEncoder starts a reserved listener encoder run. ended reports
