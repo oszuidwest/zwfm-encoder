@@ -12,21 +12,26 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
+func newRecorderConfigTest(t *testing.T, name string) (*Encoder, *types.Recorder, string) {
+	t.Helper()
+	e := newSourceLifecycleTestEncoder(t)
+	t.Cleanup(e.alertOrchestrator.Close)
+	path := filepath.Join(t.TempDir(), "config.json")
+	e.config = config.New(path)
+	if err := e.config.Load(); err != nil {
+		t.Fatal(err)
+	}
+	return e, &types.Recorder{Name: name, Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
+		StorageMode: types.StorageLocal, LocalPath: t.TempDir()}, path
+}
+
 func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 	// A fresh add cannot fail at runtime: the config generates a new ID.
 	for _, operation := range []string{"update", "remove"} {
 		t.Run(operation, func(t *testing.T) {
-			e := newSourceLifecycleTestEncoder(t)
-			t.Cleanup(e.alertOrchestrator.Close)
-			path := filepath.Join(t.TempDir(), "config.json")
-			e.config = config.New(path)
-			if err := e.config.Load(); err != nil {
-				t.Fatal(err)
-			}
+			e, recorder, path := newRecorderConfigTest(t, "Before")
 			e.recordingManager.SetMaxDurationMinutes(0)
 			var err error
-			recorder := &types.Recorder{Name: "Before", Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
-				StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
 			// Config exists, but runtime has lost the recorder.
 			if err := e.config.AddRecorder(recorder); err != nil {
 				t.Fatal(err)
@@ -64,15 +69,7 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 }
 
 func TestRecorderSaveFailureDoesNotRemoveRuntimeRecorder(t *testing.T) {
-	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
-	path := filepath.Join(t.TempDir(), "config.json")
-	e.config = config.New(path)
-	if err := e.config.Load(); err != nil {
-		t.Fatal(err)
-	}
-	recorder := &types.Recorder{Name: "Keep", Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
-		StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
+	e, recorder, path := newRecorderConfigTest(t, "Keep")
 	if err := e.AddRecorder(recorder); err != nil {
 		t.Fatal(err)
 	}
@@ -99,17 +96,10 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 	}
 	for _, operation := range []string{"add", "update"} {
 		t.Run(operation, func(t *testing.T) {
-			e := newSourceLifecycleTestEncoder(t)
-			t.Cleanup(e.alertOrchestrator.Close)
-			dir := t.TempDir()
-			e.config = config.New(filepath.Join(dir, "config.json"))
-			if err := e.config.Load(); err != nil {
-				t.Fatal(err)
-			}
+			e, recorder, path := newRecorderConfigTest(t, "Before")
+			dir := filepath.Dir(path)
 			e.recordingManager.SetMaxDurationMinutes(0)
 			var err error
-			recorder := &types.Recorder{Name: "Before", Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
-				StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
 			if operation == "update" {
 				if err := e.AddRecorder(recorder); err != nil {
 					t.Fatal(err)

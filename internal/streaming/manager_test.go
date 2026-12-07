@@ -7,7 +7,6 @@ import (
 	"net"
 	"slices"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -531,18 +530,6 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 		encoderRunKillTimeout = origKillTimeout
 	})
 	port := testnet.FreeUDPPort(t)
-	m := NewManagerWith(fakeStart(proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true, BlockStdin: true}))
-	var eventMu sync.Mutex
-	var events []streamEventForTest
-	m.SetEventCallback(func(_, _, mode, event, message, _ string, _ int) {
-		eventMu.Lock()
-		defer eventMu.Unlock()
-		events = append(events, streamEventForTest{
-			mode:    mode,
-			event:   event,
-			message: message,
-		})
-	}, nil)
 	stream := &types.Stream{
 		ID:      "listener-blocked-writer",
 		Enabled: true,
@@ -551,13 +538,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 		Port:    port,
 		Codec:   types.CodecMP3,
 	}
-	started, err := m.Start(stream)
-	if err != nil {
-		t.Fatalf("Start(listener) error = %v", err)
-	}
-	if !started {
-		t.Fatal("Start(listener) reported started=false")
-	}
+	m, events := startStreamWith(t, fakeStart(proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true, BlockStdin: true}), stream)
 	assertUDPPortUnavailable(t, port)
 	m.mu.Lock()
 	managed := m.streams[stream.ID]
@@ -577,17 +558,15 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 		m.MonitorAndRetry(stream.ID, m.current(stream.ID), ctx, stopChan)
 	}()
 	run := waitListenerRun(t, m, stream.ID, nil)
-	m.WriteAudioFanOut(bytes.Repeat([]byte{1}, 8*1024*1024))
+	m.WriteAudioFanOut([]byte{1})
 	waitForListenerWriterToTakeAudio(t, run)
 	run.result.(*proctest.Fake).CloseStdout()
 	secondRun := waitListenerRun(t, m, stream.ID, run)
 	if secondRun == run {
 		t.Fatal("listener retry reused the failed encoder run")
 	}
-	waitForStreamEventCount(t, &eventMu, &events, "stream_started", 2)
-	eventMu.Lock()
-	lastStarted := lastStreamEvent(events, "stream_started")
-	eventMu.Unlock()
+	events.waitFor(t, "stream_started", 2)
+	lastStarted := events.last("stream_started")
 	if lastStarted.mode != string(types.StreamModeListener) {
 		t.Fatalf("restart event mode = %q, want %q", lastStarted.mode, types.StreamModeListener)
 	}
@@ -618,41 +597,6 @@ type streamEventForTest struct {
 	event   string
 	message string
 	err     string
-}
-
-func waitForStreamEventCount(
-	t *testing.T,
-	mu *sync.Mutex,
-	events *[]streamEventForTest,
-	eventName string,
-	want int,
-) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		count := 0
-		for i := range *events {
-			if (*events)[i].event == eventName {
-				count++
-			}
-		}
-		mu.Unlock()
-		if count >= want {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %d %q events", want, eventName)
-}
-
-func lastStreamEvent(events []streamEventForTest, eventName string) streamEventForTest {
-	for _, event := range slices.Backward(events) {
-		if event.event == eventName {
-			return event
-		}
-	}
-	return streamEventForTest{}
 }
 
 func assertUDPPortAvailable(t *testing.T, port int) {

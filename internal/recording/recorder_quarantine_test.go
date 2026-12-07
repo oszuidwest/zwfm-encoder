@@ -110,22 +110,15 @@ func TestWriterTimeoutReportsOneErrorAndQuarantinesPartialAudio(t *testing.T) {
 	t.Cleanup(func() { writerDrainTimeout = originalTimeout })
 	r, events := errorTestRecorder(t, localOnDemandRecorder(t, "timeout"))
 	file := startCaptureTestRecorder(t, r)
-	r.WriteAudio(bytes.Repeat([]byte{1, 2, 3, 4}, 256*1024))
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		info, err := os.Stat(file)
-		if err == nil && info.Size() > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("fake encoder did not reach the blocked-write phase")
-		}
-		time.Sleep(time.Millisecond)
+	pcm := bytes.Repeat([]byte{1, 2, 3, 4}, 1025)
+	r.WriteAudio(pcm)
+	if !WaitFor(3*time.Second, func() bool { info, err := os.Stat(file); return err == nil && info.Size() > 0 }) {
+		t.Fatal("fake encoder did not reach the blocked-write phase")
 	}
 	r.Stop()
 	assertSingleRecorderError(t, r, events, file, "writer timed out")
 	assertRecordingQuarantined(t, r, file)
-	assertRecordedCapture(t, file, bytes.Repeat([]byte{1, 2, 3, 4}, 1024))
+	assertRecordedCapture(t, file, pcm[:4096])
 }
 
 func TestTicketReservesNameWithoutAnAudioFile(t *testing.T) {

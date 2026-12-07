@@ -1,6 +1,7 @@
 package streaming
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -43,12 +44,25 @@ func (r *streamEventRecorder) names() []string {
 func (r *streamEventRecorder) last(eventName string) streamEventForTest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return lastStreamEvent(r.events, eventName)
+	for _, event := range slices.Backward(r.events) {
+		if event.event == eventName {
+			return event
+		}
+	}
+	return streamEventForTest{}
 }
 
 func (r *streamEventRecorder) waitFor(t *testing.T, eventName string, want int) {
 	t.Helper()
-	waitForStreamEventCount(t, &r.mu, &r.events, eventName, want)
+	waitUntil(t, fmt.Sprintf("%d %q events", want, eventName), func() bool {
+		count := 0
+		for _, name := range r.names() {
+			if name == eventName {
+				count++
+			}
+		}
+		return count >= want
+	})
 }
 
 func waitMonitorDone(t *testing.T, done <-chan struct{}) {

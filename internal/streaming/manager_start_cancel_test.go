@@ -184,20 +184,10 @@ func TestStopKillsProcessOfStreamMarkedErrorByWriter(t *testing.T) {
 	}
 	result := m.current(cfg.ID).result
 	t.Cleanup(func() { result.Cancel(nil); _ = result.Wait() })
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		m.WriteAudioFanOut(make([]byte, 4096))
-		m.mu.RLock()
-		state := m.streams[cfg.ID].state
-		m.mu.RUnlock()
-		if state == types.ProcessError {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("writer never marked the stream as errored")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	m.WriteAudioFanOut([]byte{1})
+	waitStatus(t, m, cfg.ID, func(status types.ProcessStatus) bool {
+		return status.State == types.ProcessError
+	}, "writer to mark the stream as errored")
 	if err := m.Stop(cfg.ID); err != nil {
 		t.Fatal(err)
 	}
