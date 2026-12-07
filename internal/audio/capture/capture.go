@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
 // The PCM format every Source delivers: s16le, interleaved.
@@ -38,8 +40,7 @@ type Source interface {
 const queueChunks = 100
 
 // Queue is a Source that a device goroutine or callback feeds, read by one
-// reader. Push never blocks: a reader that falls behind loses the incoming
-// audio, so the device is always drained and Wait never depends on Read.
+// reader. Push never blocks and drops the oldest queued chunk on overflow.
 type Queue struct {
 	chunks  chan []byte
 	pending []byte // Owned by Read.
@@ -57,9 +58,7 @@ func NewQueue() *Queue {
 
 // Push queues pcm, whole frames that the queue owns from then on.
 func (q *Queue) Push(pcm []byte) {
-	select {
-	case q.chunks <- pcm:
-	default:
+	if util.OfferDropOldest(q.chunks, pcm, nil) {
 		q.drops.Add(1) // Read logs it, off the device's thread.
 	}
 }
