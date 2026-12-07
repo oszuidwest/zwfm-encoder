@@ -563,9 +563,6 @@ document.addEventListener('alpine:init', () => {
                 .filter(s => s.health !== 'off');
             const recorders = this.recorders.map(recorder => ({ recorder, health: this.recorderHealth(recorder) }))
                 .filter(r => r.health !== 'off');
-            // A listener can be ready with no clients, so enabled push streams take precedence.
-            const pushes = streams.filter(s => !this.isListenerStream(s.stream));
-            const deciding = pushes.length > 0 ? pushes : streams;
 
             const issues = [];
             const add = (key, severity, title, detail) => issues.push({ key, severity, title, detail });
@@ -648,6 +645,9 @@ document.addEventListener('alpine:init', () => {
             issues.sort((a, b) => (b.severity === 'danger') - (a.severity === 'danger'));
 
             const inputDown = issues.some(i => i.key === 'encoder' || i.key === 'input');
+            // A listener can be ready with no clients, so enabled push streams take precedence.
+            const pushes = streams.filter(s => !this.isListenerStream(s.stream));
+            const deciding = pushes.length > 0 ? pushes : streams;
             if (inputDown || (deciding.length > 0 && deciding.every(s => s.health === 'down'))) {
                 return status('danger', 'Off air', issues);
             }
