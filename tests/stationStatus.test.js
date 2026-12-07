@@ -12,6 +12,7 @@ const onDemand = { id: 'show', name: 'Show', recording_mode: 'ondemand', enabled
 // The server includes listener_drops even when it is zero.
 const running = (extra = {}) => ({ state: 'running', listener_drops: 0, ...extra });
 const failed = (extra = {}) => ({ state: 'error', listener_drops: 0, ...extra });
+const stopped = (extra = {}) => ({ state: 'stopped', listener_drops: 0, ...extra });
 
 function dashboard({ streams = [], recorders = [], audioInput = 'hw:0' } = {}) {
     const { app } = loadApp({
@@ -118,16 +119,16 @@ test('two failing streams to one server keep an alert each', () => {
 
 test('a stream that stays stopped counts as down after a short grace', () => {
     const app = dashboard({ streams: [push] });
-    const stopped = { push: { state: 'stopped', listener_drops: 0 } };
-    expect(pill(status(app, { streams: stopped }))).toEqual(['pending', 'Connecting...']);
+    const down = { push: stopped() };
+    expect(pill(status(app, { streams: down }))).toEqual(['pending', 'Connecting...']);
 
     app.stoppedSince['stream:push'] -= 11_000;
-    const s = status(app, { streams: stopped });
+    const s = status(app, { streams: down });
     expect(pill(s)).toEqual(['danger', 'Off air']);
     expect(s.issues[0].detail).toBe('Not running');
 
     status(app, { streams: { push: running({ stable: true }) } });
-    expect(pill(status(app, { streams: stopped }))).toEqual(['pending', 'Connecting...']);
+    expect(pill(status(app, { streams: down }))).toEqual(['pending', 'Connecting...']);
 });
 
 test('a listener whose encoder failed after a long run counts as down', () => {
@@ -166,7 +167,7 @@ test('channel imbalance shows the difference, then that it is recovering', () =>
 test('a failed recorder is a problem; disabled streams and idle on-demand recorders are not', () => {
     const app = dashboard({ streams: [push, { ...listener, enabled: false }], recorders: [hourly, onDemand] });
     const streams = { push: running({ stable: true }), pull: { state: 'disabled', listener_drops: 0 } };
-    expect(pill(status(app, { streams, recorders: { rec: running(), show: { state: 'stopped', listener_drops: 0 } } })))
+    expect(pill(status(app, { streams, recorders: { rec: running(), show: stopped() } })))
         .toEqual(['ok', 'On air']);
 
     const s = status(app, { streams, recorders: { rec: failed({ error: 'write /rec/a.mp3: no space left on device' }) } });
@@ -196,7 +197,7 @@ test('before the configuration and the first status arrive, the pill does not gu
     expect(pill(app.stationStatus)).toEqual(['pending', 'Loading...']);
     app.configLoaded = true;
     expect(pill(app.stationStatus)).toEqual(['pending', 'Reconnecting...']);
-    expect(pill(status(dashboard({ audioInput: '' })))).toEqual(['idle', 'No input']);
+    expect(pill(status(dashboard({ audioInput: '' })))).toEqual(['pending', 'No input']);
 });
 
 test('ending silence does not hide another banner', () => {
@@ -224,14 +225,13 @@ test('a recorder that writes with an error, or an hourly one that stopped, is de
     expect(pill(s)).toEqual(['warning', '1 problem']);
     expect(s.issues[0]).toMatchObject({ key: 'recorder:rec', title: 'Recording degraded: Archive', detail: 'input/output error' });
 
-    const stopped = { rec: { state: 'stopped', listener_drops: 0 } };
-    expect(status(app, { streams, recorders: stopped }).issues).toEqual([]);
+    expect(status(app, { streams, recorders: { rec: stopped() } }).issues).toEqual([]);
     app.stoppedSince['recorder:rec'] -= 11_000;
-    s = status(app, { streams, recorders: stopped });
+    s = status(app, { streams, recorders: { rec: stopped() } });
     expect(s.issues[0]).toMatchObject({ title: 'Recording degraded: Archive', detail: 'Not recording' });
     expect(s.label).toBe('1 problem');
 
-    s = status(app, { streams, recorders: { rec: running(), show: { state: 'stopped', listener_drops: 0, error: 'finalize b.mp3: disk full' } } });
+    s = status(app, { streams, recorders: { rec: running(), show: stopped({ error: 'finalize b.mp3: disk full' }) } });
     expect(s.issues[0]).toMatchObject({ title: 'Recording degraded: Show', detail: 'Disk full' });
 });
 

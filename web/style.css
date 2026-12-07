@@ -749,7 +749,6 @@
     }
 
     .status-pill {
-        flex-shrink: 0;
         padding: 0.1875rem 0.5rem;
         border-radius: var(--radius-md);
         font-size: var(--text-sm);
@@ -757,10 +756,6 @@
         white-space: nowrap;
         background: var(--state-bg);
         color: var(--state-color);
-    }
-
-    .status-pill.state-warning {
-        color: var(--warning-text);
     }
 
     .station-alerts {
@@ -2278,7 +2273,8 @@
         white-space: nowrap;
     }
 
-    .event-status.state-warning {
+    .event-status.state-warning,
+    .status-pill.state-warning {
         color: var(--warning-text);
     }
 
