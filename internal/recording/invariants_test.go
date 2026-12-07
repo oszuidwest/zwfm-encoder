@@ -30,6 +30,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/recording"
@@ -54,8 +57,8 @@ type fakeS3 struct {
 	url string
 
 	mu           sync.Mutex
-	mode         string // "ok", "deny" or "hang"
-	deniedKey    string // PUTs signed with this access key are refused and counted.
+	mode         string           // "ok", "deny" or "hang"
+	signer       *aws.Credentials // When set, PUTs not signed with this key pair are refused and counted.
 	deniedPuts   int
 	release      chan struct{}
 	held         int
@@ -71,6 +74,26 @@ type storedObject struct {
 }
 
 const foreignBody = "foreign object"
+
+// signedWith reports whether req carries a SigV4 signature made with creds.
+func signedWith(req *http.Request, creds *aws.Credentials) bool {
+	auth := req.Header.Get("Authorization")
+	_, scope, _ := strings.Cut(auth, "Credential=")
+	_, signed, _ := strings.Cut(auth, "SignedHeaders=")
+	signed, _, _ = strings.Cut(signed, ",")
+	scopeParts := strings.Split(scope, "/") // key/date/region/service/...
+	when, err := time.Parse("20060102T150405Z", req.Header.Get("X-Amz-Date"))
+	if err != nil || len(scopeParts) < 3 {
+		return false
+	}
+	check := httptest.NewRequest(req.Method, "http://"+req.Host+req.URL.RequestURI(), http.NoBody)
+	check.Header, check.ContentLength = http.Header{}, req.ContentLength
+	for _, name := range strings.Split(signed, ";") {
+		check.Header[http.CanonicalHeaderKey(name)] = req.Header.Values(name)
+	}
+	err = v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true }).SignHTTP(context.Background(), *creds, check, req.Header.Get("X-Amz-Content-Sha256"), "s3", scopeParts[2], when)
+	return err == nil && check.Header.Get("Authorization") == auth
+}
 
 func newFakeS3(t *testing.T, mode string) *fakeS3 {
 	t.Helper()
@@ -150,9 +173,9 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "unexpected operation", http.StatusBadRequest)
 	case req.Header.Get("If-None-Match") != "*":
 		writeS3Error(w, http.StatusBadRequest, "UnconditionalWrite")
-	case strings.Contains(req.Header.Get("Authorization"), "Credential="+s.deniedKey+"/"):
+	case s.signer != nil && !signedWith(req, s.signer):
 		s.deniedPuts++
-		fallthrough
+		writeS3Error(w, http.StatusForbidden, "SignatureDoesNotMatch")
 	case s.mode == "deny":
 		writeS3Error(w, http.StatusForbidden, "AccessDenied")
 	case s.conflictOnce:
@@ -717,15 +740,20 @@ func TestInvariantConfigApplies(t *testing.T) {
 			}
 		})
 	}
-	// New keys alone keep the file, and its upload signs with them.
+}
+
+// I7 for a key-only change: new keys alone keep the file, and its upload signs with them.
+func TestInvariantConfigAppliesKeysOnly(t *testing.T) {
 	t.Run("ConfigApplies/KeysOnly", func(t *testing.T) {
 		s3 := newFakeS3(t, "ok")
 		cfg := corpusRecorder(t, "ck", types.StorageS3, types.RecordingOnDemand, s3)
 		m := newCorpusManager(t, t.TempDir(), s3, cfg)
 		record(t, m, cfg.ID, payload("before"))
-		s3.set(func(s *fakeS3) { s.deniedKey = cfg.S3AccessKeyID })
 		updated := *cfg
 		updated.S3AccessKeyID, updated.S3SecretAccessKey = "rotated", "rotated-secret"
+		s3.set(func(s *fakeS3) {
+			s.signer = &aws.Credentials{AccessKeyID: "rotated", SecretAccessKey: "rotated-secret"}
+		})
 		if err := m.UpdateRecorder(&updated); err != nil {
 			t.Fatal(err)
 		}
@@ -743,7 +771,7 @@ func TestInvariantConfigApplies(t *testing.T) {
 		// The save came before the file was finalized, so its first upload signs with the new key.
 		s3.set(func(s *fakeS3) {
 			if s.deniedPuts != 0 {
-				t.Errorf("%d PUTs signed with the old access key", s.deniedPuts)
+				t.Errorf("%d PUTs not signed with the new key pair", s.deniedPuts)
 			}
 		})
 	})
