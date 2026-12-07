@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
 // The PCM format every Source delivers: s16le, interleaved.
@@ -57,20 +59,8 @@ func NewQueue() *Queue {
 
 // Push queues pcm, whole frames that the queue owns from then on.
 func (q *Queue) Push(pcm []byte) {
-	select {
-	case q.chunks <- pcm:
-		return
-	default:
-	}
-	select {
-	case <-q.chunks:
-		q.drops.Add(1) // Read reports the total, off the device's thread.
-	default:
-	}
-	select {
-	case q.chunks <- pcm:
-	default:
-		q.drops.Add(1) // An overlapping Push took the freed slot.
+	if util.OfferDropOldest(q.chunks, pcm, nil) {
+		q.drops.Add(1) // Read logs it, off the device's thread.
 	}
 }
 
