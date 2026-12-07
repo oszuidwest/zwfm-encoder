@@ -30,6 +30,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/recording"
@@ -54,7 +57,9 @@ type fakeS3 struct {
 	url string
 
 	mu           sync.Mutex
-	mode         string // "ok", "deny" or "hang"
+	mode         string           // "ok", "deny" or "hang"
+	signer       *aws.Credentials // When set, PUTs not signed with this key pair are refused and counted.
+	deniedPuts   int
 	release      chan struct{}
 	held         int
 	conflictOnce bool // The next PUT finds a foreign object at its key.
@@ -69,6 +74,26 @@ type storedObject struct {
 }
 
 const foreignBody = "foreign object"
+
+// signedWith reports whether req carries a SigV4 signature made with creds.
+func signedWith(req *http.Request, creds *aws.Credentials) bool {
+	auth := req.Header.Get("Authorization")
+	_, scope, _ := strings.Cut(auth, "Credential=")
+	_, signed, _ := strings.Cut(auth, "SignedHeaders=")
+	signed, _, _ = strings.Cut(signed, ",")
+	scopeParts := strings.Split(scope, "/") // key/date/region/service/...
+	when, err := time.Parse("20060102T150405Z", req.Header.Get("X-Amz-Date"))
+	if err != nil || len(scopeParts) < 3 {
+		return false
+	}
+	check := httptest.NewRequest(req.Method, "http://"+req.Host+req.URL.RequestURI(), http.NoBody)
+	check.Header, check.ContentLength = http.Header{}, req.ContentLength
+	for _, name := range strings.Split(signed, ";") {
+		check.Header[http.CanonicalHeaderKey(name)] = req.Header.Values(name)
+	}
+	err = v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true }).SignHTTP(context.Background(), *creds, check, req.Header.Get("X-Amz-Content-Sha256"), "s3", scopeParts[2], when)
+	return err == nil && check.Header.Get("Authorization") == auth
+}
 
 func newFakeS3(t *testing.T, mode string) *fakeS3 {
 	t.Helper()
@@ -148,6 +173,9 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "unexpected operation", http.StatusBadRequest)
 	case req.Header.Get("If-None-Match") != "*":
 		writeS3Error(w, http.StatusBadRequest, "UnconditionalWrite")
+	case s.signer != nil && !signedWith(req, s.signer):
+		s.deniedPuts++
+		writeS3Error(w, http.StatusForbidden, "SignatureDoesNotMatch")
 	case s.mode == "deny":
 		writeS3Error(w, http.StatusForbidden, "AccessDenied")
 	case s.conflictOnce:
@@ -712,6 +740,41 @@ func TestInvariantConfigApplies(t *testing.T) {
 			}
 		})
 	}
+}
+
+// I7 for a key-only change: new keys alone keep the file, and its upload signs with them.
+func TestInvariantConfigAppliesKeysOnly(t *testing.T) {
+	t.Run("ConfigApplies/KeysOnly", func(t *testing.T) {
+		s3 := newFakeS3(t, "ok")
+		cfg := corpusRecorder(t, "ck", types.StorageS3, types.RecordingOnDemand, s3)
+		m := newCorpusManager(t, t.TempDir(), s3, cfg)
+		record(t, m, cfg.ID, payload("before"))
+		updated := *cfg
+		updated.S3AccessKeyID, updated.S3SecretAccessKey = "rotated", "rotated-secret"
+		s3.set(func(s *fakeS3) {
+			s.signer = &aws.Credentials{AccessKeyID: "rotated", SecretAccessKey: "rotated-secret"}
+		})
+		if err := m.UpdateRecorder(&updated); err != nil {
+			t.Fatal(err)
+		}
+		recording.Settle(m)
+		feed(m, payload("after"))
+		if err := m.StopRecorder(cfg.ID); err != nil {
+			t.Fatal(err)
+		}
+		// One object; a slow save may add silence (zero bytes) between the payloads.
+		if !waitFor(5*time.Second, func() bool {
+			return strings.ReplaceAll(strings.Join(s3.bodies(), "\n"), "\x00", "") == payload("before")+payload("after")
+		}) {
+			t.Errorf("S3 holds %d recordings, want one with the audio from both sides of the save", len(s3.bodies()))
+		}
+		// The save came before the file was finalized, so its first upload signs with the new key.
+		s3.set(func(s *fakeS3) {
+			if s.deniedPuts != 0 {
+				t.Errorf("%d PUTs not signed with the new key pair", s.deniedPuts)
+			}
+		})
+	})
 }
 
 // I12: through an input outage the file keeps pace with the clock (silence),
