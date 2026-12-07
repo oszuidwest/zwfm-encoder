@@ -315,8 +315,7 @@ chmod 700 "$CONFIG_DIR"
 if [ "$KEEP_CONFIG" == "y" ]; then
   echo -e "${GREEN}✓ Keeping existing configuration${NC}"
 else
-  # Stage the config in root-owned /etc, so no entry in the encoder account's
-  # directory can redirect a root write, and it replaces the old one whole.
+  # Stage in root-owned /etc to avoid redirected writes, then rename into place.
   CONFIG_TMP=$(mktemp -p "$(dirname "$CONFIG_DIR")" encoder-config.XXXXXX)
 
   # Generate configuration file using jq (minimal config, app fills defaults)
