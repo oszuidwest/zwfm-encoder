@@ -244,16 +244,16 @@ func (s *Server) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Apply ALL settings atomically (single lock, single file write)
-	if err := s.config.ApplySettings(&req); err != nil {
+	err := s.config.ApplySettings(&req)
+	if config.Committed(err) {
+		s.encoder.ApplySettingsEffects()
+		if audioInputChanged {
+			s.encoder.RestartInBackground()
+		}
+	}
+	if err != nil {
 		s.writeConfigError(w, err)
 		return
-	}
-
-	// Side effects after successful save
-	s.encoder.ApplySettingsEffects()
-
-	if audioInputChanged {
-		s.encoder.RestartInBackground()
 	}
 
 	s.broadcastConfigChanged()
@@ -343,15 +343,15 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persistence failures are server errors
-	if err := s.config.AddStream(stream); err != nil {
-		s.writeConfigError(w, err)
-		return
-	}
-
-	if s.encoder.State() == types.StateRunning {
+	err = s.config.AddStream(stream)
+	if config.Committed(err) && s.encoder.State() == types.StateRunning {
 		if err := s.encoder.StartStream(stream.ID); err != nil {
 			slog.Warn("failed to start new stream", "stream_id", stream.ID, "error", err)
 		}
+	}
+	if err != nil {
+		s.writeConfigError(w, err)
+		return
 	}
 
 	s.broadcastConfigChanged()
@@ -400,14 +400,15 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persistence failures are server errors (not-found can happen on concurrent delete)
-	if err := s.config.UpdateStream(updated); err != nil {
+	err = s.config.UpdateStream(updated)
+	if config.Committed(err) {
+		// The encoder owns the delay and binds the delayed start to the current source run.
+		s.encoder.RestartStream(id)
+	}
+	if err != nil {
 		s.writeConfigError(w, err)
 		return
 	}
-
-	// Restart stream if encoder is running; the encoder owns the delay and
-	// binds the delayed start to the current source run.
-	s.encoder.RestartStream(id)
 
 	s.broadcastConfigChanged()
 	s.writeJSON(w, http.StatusOK, redactStream(updated))
@@ -789,7 +790,11 @@ func (s *Server) handleAPITestWebhook(w http.ResponseWriter, r *http.Request) {
 	webhookURL := deref(req.WebhookURL, cfg.WebhookURL)
 
 	if issues := types.ValidateWebhookURL(webhookURL, validation.RequireComplete); len(issues) > 0 {
-		s.writeError(w, http.StatusBadRequest, "No webhook URL configured")
+		msg := "No webhook URL configured"
+		if issues[0].Code == types.WebhookURLInvalid {
+			msg = "Webhook URL is invalid"
+		}
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -878,7 +883,7 @@ func (s *Server) handleAPITestZabbix(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAPIRegenerateKey(w http.ResponseWriter, r *http.Request) {
 	newKey := config.GenerateAPIKey()
 	err := s.config.SetRecordingAPIKey(newKey)
-	if err != nil && !errors.Is(err, config.ErrSaveCommitted) {
+	if !config.Committed(err) {
 		s.writeConfigError(w, err)
 		return
 	}

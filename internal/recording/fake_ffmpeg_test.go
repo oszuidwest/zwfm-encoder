@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	// Recorder tests must not depend on the host's NTP state.
-	clockSynced = func() bool { return true }
+	ClockSynced = func() bool { return true }
 	if name := os.Getenv(CorpusChildEnv); name != "" {
 		child, ok := CorpusChildren[name]
 		if !ok {

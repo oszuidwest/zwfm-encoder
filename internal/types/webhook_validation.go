@@ -18,11 +18,8 @@ const (
 
 // ValidateWebhookURL reports webhook URL validation issues.
 //
-// In AllowEmpty mode, an empty URL is accepted; a non-empty URL must parse as
-// a request URI. In RequireComplete mode, the URL must be non-empty; the
-// format is not re-checked (preserving the historical behavior where invalid
-// URLs surface as runtime errors from the HTTP layer rather than preflight
-// validation).
+// A non-empty URL must parse as a request URI. An empty URL is accepted in
+// AllowEmpty mode and rejected in RequireComplete mode.
 func ValidateWebhookURL(rawURL string, mode validation.Mode) validation.Issues {
 	if rawURL == "" {
 		if mode == validation.RequireComplete {
@@ -30,10 +27,8 @@ func ValidateWebhookURL(rawURL string, mode validation.Mode) validation.Issues {
 		}
 		return nil
 	}
-	if mode == validation.AllowEmpty {
-		if _, err := url.ParseRequestURI(rawURL); err != nil {
-			return validation.Issues{{Field: "url", Code: WebhookURLInvalid}}
-		}
+	if _, err := url.ParseRequestURI(rawURL); err != nil {
+		return validation.Issues{{Field: "url", Code: WebhookURLInvalid}}
 	}
 	return nil
 }

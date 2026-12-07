@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
@@ -49,12 +50,20 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 			if err := cfg.Load(); err != nil {
 				t.Fatal(err)
 			}
-			body, err := json.Marshal(validBaselineSettings(cfg))
+			update := validBaselineSettings(cfg)
+			update.AudioInput = "test-input"
+			listAudioDevice(t, update.AudioInput)
+			body, err := json.Marshal(update)
 			if err != nil {
 				t.Fatal(err)
 			}
 			updates := make(chan []byte, 1)
-			s := &Server{config: cfg, wsClients: map[chan []byte]struct{}{updates: {}}}
+			enc, err := encoder.New(cfg, "", filepath.Join(t.TempDir(), "encoder.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = enc.Close() })
+			s := &Server{config: cfg, encoder: enc, wsClients: map[chan []byte]struct{}{updates: {}}}
 			handler := s.handleAPISettings
 			if tt.name == "regenerate-key" {
 				handler = s.handleAPIRegenerateKey
@@ -64,7 +73,13 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // Restore for cleanup.
-			rec := runJSONHandler(t, handler, http.MethodPost, "/api/"+tt.name, string(body))
+			var rec *httptest.ResponseRecorder
+			synctest.Test(t, func(t *testing.T) {
+				rec = runJSONHandler(t, handler, http.MethodPost, "/api/"+tt.name, string(body))
+			})
+			if got := enc.Status().LastError; tt.name == "settings" && !strings.Contains(got, encoder.ErrFFmpegNotAvailable.Error()) {
+				t.Fatalf("restart after committed input change: last error = %q", got)
+			}
 			assertStatus(t, rec, tt.status)
 			response := decodeJSON[map[string]string](t, rec.Body.Bytes())
 			if got := response["api_key"]; tt.name == "regenerate-key" && (got == "" || got != cfg.RecordingAPIKey()) {
@@ -740,6 +755,14 @@ func TestNotificationTestEndpointPreflights(t *testing.T) {
 			call:       (*Server).handleAPITestWebhook,
 		},
 		{
+			name:       "webhook invalid url",
+			path:       "/api/notifications/test/webhook",
+			body:       `{"webhook_url":"not a url"}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "Webhook URL is invalid",
+			call:       (*Server).handleAPITestWebhook,
+		},
+		{
 			name:       "email missing secret",
 			path:       "/api/notifications/test/email",
 			body:       `{"graph_tenant_id":"tenant","graph_client_id":"client"}`,
@@ -1028,8 +1051,8 @@ func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	}
 	s := &Server{config: cfg, encoder: &encoder.Encoder{}}
 	var update *config.SettingsUpdate
-	for pass := range 2 {
-		update = populatedAPISettingsUpdate(t, pass == 1)
+	for pass := range 3 {
+		update = populatedAPISettingsUpdate(t, pass)
 		body, err := json.Marshal(update)
 		if err != nil {
 			t.Fatalf("marshal SettingsUpdate: %v", err)
@@ -1094,14 +1117,14 @@ func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	}
 }
 
-func populatedAPISettingsUpdate(t *testing.T, invertBools bool) *config.SettingsUpdate {
+func populatedAPISettingsUpdate(t *testing.T, pass int) *config.SettingsUpdate {
 	t.Helper()
 	value := reflect.New(reflect.TypeFor[config.SettingsUpdate]()).Elem()
-	populateAPISettingsValue(t, value, "SettingsUpdate", invertBools)
+	populateAPISettingsValue(t, value, "SettingsUpdate", pass, new(int))
 	return value.Addr().Interface().(*config.SettingsUpdate)
 }
 
-func populateAPISettingsValue(t *testing.T, value reflect.Value, path string, invertBools bool) {
+func populateAPISettingsValue(t *testing.T, value reflect.Value, path string, pass int, flags *int) {
 	t.Helper()
 	valueType := value.Type()
 	for i := range value.NumField() {
@@ -1119,9 +1142,10 @@ func populateAPISettingsValue(t *testing.T, value reflect.Value, path string, in
 
 		switch field.Kind() {
 		case reflect.Struct:
-			populateAPISettingsValue(t, field, fieldPath, invertBools)
+			populateAPISettingsValue(t, field, fieldPath, pass, flags)
 		case reflect.Bool:
-			field.SetBool(validAPISettingsBool(fieldPath, invertBools))
+			*flags++
+			field.SetBool(validAPISettingsBool(fieldPath, *flags, pass))
 		case reflect.String:
 			field.SetString(validAPISettingsString(fieldInfo.Name))
 		case reflect.Int, reflect.Int64:
@@ -1134,8 +1158,13 @@ func populateAPISettingsValue(t *testing.T, value reflect.Value, path string, in
 	}
 }
 
-func validAPISettingsBool(fieldPath string, invert bool) bool {
-	return (len(fieldPath)%2 == 1) != invert
+// validAPISettingsBool gives every flag both values in passes 0 and 1 and
+// alternates neighbouring flags in pass 2, so swapping any two Zabbix flags fails.
+func validAPISettingsBool(fieldPath string, n, pass int) bool {
+	if pass == 2 {
+		return n%2 == 1
+	}
+	return (len(fieldPath)%2 == 1) != (pass == 1)
 }
 
 func validAPISettingsString(fieldName string) string {

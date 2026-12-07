@@ -38,10 +38,10 @@ func TestValidateWebhookURL(t *testing.T) {
 			wantCodes: []string{WebhookURLRequired},
 		},
 		{
-			name:      "RequireComplete accepts any non-empty URL without format check",
+			name:      "RequireComplete rejects unparseable URL",
 			url:       "not a url",
 			mode:      validation.RequireComplete,
-			wantCodes: nil,
+			wantCodes: []string{WebhookURLInvalid},
 		},
 		{
 			name:      "RequireComplete accepts valid URL",
