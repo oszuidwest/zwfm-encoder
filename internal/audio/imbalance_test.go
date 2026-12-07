@@ -29,7 +29,7 @@ func TestImbalanceDetectorEntersAfterDuration(t *testing.T) {
 		t.Fatalf("entered before duration elapsed: %+v", e)
 	}
 	e = d.Update(-10, -30, cfg, base.Add(15000*time.Millisecond))
-	if !e.JustEntered || !e.InImbalance || e.Level != ImbalanceLevelActive {
+	if !e.JustEntered || !e.InImbalance || e.Recovering || e.Level != ImbalanceLevelActive {
 		t.Fatalf("did not enter at duration threshold: %+v", e)
 	}
 	if e.DurationMs != 15000 {
@@ -43,7 +43,7 @@ func TestImbalanceDetectorRecoversAfterRecovery(t *testing.T) {
 	base := time.Now()
 	d.Update(-10, -30, cfg, base)
 	d.Update(-10, -30, cfg, base.Add(15000*time.Millisecond)) // Enters confirmed imbalance.
-	if e := d.Update(-10, -11, cfg, base.Add(16000*time.Millisecond)); e.JustRecovered || !e.InImbalance {
+	if e := d.Update(-10, -11, cfg, base.Add(16000*time.Millisecond)); e.JustRecovered || !e.InImbalance || !e.Recovering {
 		t.Fatalf("recovered too early: %+v", e)
 	}
 	e := d.Update(-10, -11, cfg, base.Add(21000*time.Millisecond))

@@ -395,8 +395,6 @@ document.addEventListener('alpine:init', () => {
         vuModeLabels: { peak: 'Peak', rms: 'RMS', wave: 'Wave' },
         clipActive: false,
         clipTimeout: null,
-        // During recovery, levels messages still report active silence but omit its duration.
-        silenceLastMs: 0,
 
         // Configuration from REST API (fetched once, updated on config_changed)
         config: {
@@ -595,14 +593,14 @@ document.addEventListener('alpine:init', () => {
 
             const silence = this.getSilenceState();
             if (silence) {
-                const duration = EVENT_HELPERS.formatSmartDuration(this.silenceLastMs);
+                const duration = EVENT_HELPERS.formatSmartDuration(this.levels.silence_duration_ms || 0);
                 add('silence', silence === 'critical' ? 'danger' : 'warning', 'Silence on input',
-                    this.levels.silence_duration_ms ? `No audio for ${duration}` : `Audio returning after ${duration}`);
+                    this.levels.silence_recovering ? `Audio returning after ${duration}` : `No audio for ${duration}`);
             }
             if (this.levels.channel_imbalance_level === 'active') {
-                add('imbalance', 'warning', 'Channel imbalance', this.levels.channel_imbalance_duration_ms
-                    ? `Left and right differ by ${Math.abs(this.levels.imbalance_db || 0).toFixed(1)} dB`
-                    : 'Channels returning to balance');
+                add('imbalance', 'warning', 'Channel imbalance', this.levels.channel_imbalance_recovering
+                    ? 'Channels returning to balance'
+                    : `Left and right differ by ${Math.abs(this.levels.imbalance_db || 0).toFixed(1)} dB`);
             }
 
             for (const { item: stream, status, health } of streams) {
@@ -893,7 +891,6 @@ document.addEventListener('alpine:init', () => {
             updateHold(levels.display_right, this.levels.hold_right ?? -60, this.levels.hold_right_time ?? 0, 'right');
 
             this.levels = levels;
-            this.silenceLastMs = levels.silence_level ? (levels.silence_duration_ms || this.silenceLastMs) : 0;
             const newSilenceState = this.getSilenceState();
 
             if (newSilenceState !== prevSilenceState) {
@@ -919,7 +916,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         handleSilenceTransition(prev, next) {
-            const duration = EVENT_HELPERS.formatSmartDuration(this.silenceLastMs);
+            const duration = EVENT_HELPERS.formatSmartDuration(this.levels.silence_duration_ms || 0);
             if (next === 'warning' && prev === 'active') {
                 this.showBanner(`Silence detected: ${duration}`, 'warning', false, 'silence');
             } else if (next === 'critical') {
@@ -932,9 +929,10 @@ document.addEventListener('alpine:init', () => {
         // The server confirms silence; the UI escalates at 2x and 4x its duration threshold.
         getSilenceState() {
             if (!this.levels.silence_level) return '';
+            const durationMs = this.levels.silence_duration_ms || 0;
             const thresholdMs = this.config.silence_duration_ms || 15000;
-            if (this.silenceLastMs >= thresholdMs * 4) return 'critical';
-            if (this.silenceLastMs >= thresholdMs * 2) return 'warning';
+            if (durationMs >= thresholdMs * 4) return 'critical';
+            if (durationMs >= thresholdMs * 2) return 'warning';
             return 'active';
         },
 
@@ -1799,7 +1797,6 @@ document.addEventListener('alpine:init', () => {
 
         resetVuMeter() {
             this.levels = { ...DEFAULT_LEVELS };
-            this.silenceLastMs = 0;
         },
 
         /**

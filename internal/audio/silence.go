@@ -15,6 +15,7 @@ type SilenceConfig struct {
 // SilenceEvent represents the result of a silence detection update.
 type SilenceEvent struct {
 	InSilence  bool
+	Recovering bool // in silence, but audio has returned
 	DurationMs int64
 	Level      SilenceLevel
 
@@ -57,6 +58,7 @@ func (d *SilenceDetector) Update(dbL, dbR float64, cfg SilenceConfig, now time.T
 	event := SilenceEvent{
 		IncidentID:         r.incidentID,
 		InSilence:          r.active,
+		Recovering:         r.active && !audioIsSilent,
 		DurationMs:         r.durationMs,
 		CurrentLevelL:      dbL,
 		CurrentLevelR:      dbR,

@@ -18,7 +18,8 @@ type ImbalanceConfig struct {
 // ImbalanceEvent reports channel-balance state for one detector update.
 type ImbalanceEvent struct {
 	InImbalance bool           // active, including the recovery window
-	DurationMs  int64          // active duration, or 0 during recovery
+	Recovering  bool           // active, but the channels are balanced again
+	DurationMs  int64          // active duration, frozen during recovery
 	Level       ImbalanceLevel // active label for API and websocket payloads
 
 	BalanceDB     float64 // dB; signed L-R, positive means left louder
@@ -68,6 +69,7 @@ func (d *ImbalanceDetector) Update(dbL, dbR float64, cfg ImbalanceConfig, now ti
 	event := ImbalanceEvent{
 		IncidentID:         r.incidentID,
 		InImbalance:        r.active,
+		Recovering:         r.active && !channelsImbalanced,
 		DurationMs:         r.durationMs,
 		BalanceDB:          balanceDB,
 		ImbalanceDB:        imbalanceDB,

@@ -17,7 +17,7 @@ func TestSilenceDetectorEntersAfterDuration(t *testing.T) {
 		t.Fatalf("entered too early: %+v", e)
 	}
 	e := d.Update(-50, -55, cfg, base.Add(15000*time.Millisecond))
-	if !e.JustEntered || !e.InSilence || e.Level != SilenceLevelActive {
+	if !e.JustEntered || !e.InSilence || e.Recovering || e.Level != SilenceLevelActive {
 		t.Fatalf("did not enter at duration threshold: %+v", e)
 	}
 	if e.DurationMs != 15000 {
@@ -41,7 +41,7 @@ func TestSilenceDetectorRecoversAfterRecovery(t *testing.T) {
 	base := time.Now()
 	d.Update(-50, -55, cfg, base)
 	d.Update(-50, -55, cfg, base.Add(15000*time.Millisecond)) // Enters confirmed silence.
-	if e := d.Update(-10, -12, cfg, base.Add(16000*time.Millisecond)); e.JustRecovered || !e.InSilence {
+	if e := d.Update(-10, -12, cfg, base.Add(16000*time.Millisecond)); e.JustRecovered || !e.InSilence || !e.Recovering {
 		t.Fatalf("recovered too early: %+v", e)
 	}
 	e := d.Update(-10, -12, cfg, base.Add(21000*time.Millisecond))

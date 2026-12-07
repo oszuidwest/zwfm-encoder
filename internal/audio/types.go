@@ -23,10 +23,12 @@ type AudioLevels struct {
 	Silence           bool         `json:"silence,omitzero"`
 	SilenceDurationMs int64        `json:"silence_duration_ms,omitzero"`
 	SilenceLevel      SilenceLevel `json:"silence_level,omitzero"`
+	SilenceRecovering bool         `json:"silence_recovering,omitzero"`
 
 	ChannelImbalance           bool           `json:"channel_imbalance,omitzero"`
 	ChannelImbalanceDurationMs int64          `json:"channel_imbalance_duration_ms,omitzero"`
 	ChannelImbalanceLevel      ImbalanceLevel `json:"channel_imbalance_level,omitzero"`
+	ChannelImbalanceRecovering bool           `json:"channel_imbalance_recovering,omitzero"`
 	// BalanceDB and ImbalanceDB are always emitted: 0 dB is a valid meter
 	// reading, not an absent value.
 	BalanceDB   float64 `json:"balance_db"`   // dB; signed L-R

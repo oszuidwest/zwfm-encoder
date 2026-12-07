@@ -19,7 +19,7 @@ func TestDebouncerEnterAndRecover(t *testing.T) {
 	if r := d.update(true, 1000, 500, base.Add(2000*time.Millisecond)); !r.active || r.justEntered || r.durationMs != 2000 {
 		t.Fatalf("steady active wrong: %+v", r)
 	}
-	if r := d.update(false, 1000, 500, base.Add(2200*time.Millisecond)); !r.active || r.justRecovered || r.durationMs != 0 {
+	if r := d.update(false, 1000, 500, base.Add(2200*time.Millisecond)); !r.active || r.justRecovered || r.durationMs != 2000 {
 		t.Fatalf("recovery window wrong: %+v", r)
 	}
 	r = d.update(false, 1000, 500, base.Add(2700*time.Millisecond))

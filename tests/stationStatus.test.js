@@ -140,12 +140,14 @@ test('silence escalates with its duration and keeps it while audio returns', () 
 
     expect(levels(app, { silence: true, silence_level: 'active', silence_duration_ms: 61_000 }).level).toBe('danger');
 
-    // During recovery the server omits the duration.
-    s = levels(app, { silence: true, silence_level: 'active' });
+    // A page loaded during recovery still sees the full duration.
+    const reloaded = dashboard();
+    status(reloaded);
+    s = levels(reloaded, { silence: true, silence_level: 'active', silence_duration_ms: 61_000, silence_recovering: true });
     expect(pill(s)).toEqual(['danger', '1 problem']);
     expect(s.issues[0].detail).toBe('Audio returning after 1m 1s');
 
-    expect(levels(app, {}).issues).toEqual([]);
+    expect(levels(reloaded, {}).issues).toEqual([]);
 });
 
 test('channel imbalance shows the difference, then that it is recovering', () => {
@@ -153,7 +155,7 @@ test('channel imbalance shows the difference, then that it is recovering', () =>
     status(app);
     const active = { channel_imbalance: true, channel_imbalance_level: 'active', balance_db: -14.2, imbalance_db: 14.2 };
     expect(levels(app, { ...active, channel_imbalance_duration_ms: 20_000 }).issues[0].detail).toBe('Left and right differ by 14.2 dB');
-    expect(levels(app, { ...active, balance_db: 0, imbalance_db: 0 }).issues[0].detail).toBe('Channels returning to balance');
+    expect(levels(app, { ...active, channel_imbalance_duration_ms: 20_000, channel_imbalance_recovering: true, balance_db: 0, imbalance_db: 0 }).issues[0].detail).toBe('Channels returning to balance');
 });
 
 test('a failed recorder is a problem; disabled streams and idle on-demand recorders are not', () => {
