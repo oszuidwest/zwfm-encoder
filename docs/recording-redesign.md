@@ -167,9 +167,9 @@ scenario needs a seam the redesign introduces (section 6).
 |---|---|---|
 | I1 | Capture never waits on recording. | existing white-box tests; keep |
 | I2 | Every chunk accepted while running ends up in a finalized file, or is counted in `AudioDrops`. | `RoundTrip/*` (normal stop only) |
-| I3 | After a crash of the service, with or without its FFmpeg children, restart finds every recording that holds audio, in every storage mode. After power loss, audio up to the durability watermark survives (section 4.3). | `Durable/*` (s3/both); `CrashPoints/*`: a kill or a power cut before every sync of one recording, from startup to delivery, in every storage mode |
+| I3 | After a crash of the service, restart finds every recording that holds audio, in every storage mode. After power loss, audio up to the durability watermark survives (section 4.3). | `Durable/*` (s3/both); `CrashPoints/*`: a kill or a power cut before every sync of one recording, from startup to delivery, in every storage mode |
 | I4 | Each recording reaches each destination exactly once and never replaces an object it did not write. | `RoundTrip/*`, `ExactlyOnce/*`, `Durable/*` |
-| I5 | Stopping a recorder or the manager is bounded by local work (FFmpeg finalization), never by the network. | `BoundedStop/*` |
+| I5 | Stopping a recorder or the manager is bounded by local work (encoder finalization), never by the network. | `BoundedStop/*` |
 | I6 | Every undelivered recording is counted, including during an upload and after its recorder is removed. All counts derive from one source. | `HonestPending/*` |
 | I7 | After `Manager.Stop` no recorder runs until the next `Start`. The saved configuration is what runs. | `ClosedLifecycle/*`, `ConfigApplies/*` |
 | I8 | A failure stays visible until a later success or an operator action clears it. | `ErrorStaysVisible/*` |
@@ -196,7 +196,7 @@ outbox.
  ┌──────────── Manager (process lifetime, one ctx, Close joins) ┐
  │                                                              │
  │  Recorder (one goroutine owns the run)                       │
- │    commands ─▶ loop ─▶ helpers: reserve, start FFmpeg,       │
+ │    commands ─▶ loop ─▶ helpers: reserve, start encoder,      │
  │    timers   ─▶  │       finalize, fsync (results as events)  │
  │                 │ publishes Status snapshot (atomic)         │
  │                 ▼                                            │
@@ -220,7 +220,7 @@ outbox.
   close), each run in the loop while the caller waits. After `Manager.Stop`
   the loop rejects a start until the next `Manager.Start`.
 - **Blocking work never runs in the loop.** Reserving the output on a slow
-  share, starting FFmpeg, periodic fsync, and draining and finalizing all run
+  share, starting the encoder, periodic fsync, and draining and finalizing all run
   in helpers that send their result back as an event. A slow disk therefore
   never blocks `Status` or a queued command (#477, #486).
   - `Stop` still waits for finalization. A blocked file write, fsync or
@@ -234,7 +234,7 @@ outbox.
   - Recorder events are written in order by a writer outside the loop.
   - Removing a recorder, or `Manager.Close`, waits up to 10 seconds for its
     stop, helpers and events (#526). A helper still hung on a share after
-    that starts no FFmpeg and discards its reservation.
+    that starts no encoder and discards its reservation.
 - **Timers run in the loop.** A timer acts only while it is still the one
   the loop armed, so stopping or replacing it also cancels a callback that
   already fired. The hourly rotation and the retry of a failed hourly run are
@@ -255,7 +255,7 @@ outbox.
     make-before-break rotation (#512, D3). "Changes apply on save" then
     holds.
 - **The capture path stays as it is:** a bounded per-segment channel feeds a
-  writer goroutine for FFmpeg stdin, and rotation is make-before-break (#299,
+  writer goroutine for the encoder's input, and rotation is make-before-break (#299,
   #418, #441).
 
 ### 4.2 Outbox: the disk is the queue
@@ -273,7 +273,7 @@ outbox.
   - A ticket keeps its destination. Editing a recorder's bucket affects new
     recordings only, which deliberately changes today's retarget-on-edit
     behaviour. An operator can retarget outstanding tickets explicitly.
-- **The ticket is written when the output is reserved,** before FFmpeg gets
+- **The ticket is written when the output is reserved,** before the encoder gets
   audio, in every storage mode, together with an fsync of the output's
   directory entry. It replaces the `.unfinalized` marker and its
   permission-bit encoding.
@@ -314,19 +314,16 @@ A ticket makes a recording *discoverable*, not its audio *durable*. The two
 failure classes have different guarantees.
 
 - **Service crash** (kill, panic, OOM). The kernel keeps every byte that
-  FFmpeg had written.
-  - FFmpeg may survive and finalize at stdin EOF. Under `KillMode=mixed`,
-    systemd can also SIGKILL it together with the service.
-  - The file therefore ends at FFmpeg's last write, not at the moment of the
-    crash. What is lost: audio still in the capture buffer (at most about
-    3 s), audio in FFmpeg's encoder and muxer, and an unwritten trailer.
-  - FFmpeg runs with `-flush_packets 1`, so finished packets reach the kernel
-    as they are muxed. That does not bound the encoder's own backlog.
+  the encoder had written; the encoders run in the service, so the file ends
+  at the crash. What is lost: audio still in the capture buffer (at most
+  about 3 s) and audio still inside the encoder.
   - PCM is muxed in-process in 10 ms blocks. A crash can lose queued audio,
     the partial block and a write that has not completed.
   - Opus is encoded in-process. It holds frames until their 100 ms PES is
     complete, so a crash can also lose those frames and the encoder's 6.5 ms
     lookahead.
+  - MP3 is encoded in-process through libmp3lame, which holds back its
+    encoder delay and the current frame; output is written per 100 ms chunk.
   - MP3 and MPEG-TS stay playable up to the last complete frame.
 - **Power loss.** The page cache is lost.
   - While recording, a helper fsyncs the output every W = 30 seconds (D4).
@@ -342,7 +339,7 @@ failure classes have different guarantees.
     than W.
   - A sync that fails raises a recorder warning, and the watermark does not
     advance.
-- **Finalization order.** First FFmpeg exits, then the recorder fsyncs and
+- **Finalization order.** First the encoder run ends, then the recorder fsyncs and
   closes the output, and only then is the ticket written as `ready` (or
   removed in local-only mode). A recording is never marked deliverable before
   its bytes are durable.
@@ -498,14 +495,13 @@ The result is judged by evidence, not by review alone.
 
 The corpus lives in `internal/recording/invariants_test.go`, in this PR.
 
-- **It is black-box.** It uses the `Manager` API, a fake FFmpeg that copies
+- **It is black-box.** It uses the `Manager` API, a fake MP3 encoder that copies
   PCM verbatim (streaming its output in the crash scenarios), and a fake S3
   store. The store refuses a PUT without
   `If-None-Match: *`, counts committed writes, and can be up, refusing,
   hanging, conflicting or losing a response. It also uses the filesystem and a
-  child process that is SIGKILLed to simulate a crash, either alone or with
-  its whole process tree. The harness waits until the whole process group is
-  gone. Crash scenarios need process groups and skip on Windows.
+  child process that is SIGKILLed to simulate a crash. The harness waits until
+  its whole process group is gone. Crash scenarios need process groups and skip on Windows.
 - **It needs a few seams,** in `export_test.go`: manual timers, waiting until
   the recorders have acted on them or on a configuration change, an
   immediate retry pass, the uploader's clock, and child scenarios. The

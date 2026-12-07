@@ -20,11 +20,11 @@ func TestDecorateEventsAddsDisplayFields(t *testing.T) {
 			},
 		},
 		{
-			Type:    UploadAbandoned,
+			Type:    UploadRetry,
 			Details: map[string]any{},
 		},
 		{
-			Type: UploadAbandoned,
+			Type: UploadRetry,
 			Details: map[string]any{
 				"retry": 24,
 				"error": "final timeout",
@@ -51,15 +51,15 @@ func TestDecorateEventsAddsDisplayFields(t *testing.T) {
 			wantDetail: "",
 		},
 		{
-			name:       "unknown abandoned upload",
+			name:       "upload retry without details",
 			eventIndex: 2,
-			wantLabel:  "Abandoned",
+			wantLabel:  "Retry",
 			wantDetail: "Unknown error",
 		},
 		{
-			name:       "abandoned upload retry detail",
+			name:       "upload retry detail",
 			eventIndex: 3,
-			wantLabel:  "Abandoned",
+			wantLabel:  "Retry",
 			wantDetail: "Retry #24 - final timeout",
 		},
 	}

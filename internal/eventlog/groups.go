@@ -41,8 +41,7 @@ type groupedEvent struct {
 	details map[string]any
 }
 
-// incidentGroupKey separates identified audio incidents while retaining
-// source-only grouping for streams, recorders, and legacy audio events.
+// incidentGroupKey groups events by source alone when incidentID is zero.
 type incidentGroupKey struct {
 	source     string
 	incidentID int64
@@ -52,7 +51,6 @@ type incidentGroupKey struct {
 type groupingState struct {
 	openByKey map[incidentGroupKey]*historicalIncident
 	closed    []*historicalIncident
-	failed    []*historicalIncident
 	run       string
 	runStart  int // index in closed of the current run's first incident
 }
@@ -108,7 +106,6 @@ var eventLabels = map[EventType]string{
 	UploadCompleted:          "Uploaded",
 	UploadFailed:             "Upload Failed",
 	UploadRetry:              "Retry",
-	UploadAbandoned:          "Abandoned",
 	UploadOverdue:            "Uploads Overdue",
 	UploadOverdueCleared:     "Uploads Delivered",
 	CleanupCompleted:         "Cleanup",
@@ -124,14 +121,9 @@ func EmptyEventGroups() EventGroups {
 	}
 }
 
-// GroupEvents groups decorated events for the events UI.
-// Only supplied events are grouped, so pagination can split incidents.
-// Events must be in reverse append order, as returned by ReadLast.
-//
-// streamExists reports whether a stream ID is still configured. Ongoing stream
-// incidents for streams that no longer exist are closed as stopped, which also
-// covers logs written before deletions emitted stream_stopped. A nil
-// streamExists treats every stream as configured.
+// GroupEvents builds incidents from events supplied in reverse append order, as in [ReadLast].
+// Pagination can split incidents. If streamExists is non-nil, open incidents
+// for stream IDs it reports as missing are marked stopped.
 func GroupEvents(events []EventView, streamExists func(streamID string) bool) EventGroups {
 	grouped := make([]groupedEvent, len(events))
 	for i := range events {
@@ -145,7 +137,6 @@ func GroupEvents(events []EventView, streamExists func(streamID string) bool) Ev
 	state := &groupingState{
 		openByKey: map[incidentGroupKey]*historicalIncident{},
 		closed:    []*historicalIncident{},
-		failed:    []*historicalIncident{},
 	}
 	// Pair in append order: timestamps can go back after a restart with an
 	// unsynchronized clock or an NTP step, the order of writes cannot.
@@ -162,7 +153,7 @@ func GroupEvents(events []EventView, streamExists func(streamID string) bool) Ev
 		}
 		ongoing = append(ongoing, incident)
 	}
-	consumed := consumedEventIDs(len(grouped), state.closed, state.failed, ongoing)
+	consumed := consumedEventIDs(len(grouped), state.closed, ongoing)
 
 	groups := EmptyEventGroups()
 	var routineEvents []groupedEvent
@@ -188,9 +179,6 @@ func GroupEvents(events []EventView, streamExists func(streamID string) bool) Ev
 			status = "unresolved"
 		}
 		groups.Attention = append(groups.Attention, incidentItem(incident, status))
-	}
-	for _, incident := range state.failed {
-		groups.Attention = append(groups.Attention, incidentItem(incident, "failed"))
 	}
 	for _, incident := range state.closed {
 		status := "resolved"
@@ -223,18 +211,6 @@ func uniqueItemKeys(items []EventGroupItem) {
 func (s *groupingState) process(event groupedEvent) {
 	s.enterRun(event.view.Run)
 	key := incidentGroupKeyForEvent(event)
-	if event.view.Type == UploadAbandoned {
-		incident := s.openByKey[key]
-		if incident == nil {
-			incident = newHistoricalIncident(event, key.source, "")
-		} else {
-			delete(s.openByKey, key)
-		}
-		incident.add(event)
-		s.failed = append(s.failed, incident)
-		return
-	}
-
 	if open := s.openByKey[key]; open != nil && eventClosesIncident(open, event) {
 		open.add(event)
 		open.stopped = event.view.Type == StreamStopped || isStoppedEnd(event.details)
@@ -317,8 +293,6 @@ func isStoppedEnd(details map[string]any) bool {
 	return detailString(details, "reason") == endReasonStopped
 }
 
-// isRemovedStreamIncident reports whether incident belongs to a stream ID that
-// is no longer configured. Legacy events without a stream ID never match.
 func isRemovedStreamIncident(incident *historicalIncident, streamExists func(string) bool) bool {
 	streamID := incident.first.view.StreamID
 	return streamExists != nil && streamID != "" && !streamExists(streamID)
@@ -366,12 +340,7 @@ func (i *historicalIncident) add(event groupedEvent) {
 	}
 }
 
-// dumpTriggerIncidentTypes maps a dump's serialized trigger to the
-// incident-start event it attaches to. The empty trigger covers events logged
-// before triggers existed, which were always silence dumps. Unknown triggers
-// match nothing rather than silently attaching to a silence incident.
 var dumpTriggerIncidentTypes = map[string]EventType{
-	"":                  SilenceStart,
 	"silence":           SilenceStart,
 	"channel_imbalance": ChannelImbalanceStart,
 }
@@ -382,7 +351,7 @@ func audioIncidentForDump(incidents []*historicalIncident, trigger string, incid
 		return nil
 	}
 	for _, incident := range slices.Backward(incidents) {
-		if incident.firstType == firstType && (incidentID == 0 || incident.incidentID == incidentID) {
+		if incident.firstType == firstType && incident.incidentID == incidentID {
 			// A restart stopped this incident, so the dump is from a later run.
 			if incident.stopped {
 				return nil
@@ -395,7 +364,6 @@ func audioIncidentForDump(incidents []*historicalIncident, trigger string, incid
 
 func incidentItem(incident *historicalIncident, status string) EventGroupItem {
 	events := groupedEventViews(incident.events)
-	display := incidentDisplayEvent(incident, status)
 	duration := incident.durationMs
 	// A stopped audio incident has no measured duration: its start is logged after confirmation.
 	if duration == 0 && (status != "stopped" || incident.first.view.Category != CategoryAudio) {
@@ -413,11 +381,6 @@ func incidentItem(incident *historicalIncident, status string) EventGroupItem {
 	if incident.dump {
 		chips = append(chips, "audio dump")
 	}
-	if status == "failed" {
-		if retry := incidentLastDetailInt64(incident.events, "retry"); retry > 0 {
-			chips = append(chips, fmt.Sprintf("gave up after %d", retry))
-		}
-	}
 
 	severity := incident.severity
 	switch status {
@@ -428,8 +391,7 @@ func incidentItem(incident *historicalIncident, status string) EventGroupItem {
 	}
 
 	sortTs := incident.startTs
-	if ended || status == "failed" {
-		// Open incidents sort by start; terminal incidents by final event.
+	if ended {
 		sortTs = incident.endTs
 	}
 	key := fmt.Sprintf("incident:%s:%s:%d", status, incident.key, incident.startTs)
@@ -439,23 +401,16 @@ func incidentItem(incident *historicalIncident, status string) EventGroupItem {
 
 	return EventGroupItem{
 		Key:        key,
-		Category:   display.view.Category,
+		Category:   incident.first.view.Category,
 		Severity:   severity,
-		Title:      incidentTitle(display.view.Type),
-		Source:     eventSource(display),
+		Title:      incidentTitle(incident.firstType),
+		Source:     eventSource(incident.first),
 		StatusText: statusText(status),
 		Chips:      chips,
-		Detail:     incidentDetail(incident, status),
+		Detail:     firstEventError(incident.events),
 		Events:     events,
 		SortTs:     sortTs,
 	}
-}
-
-func incidentDisplayEvent(incident *historicalIncident, status string) groupedEvent {
-	if status == "failed" && len(incident.events) > 0 {
-		return incident.events[len(incident.events)-1]
-	}
-	return incident.first
 }
 
 func activityEventItem(event groupedEvent) EventGroupItem {
@@ -621,8 +576,6 @@ func incidentTitle(t EventType) string {
 		return "Stream disconnected"
 	case UploadFailed, UploadRetry:
 		return "Upload failed"
-	case UploadAbandoned:
-		return "Upload abandoned"
 	case UploadOverdue:
 		return "Recording uploads overdue"
 	case RecorderError:
@@ -639,11 +592,7 @@ func isListenerStreamStart(event groupedEvent) bool {
 }
 
 func isListenerStreamEvent(event groupedEvent) bool {
-	mode := detailString(event.details, "mode")
-	if mode != "" {
-		return mode == "listener"
-	}
-	return strings.HasPrefix(event.view.Message, "Listening on")
+	return detailString(event.details, "mode") == "listener"
 }
 
 func activityTitle(event groupedEvent) string {
@@ -693,8 +642,6 @@ func activityStatusText(event groupedEvent) string {
 
 func statusText(status string) string {
 	switch status {
-	case "failed":
-		return "Failed"
 	case "resolved":
 		return "Resolved"
 	case "stopped":
@@ -760,7 +707,7 @@ func eventDetailFor(t EventType, details map[string]any) string {
 		return audioDumpDetail(details)
 	case InputLost, RecorderError, UploadFailed:
 		return cmp.Or(detailString(details, "error"), "Unknown error")
-	case UploadRetry, UploadAbandoned:
+	case UploadRetry:
 		return retryErrorDetail(details, "Unknown error")
 	case UploadOverdue:
 		return joinNonEmpty(" - ", fmt.Sprintf("%d recordings waiting more than 2h", detailInt64(details, "count")),
@@ -797,33 +744,6 @@ func firstEventError(events []groupedEvent) string {
 		return cmp.Or(eventDetail(events[0]), events[0].view.Message)
 	}
 	return ""
-}
-
-func lastEventError(events []groupedEvent) string {
-	for _, event := range slices.Backward(events) {
-		if errMsg := detailString(event.details, "error"); errMsg != "" {
-			return errMsg
-		}
-	}
-	return ""
-}
-
-func incidentDetail(incident *historicalIncident, status string) string {
-	if status == "failed" {
-		if errMsg := lastEventError(incident.events); errMsg != "" {
-			return errMsg
-		}
-	}
-	return firstEventError(incident.events)
-}
-
-func incidentLastDetailInt64(events []groupedEvent, key string) int64 {
-	for _, event := range slices.Backward(events) {
-		if value := detailInt64(event.details, key); value > 0 {
-			return value
-		}
-	}
-	return 0
 }
 
 func retryErrorDetail(details map[string]any, fallback string) string {
@@ -879,7 +799,7 @@ func eventRowKey(event groupedEvent) string {
 
 func isUploadEvent(t EventType) bool {
 	switch t {
-	case UploadQueued, UploadCompleted, UploadFailed, UploadRetry, UploadAbandoned:
+	case UploadQueued, UploadCompleted, UploadFailed, UploadRetry:
 		return true
 	default:
 		return false

@@ -33,7 +33,7 @@ All events share this base structure:
 |-------|------|-------------|
 | `ts` | string | ISO 8601 timestamp |
 | `type` | string | Event type identifier |
-| `run` | string | Differs per encoder process; absent in logs from older versions |
+| `run` | string | Differs per encoder process |
 | `stream_id` | string | Stream identifier (stream events only) |
 | `msg` | string | Optional human-readable message |
 | `details` | object | Type-specific details (see below) |
@@ -124,7 +124,7 @@ confirmed remote output.
 
 - **Severity:** `error`
 - **UI Label:** Error
-- **Triggered:** When a push stream ends with an error: its encoder (FFmpeg for MP3) fails, or its SRT connection fails or closes. For local SRT listeners, subscriber disconnects are not stream errors; listener encoder exits are errors and retry through the normal backoff path while the fan-out listener remains bound.
+- **Triggered:** When a push stream ends with an error: its encoder fails, or its SRT connection fails or closes. For local SRT listeners, subscriber disconnects are not stream errors; listener encoder exits are errors and retry through the normal backoff path while the fan-out listener remains bound.
 
 ```json
 {
@@ -701,8 +701,6 @@ Recorder events track the lifecycle of audio recording, file uploads, and cleanu
 }
 ```
 
-`upload_abandoned` is no longer emitted: uploads are retried until they succeed. Older event logs may still contain it.
-
 ---
 
 ### `recording_storage_low` / `recording_storage_restored`
@@ -840,8 +838,8 @@ under `attention` with status `Ongoing` until it ends:
   `stream_stopped` with the message `Stream ended normally` is followed by a
   retry and leaves the incident open.
 - An ongoing incident for a stream ID that is no longer configured is also shown
-  as `Stopped`. This covers logs written before deletions emitted
-  `stream_stopped`.
+  as `Stopped`, for example when its `stream_stopped` falls outside the
+  returned window.
 
 Events and stops are not ordered across a concurrent stop or restart of the same
 stream. An event already in flight can be written after the stop, which shows a
@@ -878,7 +876,6 @@ severity `info`, without a duration chip or an audio dump.
 | `upload_completed` | recorder | success | routine | Uploaded | S3 upload successful |
 | `upload_failed` | recorder | error | problem | Upload Failed | S3 upload failed |
 | `upload_retry` | recorder | warning | problem | Retry | Failed upload being retried |
-| `upload_abandoned` | recorder | error | problem | Abandoned | No longer emitted; in older logs only |
 | `upload_overdue` | recorder | error | problem | Uploads Overdue | Recordings waiting two hours for S3 |
 | `upload_overdue_cleared` | recorder | success | recovery | Uploads Delivered | No recording overdue any longer |
 | `recording_storage_low` | recorder | warning | problem | Storage Low | Recording path low or unavailable |

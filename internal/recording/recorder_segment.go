@@ -180,8 +180,6 @@ var startSegmentEncoder = func(cfg *types.Recorder, file *os.File) (proc.Process
 	return proc.AsProcess(pcmts.StartEncoder(context.Background(), inProcessRecordingSink(file), cfg.Codec, cfg.Bitrate))
 }
 
-// abandon cleans up a segment the loop no longer wants: the process is
-// killed and the reservation discarded.
 func (r *GenericRecorder) abandon(seg *segment) {
 	if seg == nil {
 		return

@@ -77,9 +77,6 @@ const (
 	UploadFailed EventType = "upload_failed"
 	// UploadRetry indicates an upload retry event.
 	UploadRetry EventType = "upload_retry"
-	// UploadAbandoned indicates an upload abandoned event. Uploads are no longer
-	// abandoned; the type remains so older history still reads.
-	UploadAbandoned EventType = "upload_abandoned"
 	// UploadOverdue indicates recordings that wait longer than two hours for S3.
 	UploadOverdue EventType = "upload_overdue"
 	// UploadOverdueCleared indicates that no recording is overdue any longer.
@@ -96,7 +93,7 @@ const (
 type Event struct {
 	Timestamp time.Time `json:"ts"` // RFC3339
 	Type      EventType `json:"type"`
-	Run       string    `json:"run,omitempty"` // differs per process; absent in older logs
+	Run       string    `json:"run,omitempty"` // Run identifies the logger instance that wrote the event.
 	StreamID  string    `json:"stream_id,omitempty"`
 	Message   string    `json:"msg,omitempty"`
 	Details   any       `json:"details,omitempty"`

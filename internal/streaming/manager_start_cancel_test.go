@@ -175,8 +175,7 @@ func TestStartPredicatesRunUnderStopLock(t *testing.T) {
 	m.reserveListenerEncoderStart(cfg.ID, stream, underStopLock)
 }
 
-func TestStopKillsProcessOfStreamMarkedErrorByWriter(t *testing.T) {
-	// The fake closes stdin, so writes fail while the process keeps running.
+func TestStopEndsEncoderOfStreamMarkedErrorByWriter(t *testing.T) {
 	m := NewManagerWith(fakeStart(proctest.Behavior{RejectStdin: true}))
 	cfg := validStream()
 	if started, err := m.Start(cfg); err != nil || !started {

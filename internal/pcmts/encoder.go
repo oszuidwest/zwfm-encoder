@@ -117,8 +117,7 @@ func (e *Encoder) encode(mux muxer, out io.Writer) error {
 		}
 		pending = copy(buf, buf[whole:pending])
 		if readErr != nil {
-			// Only Cancel or Kill close stdin's reader, and one that came
-			// during the tail write still fails the run.
+			// Cancellation during the final write still takes precedence over EOF.
 			return context.Cause(e.ctx)
 		}
 	}

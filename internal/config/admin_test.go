@@ -19,7 +19,7 @@ func TestAdminPasswordAndBindAddress(t *testing.T) {
 		{name: "explicit wildcard", bind: "0.0.0.0", password: "test-secret"},
 		{name: "hostname rejected", bind: "localhost", password: "test-secret", wantErr: "system.bind_address"},
 		{name: "port rejected", bind: "127.0.0.1:8080", password: "test-secret", wantErr: "system.bind_address"},
-		{name: "password required", wantErr: "system.password_hash is no longer supported"},
+		{name: "password required", wantErr: "system.password: is required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := defaultConfig("")

@@ -199,25 +199,20 @@ func (s *Stream) Endpoint() string {
 }
 
 type codecPreset struct {
-	format         string
 	fileExt        string
 	contentType    string
 	defaultBitrate int // kbit/s
 }
 
 var codecPresets = map[Codec]codecPreset{
-	CodecMP3:  {format: "mp3", fileExt: "mp3", contentType: "audio/mpeg", defaultBitrate: 320},
-	CodecOpus: {format: "mpegts", fileExt: "ts", contentType: "audio/mp2t", defaultBitrate: 128},
-	CodecPCM:  {format: "mpegts", fileExt: "ts", contentType: "audio/mp2t"},
+	CodecMP3:  {fileExt: "mp3", contentType: "audio/mpeg", defaultBitrate: 320},
+	CodecOpus: {fileExt: "ts", contentType: "audio/mp2t", defaultBitrate: 128},
+	CodecPCM:  {fileExt: "ts", contentType: "audio/mp2t"},
 }
 
-// Format returns the output format for this codec.
-func (c Codec) Format() string {
-	if preset, ok := codecPresets[c]; ok {
-		return preset.format
-	}
-	slog.Error("unknown codec format requested, falling back to PCM format", "codec", c)
-	return codecPresets[CodecPCM].format
+// MPEGTS reports whether the codec's output is an MPEG transport stream.
+func (c Codec) MPEGTS() bool {
+	return c != CodecMP3
 }
 
 // FileExtension returns the recording file extension (without dot) for this codec.

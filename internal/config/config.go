@@ -534,7 +534,7 @@ func (c *Config) validateSystem() error {
 		}
 	}
 	if c.System.Password == "" {
-		return fmt.Errorf("invalid system.password: is required (system.password_hash is no longer supported)")
+		return fmt.Errorf("invalid system.password: is required")
 	}
 	for _, value := range c.System.TrustedProxies {
 		if _, err := validation.TrustedProxyPrefix(value); err != nil {
