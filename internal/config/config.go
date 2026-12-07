@@ -785,11 +785,15 @@ func (c *Config) cloneDataLocked() *ConfigData {
 	return &data
 }
 
+// Committed reports whether a save reached the file, also when storage did not
+// confirm it: the change is then in effect and the runtime must follow it.
+func Committed(err error) bool { return err == nil || errors.Is(err, ErrSaveCommitted) }
+
 // restoreUnlessCommitted restores previous when *err means the save never replaced the file.
 //
 //nolint:gocritic // err points at the caller's named result, read when its defer runs.
 func (c *Config) restoreUnlessCommitted(err *error, previous *ConfigData) {
-	if *err != nil && !errors.Is(*err, ErrSaveCommitted) {
+	if !Committed(*err) {
 		c.ConfigData = *previous
 	}
 }
