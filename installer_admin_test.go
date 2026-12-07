@@ -17,7 +17,7 @@ func TestInstallerAdminConfig(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.json")
 	cmd := exec.CommandContext(t.Context(), "bash", "-c", installerAdminFragment(t)) //nolint:gosec // G204: the installer script under test
-	cmd.Env = append(os.Environ(), "HEARTBEAT_URL=https://heartbeat.example/m1-token", "CONFIG_FILE="+path, "STATION_NAME=Test station", "WEB_USERNAME=admin", "WEB_PORT=8080", "WEB_BIND_ADDRESS=127.0.0.1", "WEB_PASSWORD=installer secret", "BLUE=", "GREEN=", "YELLOW=", "NC=")
+	cmd.Env = append(os.Environ(), "HEARTBEAT_URL=https://heartbeat.example/m1-token", "CONFIG_TMP="+path, "STATION_NAME=Test station", "WEB_USERNAME=admin", "WEB_PORT=8080", "WEB_BIND_ADDRESS=127.0.0.1", "WEB_PASSWORD=installer secret", "BLUE=", "GREEN=", "YELLOW=", "NC=")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("installer config: %v\n%s", err, out)
 	}
