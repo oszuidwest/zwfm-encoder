@@ -210,7 +210,7 @@ func TestStartReportsNotStartedOnValidationError(t *testing.T) {
 	}
 }
 
-func TestListenerStartFailureRemovesPlaceholder(t *testing.T) {
+func TestListenerStartFailureIsRetried(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		ffmpeg string
@@ -241,6 +241,7 @@ func TestListenerStartFailureRemovesPlaceholder(t *testing.T) {
 				port = testnet.FreeUDPPort(t)
 			}
 			m := NewManager(tc.ffmpeg)
+			events := recordStreamEvents(m)
 			stream := &types.Stream{
 				ID:      "listener-1",
 				Enabled: true,
@@ -249,19 +250,15 @@ func TestListenerStartFailureRemovesPlaceholder(t *testing.T) {
 				Port:    port,
 				Codec:   types.CodecMP3,
 			}
-			started, err := m.Start(stream)
-			if err == nil {
-				t.Fatal("Start(listener) succeeded")
-			}
-			if started {
-				t.Fatal("Start(listener) reported started=true after a failed start")
-			}
-			if _, exists := m.streams[stream.ID]; exists {
-				t.Fatal("Start left a placeholder after a failed listener start")
+			if started, err := m.Start(stream); err == nil || !started || m.Statuses()[stream.ID].State != types.ProcessError {
+				t.Fatalf("Start(listener) = %t, %v; want the failed start kept in error", started, err)
 			}
 			if !tc.occupyPort {
 				assertUDPPortAvailable(t, port)
 			}
+			m.current(stream.ID).backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
+			startMonitor(t, m, stream)
+			events.waitFor(t, "stream_error", 2) // The monitor retries the failed start.
 		})
 	}
 }
