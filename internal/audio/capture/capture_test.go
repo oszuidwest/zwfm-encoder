@@ -53,7 +53,7 @@ func TestQueue(t *testing.T) {
 				got = append(got, p[:n]...)
 			}
 			if !bytes.Equal(got, want) {
-				t.Fatalf("read %d bytes, want the last %d chunks in order (%d bytes)", len(got), queueChunks, len(want))
+				t.Fatalf("Read returned %x, want %x", got, want)
 			}
 		})
 	}

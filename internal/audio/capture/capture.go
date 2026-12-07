@@ -40,8 +40,7 @@ type Source interface {
 const queueChunks = 100
 
 // Queue is a Source that a device goroutine or callback feeds, read by one
-// reader. Push never blocks: a full queue drops its oldest chunk, so a reader
-// that falls behind finds recent audio and Wait never depends on Read.
+// reader. Push never blocks and drops the oldest queued chunk on overflow.
 type Queue struct {
 	chunks  chan []byte
 	pending []byte // Owned by Read.
