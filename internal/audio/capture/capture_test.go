@@ -25,12 +25,15 @@ func TestQueue(t *testing.T) {
 			t.Parallel()
 			q := NewQueue()
 			var want []byte
-			for i := range queueChunks + 1 { // the last chunk does not fit
+			for i := range queueChunks + 1 {
 				chunk := []byte{byte(i), byte(i)}
 				q.Push(chunk)
-				if i < queueChunks {
+				if i > 0 {
 					want = append(want, chunk...)
 				}
+			}
+			if d := q.drops.Load(); d != 1 {
+				t.Fatalf("drops = %d after one overflow, want 1", d)
 			}
 			q.End(tt.endErr)
 			q.End(errors.New("too late"))
@@ -50,7 +53,7 @@ func TestQueue(t *testing.T) {
 				got = append(got, p[:n]...)
 			}
 			if !bytes.Equal(got, want) {
-				t.Fatalf("read %d bytes, want the first %d chunks in order (%d bytes)", len(got), queueChunks, len(want))
+				t.Fatalf("read %d bytes, want the last %d chunks in order (%d bytes)", len(got), queueChunks, len(want))
 			}
 		})
 	}

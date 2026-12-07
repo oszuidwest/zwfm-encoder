@@ -38,8 +38,8 @@ type Source interface {
 const queueChunks = 100
 
 // Queue is a Source that a device goroutine or callback feeds, read by one
-// reader. Push never blocks: a reader that falls behind loses the incoming
-// audio, so the device is always drained and Wait never depends on Read.
+// reader. Push never blocks: a full queue drops its oldest chunk, so a reader
+// that falls behind finds recent audio and Wait never depends on Read.
 type Queue struct {
 	chunks  chan []byte
 	pending []byte // Owned by Read.
@@ -59,8 +59,18 @@ func NewQueue() *Queue {
 func (q *Queue) Push(pcm []byte) {
 	select {
 	case q.chunks <- pcm:
+		return
 	default:
-		q.drops.Add(1) // Read logs it, off the device's thread.
+	}
+	select {
+	case <-q.chunks:
+		q.drops.Add(1) // Read reports the total, off the device's thread.
+	default:
+	}
+	select {
+	case q.chunks <- pcm:
+	default:
+		q.drops.Add(1) // An overlapping Push took the freed slot.
 	}
 }
 
