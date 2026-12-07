@@ -267,6 +267,11 @@ test('upload problems and low disks warn without taking the station off air', ()
     s = status(app, { encoder: { state: 'stopped' }, uploads: { lost: 1 }, recording_storage: [{ path: '/rec', low: true }] });
     expect(pill(s)).toEqual(['warning', 'No input']);
     expect(s.issues.map(i => i.key)).toEqual(['uploads', 'storage:/rec']);
+
+    app.config.audio_input = 'hw:0';
+    for (const encoder of [{ state: 'starting' }, { state: 'stopping' }, { input_ready: false, input_waiting: true }]) {
+        expect(status(app, { encoder, uploads: { lost: 1 } }).issues.map(i => i.key)).toEqual(['uploads']);
+    }
 });
 
 test('drops of the last minute warn', () => {

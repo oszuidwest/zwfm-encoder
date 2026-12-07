@@ -562,16 +562,14 @@ document.addEventListener('alpine:init', () => {
             if (this.recordingStorageProblem && !archiveIssues.some(i => i.key.startsWith('storage:'))) {
                 warn('storage', 'Recording disk not checked', errorCause(this.recordingStorageProblem));
             }
-            if (!this.config.audio_input) {
-                return status(archiveIssues.length ? 'warning' : 'pending', 'No input', archiveIssues);
-            }
+            // Until the air can be judged, only archive problems are known.
+            const pending = label => status(archiveIssues.length ? 'warning' : 'pending', label, archiveIssues);
+            if (!this.config.audio_input) return pending('No input');
 
             // The encoder also reports starting while it retries a failed capture.
-            if (encoder.state === 'starting' && !this.hasSourceIssue) return status('pending', 'Starting...');
-            if (encoder.state === 'stopping' && !encoder.lastError) return status('pending', 'Stopping...');
-            if (encoder.inputWaiting && !this.hasSourceIssue) {
-                return status('pending', 'Waiting for audio');
-            }
+            if (encoder.state === 'starting' && !this.hasSourceIssue) return pending('Starting...');
+            if (encoder.state === 'stopping' && !encoder.lastError) return pending('Stopping...');
+            if (encoder.inputWaiting && !this.hasSourceIssue) return pending('Waiting for audio');
 
             // The server judges every output, for /ready as well. A saved disable applies before its next status.
             const judged = (items, statuses) => items.map(item => {
