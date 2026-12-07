@@ -58,7 +58,7 @@ type StartEncoderFunc func(ctx context.Context, stream *types.Stream) (proc.Proc
 
 // Manager orchestrates multiple streams.
 type Manager struct {
-	encoderStart  StartEncoderFunc
+	startEncoder  StartEncoderFunc
 	streams       map[string]*Stream
 	mu            sync.RWMutex // Protects streams map
 	onEvent       EventCallback
@@ -124,7 +124,7 @@ func NewManager() *Manager {
 
 // NewManagerWith creates a Manager that calls start for each encoder run.
 func NewManagerWith(start StartEncoderFunc) *Manager {
-	return &Manager{encoderStart: start, streams: make(map[string]*Stream)}
+	return &Manager{startEncoder: start, streams: make(map[string]*Stream)}
 }
 
 // SetEventCallback configures the event handler and stream name resolver.
@@ -324,7 +324,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 
 	slog.Info("starting stream", "stream_id", stream.ID, "host", stream.Host, "port", stream.Port, "codec", stream.Codec)
 
-	result, err := m.startCallerProcess(ctx, stream)
+	result, err := proc.AsProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), m.startEncoder))
 	if err != nil {
 		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
@@ -390,16 +390,6 @@ func (m *Manager) keepFailedStart(streamID string, placeholder *Stream, err erro
 	}
 	m.emitEventWithMode(streamID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0)
 	return placeholder, err
-}
-
-func (m *Manager) startCallerProcess(ctx context.Context, stream *types.Stream) (proc.Process, error) {
-	return proc.AsProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), func(ctx context.Context) (proc.Process, error) {
-		return m.startEncoder(ctx, stream)
-	}))
-}
-
-func (m *Manager) startEncoder(ctx context.Context, stream *types.Stream) (proc.Process, error) {
-	return m.encoderStart(ctx, stream)
 }
 
 func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {

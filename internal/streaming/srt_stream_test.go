@@ -60,11 +60,6 @@ func feedAudio(t *testing.T, m *Manager) {
 	t.Cleanup(func() { close(stop); <-done })
 }
 
-func startPCMStream(t *testing.T, stream *types.Stream) (*Manager, *streamEventRecorder) {
-	t.Helper()
-	return startStreamWith(t, nil, stream)
-}
-
 func startStreamWith(t *testing.T, start StartEncoderFunc, stream *types.Stream) (*Manager, *streamEventRecorder) {
 	t.Helper()
 	m := NewManager()
@@ -165,7 +160,7 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	port := testnet.FreeUDPPort(t)
 	t.Parallel()
 	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
-	m, events := startPCMStream(t, stream)
+	m, events := startStreamWith(t, nil, stream)
 	feedAudio(t, m)
 
 	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
@@ -204,7 +199,7 @@ func TestListenerRebindsAfterSRTListenerStops(t *testing.T) {
 	t.Parallel()
 	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
-	m, events := startPCMStream(t, stream)
+	m, events := startStreamWith(t, nil, stream)
 	old := m.current(stream.ID)
 	old.backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
 	startMonitor(t, m, stream)

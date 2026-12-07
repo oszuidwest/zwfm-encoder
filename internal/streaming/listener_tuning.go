@@ -24,31 +24,19 @@ const (
 
 // listenerFanoutConfig returns an SRT fan-out config tuned for a listener stream.
 func listenerFanoutConfig(stream *types.Stream) srtfanout.Config {
+	chunk, latency := mp3ChunkDuration, srtfanout.DefaultLatency
+	switch stream.Codec {
+	case types.CodecPCM:
+		chunk, latency = pcmts.BlockDuration, listenerLatencyPCM
+	case types.CodecOpus:
+		chunk = opusChunkDuration
+	}
 	return srtfanout.Config{
 		StreamID:    stream.ID,
 		BindHost:    stream.ListenerBindHost(),
 		Port:        stream.Port,
 		Password:    stream.Password,
-		QueueChunks: listenerQueueChunks(stream),
-		Latency:     listenerLatency(stream),
+		QueueChunks: int((listenerBufferDuration + chunk - 1) / chunk),
+		Latency:     latency,
 	}
-}
-
-func listenerQueueChunks(stream *types.Stream) int {
-	chunk := mp3ChunkDuration
-	switch stream.Codec {
-	case types.CodecPCM:
-		chunk = pcmts.BlockDuration
-	case types.CodecOpus:
-		chunk = opusChunkDuration
-	}
-	return int((listenerBufferDuration + chunk - 1) / chunk)
-}
-
-// listenerLatency returns PCM-specific SRT latency or the fan-out default.
-func listenerLatency(stream *types.Stream) time.Duration {
-	if stream.Codec == types.CodecPCM {
-		return listenerLatencyPCM
-	}
-	return srtfanout.DefaultLatency
 }

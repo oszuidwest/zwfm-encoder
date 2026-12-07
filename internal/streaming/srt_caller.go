@@ -68,11 +68,10 @@ func dialSRT(stream *types.Stream, cfg srt.Config) dialFunc { //nolint:gocritic 
 }
 
 func startSRTCaller(
-	ctx context.Context, stream *types.Stream, dial dialFunc,
-	startEncoder func(context.Context) (proc.Process, error),
+	ctx context.Context, stream *types.Stream, dial dialFunc, startEncoder StartEncoderFunc,
 ) (*srtCaller, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
-	enc, err := startEncoder(ctx)
+	enc, err := startEncoder(ctx, stream)
 	if err != nil {
 		cancel(err)
 		return nil, err

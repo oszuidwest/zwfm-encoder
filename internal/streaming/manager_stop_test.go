@@ -123,12 +123,8 @@ func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 }
 
 func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
-	m := NewManagerWith(fakeStart(longRunning))
-	events := recordStreamEvents(m)
 	stream := validStream()
-	if started, err := m.Start(stream); err != nil || !started {
-		t.Fatalf("Start() = %v, %v; want started", started, err)
-	}
+	m, events := startStreamWith(t, fakeStart(longRunning), stream)
 
 	stopChan := make(chan struct{})
 	t.Cleanup(func() { close(stopChan) })
@@ -155,30 +151,27 @@ func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
 func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		setup func(t *testing.T) (*Manager, *types.Stream)
+		setup func(t *testing.T) (StartEncoderFunc, *types.Stream)
 		// wantErr is text the error event and status must contain.
 		wantErr func(stream *types.Stream) string
 	}{
-		{"encoder exits", func(t *testing.T) (*Manager, *types.Stream) {
-			return NewManagerWith(fakeStart(exitsAtOnce)), validStream()
+		{"encoder exits", func(t *testing.T) (StartEncoderFunc, *types.Stream) {
+			return fakeStart(exitsAtOnce), validStream()
 		}, func(*types.Stream) string { return "exit status 1" }},
-		{"pcm connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
+		{"pcm connection rejected", func(t *testing.T) (StartEncoderFunc, *types.Stream) {
 			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
-			return NewManager(), pcmCallerStream(port)
+			return nil, pcmCallerStream(port)
 		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
-		{"mp3 connection rejected", func(t *testing.T) (*Manager, *types.Stream) {
+		{"mp3 connection rejected", func(t *testing.T) (StartEncoderFunc, *types.Stream) {
 			port := startTestSRTServer(t, func(srt.ConnRequest) srt.ConnType { return srt.REJECT }, nil)
 			stream := pcmCallerStream(port)
 			stream.Codec = types.CodecMP3
-			return NewManagerWith(fakeStart(longRunning)), stream
+			return fakeStart(longRunning), stream
 		}, func(stream *types.Stream) string { return "connect to " + stream.Endpoint() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, stream := tc.setup(t)
-			events := recordStreamEvents(m)
-			if started, err := m.Start(stream); err != nil || !started {
-				t.Fatalf("Start() = %v, %v; want started", started, err)
-			}
+			start, stream := tc.setup(t)
+			m, events := startStreamWith(t, start, stream)
 			m.mu.Lock()
 			m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
 			m.mu.Unlock()
@@ -219,11 +212,6 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			port := testnet.FreeUDPPort(t)
-			m := NewManager()
-			if tc.start != nil {
-				m = NewManagerWith(tc.start)
-			}
-			events := recordStreamEvents(m)
 			stream := &types.Stream{
 				ID:      "listener-stop",
 				Enabled: true,
@@ -232,9 +220,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 				Port:    port,
 				Codec:   tc.codec,
 			}
-			if started, err := m.Start(stream); err != nil || !started {
-				t.Fatalf("Start(listener) = %v, %v; want started", started, err)
-			}
+			m, events := startStreamWith(t, tc.start, stream)
 			m.mu.Lock()
 			m.streams[stream.ID].backoff = util.NewBackoff(time.Hour, time.Hour)
 			m.mu.Unlock()
@@ -271,8 +257,8 @@ func TestListenerStatusPrefersStreamError(t *testing.T) {
 }
 
 func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
-	m := NewManagerWith(fakeStart(exitsAtOnce))
 	stream := validStream()
+	m, _ := startStreamWith(t, fakeStart(exitsAtOnce), stream)
 	var replaced atomic.Bool
 	var restarted bool
 	var restartErr error
@@ -283,9 +269,6 @@ func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
 			restarted, restartErr = m.Start(stream)
 		}
 	}, nil)
-	if started, err := m.Start(stream); err != nil || !started {
-		t.Fatalf("Start() = %v, %v; want started", started, err)
-	}
 	waitMonitorDone(t, startMonitor(t, m, stream))
 
 	if !restarted || restartErr != nil {

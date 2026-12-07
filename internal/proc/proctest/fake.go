@@ -43,13 +43,9 @@ type Fake struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 
-	stdinMu     sync.Mutex
-	stdinClosed bool
+	stdinClosed atomic.Bool
 	stdoutR     *io.PipeReader
 	stdoutW     *io.PipeWriter
-
-	// Written counts accepted input bytes.
-	Written atomic.Int64
 
 	endOnce sync.Once
 	done    chan struct{}
@@ -73,22 +69,15 @@ func Start(ctx context.Context, b Behavior) *Fake {
 func (f *Fake) end(err error) {
 	f.endOnce.Do(func() {
 		f.err = err
-		if err == nil {
-			_ = f.stdoutW.Close()
-		} else {
-			_ = f.stdoutW.CloseWithError(err)
-		}
+		_ = f.stdoutW.CloseWithError(err)
 		close(f.done)
 	})
 }
 
 // WriteStdin accepts input according to the run's [Behavior].
 func (f *Fake) WriteStdin(data []byte) (int, error) {
-	f.stdinMu.Lock()
-	closed := f.stdinClosed
-	f.stdinMu.Unlock()
 	switch {
-	case closed:
+	case f.stdinClosed.Load():
 		return 0, proc.ErrStdinClosed
 	case f.Ended() || f.b.RejectStdin:
 		return 0, ErrBrokenPipe
@@ -97,21 +86,17 @@ func (f *Fake) WriteStdin(data []byte) (int, error) {
 		return 0, ErrBrokenPipe
 	case f.b.Echo:
 		n, err := f.stdoutW.Write(data)
-		f.Written.Add(int64(n))
 		if err != nil {
 			return n, ErrBrokenPipe
 		}
 		return n, nil
 	}
-	f.Written.Add(int64(len(data)))
 	return len(data), nil
 }
 
 // CloseStdin closes input and ends the run unless it ignores end of input.
 func (f *Fake) CloseStdin() {
-	f.stdinMu.Lock()
-	f.stdinClosed = true
-	f.stdinMu.Unlock()
+	f.stdinClosed.Store(true)
 	if !f.b.IgnoreStdinEnd && !f.b.RejectStdin {
 		f.end(nil)
 	}
