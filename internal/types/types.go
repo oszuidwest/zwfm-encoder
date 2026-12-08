@@ -451,6 +451,9 @@ type EncoderStatus struct {
 	// InputLost reports an open input outage. It lasts until steady audio
 	// confirms recovery, also across restarts and before a source opens.
 	InputLost bool `json:"input_lost"`
+	// RestartStalled reports a restart still waiting for the previous input
+	// and streams to stop after its time limit.
+	RestartStalled bool `json:"restart_stalled,omitzero"`
 }
 
 // WSRuntimeStatus contains runtime status sent to clients periodically.

@@ -364,7 +364,8 @@ document.addEventListener('alpine:init', () => {
             lastError: '',
             inputReady: false,
             inputStarted: false,
-            inputLost: false
+            inputLost: false,
+            restartStalled: false
         },
 
         streams: [],
@@ -579,7 +580,7 @@ document.addEventListener('alpine:init', () => {
 
             // The encoder also reports starting while it retries a failed capture.
             if (encoder.state === 'starting' && !this.hasSourceIssue) return transition('Starting...');
-            if (encoder.state === 'stopping' && !encoder.lastError) return transition('Stopping...');
+            if (encoder.state === 'stopping' && !encoder.restartStalled && !this.hasSourceIssue) return transition('Stopping...');
             if (this.encoderRunning && !encoder.inputStarted && !this.hasSourceIssue) return transition('Waiting for audio');
 
             const streams = this.streams.map(stream => ({ stream, health: this.streamHealth(stream) }))
@@ -592,7 +593,7 @@ document.addEventListener('alpine:init', () => {
             const cause = errorCause(encoder.lastError);
             if (encoder.state === 'stopped') {
                 add('encoder', 'danger', 'Encoder stopped', cause);
-            } else if (encoder.state === 'stopping') {
+            } else if (encoder.restartStalled) {
                 add('encoder', 'danger', 'Input restart stalled', cause);
             } else if (this.hasSourceIssue) {
                 const attempt = encoder.sourceRetryCount > 0 ? `Reconnecting, attempt ${encoder.sourceRetryCount}` : '';
@@ -974,6 +975,7 @@ document.addEventListener('alpine:init', () => {
             this.encoder.inputReady = Boolean(msg.encoder.input_ready);
             this.encoder.inputStarted = Boolean(msg.encoder.input_started);
             this.encoder.inputLost = Boolean(msg.encoder.input_lost);
+            this.encoder.restartStalled = Boolean(msg.encoder.restart_stalled);
 
             if (!this.encoderRunning) {
                 this.resetVuMeter();

@@ -298,8 +298,8 @@ func TestSlowRestartIsReportedWhileItWaits(t *testing.T) {
 			go func() { done <- e.Restart() }()
 			time.Sleep(restartTimeout + time.Millisecond)
 			synctest.Wait()
-			if got := e.Status().LastError; !strings.Contains(got, "still waiting for the previous input") {
-				t.Fatalf("generation %d: last error while the restart waits = %q, want it to say so", generation, got)
+			if status := e.Status(); !strings.Contains(status.LastError, "still waiting for the previous input") || !status.RestartStalled {
+				t.Fatalf("generation %d: last error while the restart waits = %q, stalled = %t, want both to say so", generation, status.LastError, status.RestartStalled)
 			}
 			close(release)
 			waitNoError(t, done)

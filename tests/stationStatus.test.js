@@ -86,10 +86,16 @@ test('an input that keeps failing to reopen is off air, not starting', () => {
 
 test('a restart that hangs while stopping is reported', () => {
     const s = status(dashboard(), {
-        encoder: { state: 'stopping', input_ready: false, last_error: 'audio input restart is still waiting for the previous input and streams to stop' },
+        encoder: { state: 'stopping', input_ready: false, restart_stalled: true, last_error: 'audio input restart is still waiting for the previous input and streams to stop' },
     });
     expect(pill(s)).toEqual(['danger', 'Off air']);
     expect(s.issues[0].title).toBe('Input restart stalled');
+
+    // An input error kept through a normal stop is not a stalled restart.
+    const lost = status(dashboard(), { encoder: { state: 'stopping', input_ready: false, last_error: 'open hw:0: no such device' } });
+    expect(pill(lost)).toEqual(['danger', 'Off air']);
+    expect(lost.issues[0]).toMatchObject({ title: 'Input lost', detail: 'No such device' });
+    expect(pill(status(dashboard(), { encoder: { state: 'stopping', input_ready: false, input_lost: true } }))).toEqual(['danger', 'Off air']);
     expect(pill(status(dashboard(), { encoder: { state: 'stopping', input_ready: false } }))).toEqual(['pending', 'Stopping...']);
 });
 

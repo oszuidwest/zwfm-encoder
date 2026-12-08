@@ -331,6 +331,10 @@ func (e *Encoder) Waveform(from int) (end int, points []byte) {
 	return e.waveform.Read(from)
 }
 
+// restartStallMessage is the last error while a restart waits too long for
+// the previous input and streams to stop.
+const restartStallMessage = "audio input restart is still waiting for the previous input and streams to stop"
+
 // Status returns the current encoder status.
 func (e *Encoder) Status() types.EncoderStatus {
 	e.mu.RLock()
@@ -354,6 +358,7 @@ func (e *Encoder) Status() types.EncoderStatus {
 		InputReady:       e.state == types.StateRunning && e.inputLostAt.IsZero() && !ended && !lastAudio.IsZero() && time.Since(lastAudio) <= inputAudioGap,
 		InputStarted:     e.state == types.StateRunning && !lastAudio.IsZero(),
 		InputLost:        !e.inputLostAt.IsZero(),
+		RestartStalled:   e.lastError == restartStallMessage,
 	}
 }
 
@@ -614,12 +619,11 @@ func (e *Encoder) restart(generation uint64) (err error) {
 	// Not bounded either: stopping streams and the source can take long, and
 	// giving up would leave the encoder stopped for good. Say so if it takes
 	// that long.
-	const stallMessage = "audio input restart is still waiting for the previous input and streams to stop"
 	finished := false // protected by e.mu
 	stalled := time.AfterFunc(restartTimeout, func() {
 		e.mu.Lock()
 		if !finished && e.lifecycleGeneration == generation {
-			e.lastError = stallMessage
+			e.lastError = restartStallMessage
 		}
 		e.mu.Unlock()
 	})
@@ -628,7 +632,7 @@ func (e *Encoder) restart(generation uint64) (err error) {
 		stalled.Stop()
 		e.mu.Lock()
 		finished = true
-		if e.lastError == stallMessage {
+		if e.lastError == restartStallMessage {
 			e.lastError = ""
 		}
 		e.mu.Unlock()
