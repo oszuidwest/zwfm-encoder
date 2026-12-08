@@ -511,11 +511,7 @@ func TestMonitorListenerEncoderRetriesWhileFanoutKeepsPort(t *testing.T) {
 	m.mu.Unlock()
 	stopChan := make(chan struct{})
 	done := make(chan struct{})
-	t.Cleanup(func() {
-		close(stopChan)
-		m.Stop(stream.ID)
-		<-done
-	})
+	t.Cleanup(func() { close(stopChan); m.Stop(stream.ID); <-done })
 	go func() {
 		defer close(done)
 		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stopChan)
@@ -555,10 +551,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	managed.backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
 	m.mu.Unlock()
 	stopChan := make(chan struct{})
-	t.Cleanup(func() {
-		close(stopChan)
-		m.Stop(stream.ID)
-	})
+	t.Cleanup(func() { close(stopChan); m.Stop(stream.ID) })
 	ctx := staticStreamContext{stream: stream}
 	done := make(chan struct{})
 	go func() {
