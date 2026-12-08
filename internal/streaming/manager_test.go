@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log"
 	"net"
 	"slices"
 	"strconv"
@@ -358,6 +359,23 @@ func TestWriteAudioFanOutListenerUsesBoundedEncoderQueue(t *testing.T) {
 	}
 	if got := stream.audioDrops.Load(); got != 1 {
 		t.Fatalf("audio drops = %d, want 1", got)
+	}
+}
+
+func TestListenerWriterWarnsOnlyWhenNotStopped(t *testing.T) {
+	defer log.SetOutput(log.Writer()) // Uses the standard logger, so keep this test serial.
+	for _, cause := range []error{errStoppedByUser, proctest.ErrKilled} {
+		var logs bytes.Buffer
+		log.SetOutput(&logs)
+		run := &encoderRun{result: proctest.Start(t.Context(), proctest.Behavior{RejectStdin: true}), audioCh: make(chan []byte, 1)}
+		run.result.Cancel(cause)
+		run.audioCh <- []byte{1}
+		close(run.audioCh)
+		run.wg.Add(1)
+		new(Manager).runListenerWriter("pcm-listener", run)
+		if warned := bytes.Contains(logs.Bytes(), []byte("WARN listener encoder stdin write failed")); warned != errors.Is(cause, proctest.ErrKilled) {
+			t.Errorf("cause %v: logs = %q", cause, logs.String())
+		}
 	}
 }
 
