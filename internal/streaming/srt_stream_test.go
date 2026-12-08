@@ -3,9 +3,7 @@ package streaming
 import (
 	"bytes"
 	"io"
-	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -160,9 +158,8 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	m, events := startStreamWith(t, nil, stream)
 	feedAudio(t, m)
 
-	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	conn := dialTestSubscriber(t, stream.Endpoint())
 	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
-	// Subscribers start on whole blocks even though 1456-byte SRT payloads split TS packets.
 	var ts []byte
 	// About 200 ms at 14 packets per block, so two PAT periods.
 	for buf := make([]byte, 2048); len(ts) < 20*14*pcmts.PacketSize; {
@@ -200,7 +197,7 @@ func TestListenerRebindsAfterSRTListenerStops(t *testing.T) {
 	// Serve ends while the manager still owns the stream, as when Accept2 fails.
 	old.fanout.Shutdown()
 	events.waitFor(t, "stream_started", 2)
-	_ = dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port))).Close()
+	_ = dialTestSubscriber(t, stream.Endpoint()).Close()
 }
 
 func TestOpusStreamEncoderUsesStreamBitrate(t *testing.T) {

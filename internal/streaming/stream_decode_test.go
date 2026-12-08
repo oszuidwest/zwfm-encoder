@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net"
 	"slices"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -59,7 +57,7 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			stream.Codec, stream.Password = tc.codec, callerPassword
 			m, _ := startStreamWith(t, nil, stream)
 			feedAudio(t, m)
-			waitUntil(t, "a second of the stream", func() bool { mu.Lock(); defer mu.Unlock(); return size >= 20000 })
+			waitUntil(t, "20,000 encoded bytes", func() bool { mu.Lock(); defer mu.Unlock(); return size >= 20000 })
 			m.Stop(stream.ID)
 
 			mu.Lock()
@@ -127,7 +125,7 @@ func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 	t.Cleanup(func() { m.Stop(stream.ID); <-fed })
 	time.Sleep(500 * time.Millisecond)
 
-	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	conn := dialTestSubscriber(t, stream.Endpoint())
 	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
 	n, err := conn.Read(make([]byte, 2048))
 	close(received)

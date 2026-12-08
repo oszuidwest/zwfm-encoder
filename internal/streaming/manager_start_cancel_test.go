@@ -108,12 +108,8 @@ func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
 }
 
 func TestCallerRetryLosingSourceRemovesItsEntry(t *testing.T) {
-	m := NewManagerWith(fakeStart(longRunning))
-	events := recordStreamEvents(m)
 	cfg := validStream()
-	if ok, err := m.Start(cfg); err != nil || !ok {
-		t.Fatalf("Start() = %v, %v", ok, err)
-	}
+	m, events := startStreamWith(t, fakeStart(longRunning), cfg)
 	entry := m.current(cfg.ID)
 	entry.backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
 	ctx := &sourceEndingOnRetryConfig{cfg: cfg}

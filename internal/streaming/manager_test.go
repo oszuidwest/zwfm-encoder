@@ -553,14 +553,8 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 		t.Fatalf("restart event message = %q, want listener endpoint", lastStarted.message)
 	}
 	status := m.Statuses()[stream.ID]
-	if status.State != types.ProcessRunning {
-		t.Fatalf("listener state = %q, want %q", status.State, types.ProcessRunning)
-	}
-	if !status.EncoderRunning {
-		t.Fatal("listener encoder is not running after retry")
-	}
-	if status.RetryCount != 1 {
-		t.Fatalf("listener retry count = %d, want 1", status.RetryCount)
+	if status.State != types.ProcessRunning || !status.EncoderRunning || status.RetryCount != 1 {
+		t.Fatalf("listener status after retry = %+v, want running with an active encoder and one retry", status)
 	}
 	select {
 	case <-done:

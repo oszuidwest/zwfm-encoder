@@ -78,17 +78,16 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name  string
 		state types.ProcessState
 		mode  types.StreamMode
 	}{
-		{"caller starting", types.ProcessStarting, types.StreamModeCaller},
-		{"caller stopped", types.ProcessStopped, types.StreamModeCaller},
-		{"caller error", types.ProcessError, types.StreamModeCaller},
-		{"listener starting", types.ProcessStarting, types.StreamModeListener},
-		{"listener error", types.ProcessError, types.StreamModeListener},
+		{types.ProcessStarting, types.StreamModeCaller},
+		{types.ProcessStopped, types.StreamModeCaller},
+		{types.ProcessError, types.StreamModeCaller},
+		{types.ProcessStarting, types.StreamModeListener},
+		{types.ProcessError, types.StreamModeListener},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s %s", tc.mode, tc.state), func(t *testing.T) {
 			t.Parallel()
 
 			m := NewManager()
