@@ -287,7 +287,8 @@ outbox.
     ticket.
   - Finalization failures stay `failed`; clear failed/lost tickets only with the
     service stopped: salvage/delete audio and its marker, then remove every ticket generation.
-- **Recovery** (one scan at startup) depends on the storage mode:
+- **Recovery** (one scan at startup, in the background) depends on the storage
+  mode. A loaded ticket is not uploaded before its own check:
   - `recording` with audio → `ready` in S3 modes; local-only tickets are
     removed while their files remain. Both paths log an interrupted event.
   - `recording` with an empty file and no synced audio → removed (section 4.3).
