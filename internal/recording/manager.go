@@ -294,14 +294,13 @@ func (m *Manager) UpdateRecorder(cfg *types.Recorder) error {
 	}
 	// Waiting recordings use the new credentials.
 	err = m.saveDestination(recorder)
-	if err != nil {
-		err = fmt.Errorf("store upload credentials: %w", err)
-	}
-	// The update is applied; the status shows the stop until it finishes.
 	if awaitStopped(stopped) != nil {
 		slog.Warn("recording is still finalizing after a recorder update", "id", cfg.ID)
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("store upload credentials: %w", err)
+	}
+	return nil
 }
 
 // StartRecorder starts an enabled on-demand recorder by ID.
