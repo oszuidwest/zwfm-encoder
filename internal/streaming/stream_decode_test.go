@@ -22,13 +22,12 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)
 	for _, tc := range []struct {
-		codec            types.Codec
-		format           string
-		wantCodecName    string
-		transportPackets bool
+		codec         types.Codec
+		format        string
+		wantCodecName string
 	}{
-		{types.CodecMP3, "mp3", "mp3", false},
-		{types.CodecOpus, "mpegts", "opus", true},
+		{types.CodecMP3, "mp3", "mp3"},
+		{types.CodecOpus, "mpegts", "opus"},
 	} {
 		t.Run(string(tc.codec), func(t *testing.T) {
 			t.Parallel()
@@ -63,12 +62,12 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			mu.Lock()
 			received := slices.Concat(msgs...)
 			for i, msg := range msgs {
-				if len(msg) > srtfanout.PayloadSize || tc.transportPackets && len(msg)%pcmts.PacketSize != 0 {
-					t.Errorf("message %d has %d bytes, want at most %d (whole TS packets: %t)", i, len(msg), srtfanout.PayloadSize, tc.transportPackets)
+				if len(msg) > srtfanout.PayloadSize || tc.format == "mpegts" && len(msg)%pcmts.PacketSize != 0 {
+					t.Errorf("message %d has %d bytes, want at most %d (whole TS packets: %t)", i, len(msg), srtfanout.PayloadSize, tc.format == "mpegts")
 				}
 			}
 			mu.Unlock()
-			if tc.transportPackets {
+			if tc.format == "mpegts" {
 				if !bytes.HasPrefix(received, []byte{0x47, 0x40, 0x00}) {
 					t.Fatalf("transport stream starts with % x, want a PAT", received[:min(4, len(received))])
 				}

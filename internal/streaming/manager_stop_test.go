@@ -97,11 +97,8 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 			m.Stop("s1")
 			m.Stop("s1")
 
-			if got := events.names(); !slices.Equal(got, []string{"stream_stopped"}) {
-				t.Fatalf("events = %v, want exactly one stream_stopped", got)
-			}
-			if got := events.events[0].mode; got != string(tc.mode) {
-				t.Fatalf("stream_stopped mode = %q, want %q", got, tc.mode)
+			if got := events.events; len(got) != 1 || got[0].event != "stream_stopped" || got[0].mode != string(tc.mode) {
+				t.Fatalf("events = %+v, want one stream_stopped in mode %q", got, tc.mode)
 			}
 			if m.current("s1") != nil {
 				t.Fatal("Stop left the stream entry in the manager")
