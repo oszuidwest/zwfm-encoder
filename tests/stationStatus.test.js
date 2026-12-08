@@ -296,8 +296,9 @@ test('rising drop counters warn, also after a restart; an old total does not', (
     for (const samples of Object.values(app.dropSamples)) for (const sample of samples) sample.t -= 61_000;
     expect(at(52, 19, 8).issues).toEqual([]);
 
-    // A restarted counter starts from zero, so what it reports after the restart is new.
+    // A restarted counter starts from zero: what it reports after the restart is
+    // new, and the drops from before the restart stay in the window.
     expect(at(undefined, 19, 8).issues).toEqual([]);
     expect(at(12, 19, 8).issues.map(i => i.detail)).toEqual(['12 audio chunks dropped in the last minute']);
-    expect(at(5, 19, 8).issues.map(i => i.detail)).toEqual(['5 audio chunks dropped in the last minute']);
+    expect(at(5, 19, 8).issues.map(i => i.detail)).toEqual(['17 audio chunks dropped in the last minute']);
 });

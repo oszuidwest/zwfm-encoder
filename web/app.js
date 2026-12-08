@@ -1680,12 +1680,12 @@ document.addEventListener('alpine:init', () => {
                 if (!state || state === 'stopped') stoppedSince[key] = this.stoppedSince[key] ?? now;
                 for (const [kind, total = 0] of Object.entries(drops)) {
                     const id = `${key}:${kind}`;
-                    let samples = (this.dropSamples[id] || []).filter(sample => now - sample.t <= DROP_WINDOW_MS);
-                    // Drop counters restart from zero when an output restarts.
-                    if (samples.length > 0 && total < samples[samples.length - 1].total) {
-                        samples = [{ t: samples[samples.length - 1].t, total: 0 }];
-                    }
-                    dropSamples[id] = [...samples, { t: now, total }];
+                    const samples = (this.dropSamples[id] || []).filter(sample => now - sample.t <= DROP_WINDOW_MS);
+                    const prev = samples[samples.length - 1];
+                    // sum counts the drops seen so far. A lower total means the
+                    // output restarted its counter from zero.
+                    const sum = prev ? prev.sum + (total >= prev.total ? total - prev.total : total) : 0;
+                    dropSamples[id] = [...samples, { t: now, total, sum }];
                 }
             };
             for (const stream of this.streams) {
@@ -1707,7 +1707,7 @@ document.addEventListener('alpine:init', () => {
 
         recentDrops(key) {
             const samples = this.dropSamples[key];
-            return samples?.length > 1 ? samples[samples.length - 1].total - samples[0].total : 0;
+            return samples?.length > 1 ? samples[samples.length - 1].sum - samples[0].sum : 0;
         },
 
         streamHealth(stream) {
