@@ -562,10 +562,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	m.WriteAudioFanOut([]byte{1})
 	waitForListenerWriterToTakeAudio(t, run)
 	run.result.(*proctest.Fake).CloseStdout()
-	secondRun := waitListenerRun(t, m, stream.ID, run)
-	if secondRun == run {
-		t.Fatal("listener retry reused the failed encoder run")
-	}
+	waitListenerRun(t, m, stream.ID, run)
 	events.waitFor(t, "stream_started", 2)
 	lastStarted := events.last("stream_started")
 	if lastStarted.mode != string(types.StreamModeListener) {
@@ -574,8 +571,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	if lastStarted.message != "Listening on "+stream.Endpoint() {
 		t.Fatalf("restart event message = %q, want listener endpoint", lastStarted.message)
 	}
-	statuses := m.Statuses()
-	status := statuses[stream.ID]
+	status := m.Statuses()[stream.ID]
 	if status.State != types.ProcessRunning {
 		t.Fatalf("listener state = %q, want %q", status.State, types.ProcessRunning)
 	}

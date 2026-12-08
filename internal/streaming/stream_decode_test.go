@@ -20,8 +20,6 @@ import (
 )
 
 // TestCallerStreamsDecodeWithFFmpeg checks that an independent decoder accepts the SRT payload.
-//
-//nolint:gocyclo // One table for a raw and a transport-stream codec.
 func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)

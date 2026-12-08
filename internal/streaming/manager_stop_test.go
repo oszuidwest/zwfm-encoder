@@ -98,7 +98,7 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 			m.Stop("s1")
 			m.Stop("s1")
 
-			if got := events.names(); len(got) != 1 || got[0] != "stream_stopped" {
+			if got := events.names(); !slices.Equal(got, []string{"stream_stopped"}) {
 				t.Fatalf("events = %v, want exactly one stream_stopped", got)
 			}
 			if got := events.events[0].mode; got != string(tc.mode) {
@@ -135,19 +135,12 @@ func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
 	stream := validStream()
 	m, events := startStreamWith(t, fakeStart(longRunning), stream)
 
-	stopChan := make(chan struct{})
-	t.Cleanup(func() { close(stopChan) })
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		// The config stays present, as it does while a delete stops the stream.
-		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stopChan)
-	}()
+	done := startMonitor(t, m, stream)
 
 	m.Stop(stream.ID)
 	waitMonitorDone(t, done)
 
-	if got := events.names(); len(got) != 2 || got[0] != "stream_started" || got[1] != "stream_stopped" {
+	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) {
 		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
 	}
 	if m.current(stream.ID) != nil {

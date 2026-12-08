@@ -594,11 +594,10 @@ func (m *Manager) waitEncoderRunGoroutines(streamID string, run *encoderRun) {
 		func() { slog.Error("listener encoder force killed", "stream_id", streamID) })
 }
 
-// Stop terminates a stream with proper graceful shutdown.
-//
-// Every managed entry, whether running, starting, errored, or waiting to
-// retry, emits exactly one stream_stopped event before Stop returns. Retry
-// monitors observe the removal and exit without restarting the stream.
+// Stop shuts down a stream, whether running, starting, errored, or waiting to
+// retry, and emits one stream_stopped event. It returns at once when the stream
+// is absent or another Stop is already shutting it down. Retry monitors observe
+// the removal and exit without restarting the stream.
 func (m *Manager) Stop(streamID string) {
 	m.mu.Lock()
 	stream, exists := m.streams[streamID]
@@ -612,7 +611,9 @@ func (m *Manager) Stop(streamID string) {
 	}
 
 	// Cancel before removal: startup may own a listener or be about to start the encoder.
-	if stream.state == types.ProcessStarting {
+	// A caller that is not running failed and may be waiting for its next retry.
+	idleCaller := stream.mode != types.StreamModeListener && stream.state != types.ProcessRunning
+	if stream.state == types.ProcessStarting || idleCaller {
 		delete(m.streams, streamID)
 		m.mu.Unlock()
 		m.stopStreamResources(streamID, stream)
@@ -633,19 +634,6 @@ func (m *Manager) Stop(streamID string) {
 			delete(m.streams, streamID)
 		}
 		m.mu.Unlock()
-
-		return
-	}
-
-	if stream.state != types.ProcessRunning {
-		delete(m.streams, streamID)
-		m.mu.Unlock()
-
-		// Clean up writer goroutine. This path is hit when MonitorAndRetry
-		// sets ProcessStopped/ProcessError after a failure, including while
-		// the stream waits for its next retry.
-		m.stopStreamResources(streamID, stream)
-		m.emitStopped(streamID, stream.mode)
 
 		return
 	}

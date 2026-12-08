@@ -708,10 +708,8 @@ func (e *Encoder) RestartStream(streamID string) {
 	e.mu.RUnlock()
 
 	go func() {
-		timer := time.NewTimer(types.StreamRestartDelay)
-		defer timer.Stop()
 		select {
-		case <-timer.C:
+		case <-time.After(types.StreamRestartDelay):
 		case <-stopChan:
 			return
 		}
