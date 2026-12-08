@@ -491,7 +491,7 @@ func (m *Manager) runListenerWriter(streamID string, run *encoderRun) {
 		if err == nil {
 			continue
 		}
-		if errors.Is(err, proc.ErrStdinClosed) || errors.Is(err, errStoppedByUser) {
+		if errors.Is(err, proc.ErrStdinClosed) || errors.Is(context.Cause(run.result.Context()), errStoppedByUser) {
 			return
 		}
 		slog.Warn("listener encoder stdin write failed", "stream_id", streamID, "error", err)

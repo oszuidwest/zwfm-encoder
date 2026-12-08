@@ -170,10 +170,7 @@ func TestWriteDoesNotBlockOnFullSubscriberQueue(t *testing.T) {
 func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	t.Parallel()
 	server := newQueueTestServer(t)
-	var logs bytes.Buffer
-	server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	conn := newFakeConn()
-	conn.beforeWrite = server.Shutdown // Shutdown closes the connection mid-write.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -182,7 +179,7 @@ func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	eventually(t, func() bool {
 		return server.ClientCount() == 1
 	}, "subscriber count to reach 1")
-	server.Write([]byte("in flight"))
+	server.Shutdown()
 	if err := server.Wait(); err != nil {
 		t.Fatalf("Wait() error = %v", err)
 	}
@@ -194,41 +191,42 @@ func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	if !conn.isClosed() {
 		t.Fatal("subscriber connection was not closed")
 	}
-	if bytes.Contains(logs.Bytes(), []byte("srt subscriber write failed")) {
-		t.Fatalf("logs = %q", logs.String())
-	}
 	if got := server.ClientCount(); got != 0 {
 		t.Fatalf("ClientCount() = %d, want 0", got)
 	}
 }
 func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 	t.Parallel()
-	server := newQueueTestServer(t)
-	var logs bytes.Buffer
-	server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	conn := newFakeConn()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		server.handleSubscribe(conn)
-	}()
-	eventually(t, func() bool {
-		return server.ClientCount() == 1
-	}, "subscriber count to reach 1")
-	if err := conn.Close(); err != nil {
-		t.Fatalf("fake connection Close() error = %v", err)
-	}
-	server.Write([]byte("after-disconnect"))
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("handleSubscribe did not return after client write failure")
-	}
-	if !bytes.Contains(logs.Bytes(), []byte("srt subscriber write failed")) {
-		t.Fatalf("logs = %q", logs.String())
-	}
-	if got := server.ClientCount(); got != 0 {
-		t.Fatalf("ClientCount() = %d, want 0", got)
+	// gosrt closes subscriber connections during Shutdown before sub.done closes.
+	for _, stopping := range []bool{false, true} {
+		server := newQueueTestServer(t)
+		var logs bytes.Buffer
+		server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		conn := newFakeConn()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			server.handleSubscribe(conn)
+		}()
+		eventually(t, func() bool {
+			return server.ClientCount() == 1
+		}, "subscriber count to reach 1")
+		server.stopping.Store(stopping)
+		if err := conn.Close(); err != nil {
+			t.Fatalf("fake connection Close() error = %v", err)
+		}
+		server.Write([]byte("after-disconnect"))
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("handleSubscribe did not return after client write failure")
+		}
+		if got := server.ClientCount(); got != 0 {
+			t.Fatalf("ClientCount() = %d, want 0", got)
+		}
+		if warned := bytes.Contains(logs.Bytes(), []byte("srt subscriber write failed")); warned == stopping {
+			t.Errorf("stopping = %t: logs = %q", stopping, logs.String())
+		}
 	}
 }
 func TestAddSubscriberEnforcesMaxClients(t *testing.T) {
@@ -449,11 +447,10 @@ func (r *fakeRequest) Accept() (srt.Conn, error)              { return newFakeCo
 func (r *fakeRequest) Reject(srt.RejectionReason)             {}
 
 type fakeConn struct {
-	beforeWrite func()
-	mu          sync.Mutex
-	closeOnce   sync.Once
-	closed      atomic.Bool
-	writes      [][]byte
+	mu        sync.Mutex
+	closeOnce sync.Once
+	closed    atomic.Bool
+	writes    [][]byte
 }
 
 func newFakeConn() *fakeConn {
@@ -462,9 +459,6 @@ func newFakeConn() *fakeConn {
 func (c *fakeConn) Read([]byte) (int, error)           { return 0, io.EOF }
 func (c *fakeConn) ReadPacket() (packet.Packet, error) { return nil, io.EOF }
 func (c *fakeConn) Write(p []byte) (int, error) {
-	if c.beforeWrite != nil {
-		c.beforeWrite()
-	}
 	if c.closed.Load() {
 		return 0, io.EOF
 	}
