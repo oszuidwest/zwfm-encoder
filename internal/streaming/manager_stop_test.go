@@ -95,9 +95,8 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 			events := recordStreamEvents(m)
 			m.streams["s1"] = &Stream{state: tc.state, mode: tc.mode}
 
-			for range 2 {
-				m.Stop("s1")
-			}
+			m.Stop("s1")
+			m.Stop("s1")
 
 			if got := events.names(); len(got) != 1 || got[0] != "stream_stopped" {
 				t.Fatalf("events = %v, want exactly one stream_stopped", got)

@@ -681,8 +681,7 @@ func (m *Manager) emitStopped(streamID string, mode types.StreamMode) {
 	m.emitEventWithMode(streamID, mode, "stream_stopped", "Stream stopped by user", "", 0)
 }
 
-// StopAll terminates all streams concurrently, so one hung encoder (up to 7s
-// of signal/kill escalation) cannot stall shutdown of the others.
+// StopAll stops streams concurrently so a stalled encoder cannot delay the others.
 func (m *Manager) StopAll() {
 	m.mu.RLock()
 	ids := slices.Collect(maps.Keys(m.streams))
