@@ -14,7 +14,7 @@ type debouncer struct {
 	start            time.Time // current active period start
 	recoveryStart    time.Time // recovery-window start
 	active           bool      // confirmed active state
-	activeDurationMs int64     // last active duration for recovery reporting
+	activeDurationMs int64     // elapsed since start; frozen during recovery
 	// incidentSeq survives detector resets to keep incident IDs monotonic.
 	incidentSeq IncidentID
 }
@@ -43,17 +43,14 @@ func (d *debouncer) update(conditionActive bool, durationMs, recoveryMs int64, n
 		}
 		r.incidentID = d.incidentSeq
 
-		elapsed := now.Sub(d.start).Milliseconds()
-		d.activeDurationMs = elapsed
-
+		d.activeDurationMs = now.Sub(d.start).Milliseconds()
+		if !d.active && d.activeDurationMs >= durationMs {
+			d.active = true
+			r.justEntered = true
+		}
 		if d.active {
 			r.active = true
-			r.durationMs = elapsed
-		} else if elapsed >= durationMs {
-			d.active = true
-			r.active = true
-			r.durationMs = elapsed
-			r.justEntered = true
+			r.durationMs = d.activeDurationMs
 		}
 		return r
 	}
