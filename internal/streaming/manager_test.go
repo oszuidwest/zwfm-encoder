@@ -501,9 +501,7 @@ func TestMonitorListenerEncoderRetriesWhileFanoutKeepsPort(t *testing.T) {
 		t.Fatalf("Start(listener) = %t, %v; want started", started, err)
 	}
 	assertUDPPortUnavailable(t, port)
-	m.mu.Lock()
-	m.streams[stream.ID].backoff = util.NewBackoff(500*time.Millisecond, 500*time.Millisecond)
-	m.mu.Unlock()
+	m.current(stream.ID).backoff = util.NewBackoff(500*time.Millisecond, 500*time.Millisecond)
 	startMonitor(t, m, stream)
 	firstRun := waitListenerRun(t, m, stream.ID, nil)
 	if err := firstRun.result.Kill(); err != nil {
@@ -535,9 +533,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	}
 	m, events := startStreamWith(t, fakeStart(proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true, BlockStdin: true}), stream)
 	assertUDPPortUnavailable(t, port)
-	m.mu.Lock()
-	m.streams[stream.ID].backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
-	m.mu.Unlock()
+	m.current(stream.ID).backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
 	done := startMonitor(t, m, stream)
 	run := waitListenerRun(t, m, stream.ID, nil)
 	m.WriteAudioFanOut([]byte{1})

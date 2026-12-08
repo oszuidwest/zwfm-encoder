@@ -163,9 +163,7 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 				wantErr = "connect to " + stream.Endpoint()
 			}
 			m, events := startStreamWith(t, tc.start, stream)
-			m.mu.Lock()
-			m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
-			m.mu.Unlock()
+			m.current(stream.ID).backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
 			done := startMonitor(t, m, stream)
 
 			events.waitFor(t, "stream_retry", 1)
@@ -208,9 +206,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 				Codec:   tc.codec,
 			}
 			m, events := startStreamWith(t, tc.start, stream)
-			m.mu.Lock()
-			m.streams[stream.ID].backoff = util.NewBackoff(time.Hour, time.Hour)
-			m.mu.Unlock()
+			m.current(stream.ID).backoff = util.NewBackoff(time.Hour, time.Hour)
 			done := startMonitor(t, m, stream)
 
 			run := waitListenerRun(t, m, stream.ID, nil)
