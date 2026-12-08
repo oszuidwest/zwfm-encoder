@@ -31,20 +31,18 @@ test('a save that failed after it was written leaves the form for the reloaded l
     // The stream form is saving (inert, deaf to Escape) only while its own request is in flight.
     for (const [committed, during, view] of [[true, null, 'dashboard'], [false, null, 'stream-form'], [true, 'reopen', 'stream-form'], [true, 'audio', 'stream-form']]) {
         let loads = 0;
-        let inFlight;
         const { app } = loadApp({
             document: { querySelector: () => ({ content: 'token' }) },
-            fetch: async () => {
-                inFlight = app.saving;
-                if (inFlight) app.handleGlobalKeydown({ key: 'Escape', target: {}, preventDefault() {} });
-                if (during === 'reopen') app.showStreamForm();
-                return { ok: false, status: 500, headers: new Headers(committed ? { 'X-Config-Committed': 'true' } : {}), json: async () => ({ error: 'failed' }) };
-            },
+            fetch: async () => Response.json({ error: 'failed' }, { status: 500, headers: committed ? { 'X-Config-Committed': 'true' } : {} }),
         });
         Object.assign(app, { loadConfig() { loads++; }, showToast() {} });
         app.showStreamForm();
-        Object.assign(app.streamForm, { host: 'srt.example', port: 9000 });
-        await (during === 'audio' ? app.updateAudioInput() : app.submitStreamForm());
-        expect([app.view, loads, inFlight, app.saving]).toEqual([view, committed ? 1 : 0, during !== 'audio', false]);
+        app.streamForm.host = 'srt.example';
+        const save = during === 'audio' ? app.updateAudioInput() : app.submitStreamForm();
+        expect(app.saving).toBe(during !== 'audio');
+        if (app.saving) app.handleGlobalKeydown({ key: 'Escape', target: {}, preventDefault() {} });
+        if (during === 'reopen') app.showStreamForm();
+        await save;
+        expect([app.view, loads, app.saving]).toEqual([view, committed ? 1 : 0, false]);
     }
 });
