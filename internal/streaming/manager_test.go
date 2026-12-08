@@ -5,11 +5,9 @@ import (
 	"context"
 	"errors"
 	"log"
-	"log/slog"
 	"net"
 	"slices"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -366,22 +364,17 @@ func TestWriteAudioFanOutListenerUsesBoundedEncoderQueue(t *testing.T) {
 }
 
 func TestListenerWriterWarnsOnlyWhenNotStopped(t *testing.T) {
-	var logs bytes.Buffer
-	defer log.SetOutput(log.Writer()) // Not parallel: swaps slog.Default, which also redirects the standard logger.
-	defer log.SetFlags(log.Flags())
-	defer slog.SetDefault(slog.Default())
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	for _, cause := range []error{errStoppedByUser, errors.New("killed")} {
-		logs.Reset()
-		ctx, cancel := context.WithCancelCause(t.Context())
-		run := &encoderRun{result: proctest.Start(ctx, proctest.Behavior{}), audioCh: make(chan []byte, 1)}
-		cancel(cause)
-		_ = run.result.Wait()
+	defer log.SetOutput(log.Writer()) // Uses the standard logger, so keep this test serial.
+	for _, cause := range []error{errStoppedByUser, proctest.ErrKilled} {
+		var logs bytes.Buffer
+		log.SetOutput(&logs)
+		run := &encoderRun{result: proctest.Start(t.Context(), proctest.Behavior{RejectStdin: true}), audioCh: make(chan []byte, 1)}
+		run.result.Cancel(cause)
 		run.audioCh <- []byte{1}
 		close(run.audioCh)
 		run.wg.Add(1)
 		new(Manager).runListenerWriter("pcm-listener", run)
-		if warned := strings.Contains(logs.String(), "listener encoder stdin write failed"); warned == (cause == errStoppedByUser) {
+		if warned := bytes.Contains(logs.Bytes(), []byte("listener encoder stdin write failed")); warned == (cause == errStoppedByUser) {
 			t.Errorf("cause %v: logs = %q", cause, logs.String())
 		}
 	}
