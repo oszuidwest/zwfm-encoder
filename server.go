@@ -103,14 +103,14 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 // registerWSClient adds send to the broadcast list with the status and the
-// whole waveform queued first. It builds them while it holds the lock, so no
-// broadcast can come before them (the browser ignores waveform points older
-// than the newest it has) and a config change made meanwhile still reaches the
-// client. The new channel has room for both.
+// whole waveform queued first. Sampling uploads needs no registry lock. Hold
+// the lock from the config snapshot through registration so a config change
+// reaches the client. The new channel has room for both initial messages.
 func (s *Server) registerWSClient(send chan []byte) {
+	uploads := s.encoder.UploadBacklog()
 	s.wsClientsMu.Lock()
 	defer s.wsClientsMu.Unlock()
-	for _, msg := range []any{s.buildWSRuntime(), s.levelsMessage(0)} {
+	for _, msg := range []any{s.buildWSRuntime(uploads), s.levelsMessage(0)} {
 		data, err := json.Marshal(msg)
 		if err != nil {
 			slog.Error("failed to marshal WebSocket payload", "error", err)
@@ -175,21 +175,22 @@ func (s *Server) runWSBroadcaster() {
 	defer levelsTicker.Stop()
 	defer statusTicker.Stop()
 
+	go func() {
+		for range statusTicker.C {
+			s.broadcastShared(func() any { return s.buildWSRuntime(s.encoder.UploadBacklog()) })
+		}
+	}()
+
 	// Each levels message carries the waveform points since the end of the
 	// message three before it, so a client that missed two in a row still gets
 	// every point, also after a burst of audio.
 	var waveformEnds [3]int // ends of the last three messages, oldest first
-	for {
-		select {
-		case <-levelsTicker.C:
-			s.broadcastShared(func() any {
-				msg := s.levelsMessage(waveformEnds[0])
-				waveformEnds = [3]int{waveformEnds[1], waveformEnds[2], msg.End}
-				return msg
-			})
-		case <-statusTicker.C:
-			s.broadcastShared(func() any { return s.buildWSRuntime() })
-		}
+	for range levelsTicker.C {
+		s.broadcastShared(func() any {
+			msg := s.levelsMessage(waveformEnds[0])
+			waveformEnds = [3]int{waveformEnds[1], waveformEnds[2], msg.End}
+			return msg
+		})
 	}
 }
 
@@ -228,7 +229,7 @@ func (s *Server) levelsMessage(from int) types.WSLevelsResponse {
 	return types.WSLevelsResponse{Type: "levels", Levels: s.encoder.AudioLevels(), End: end, Points: points}
 }
 
-func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
+func (s *Server) buildWSRuntime(uploads types.UploadBacklog) types.WSRuntimeStatus {
 	cfg := s.config.Snapshot()
 	status := s.encoder.Status()
 	status.StreamCount = len(cfg.Streams)
@@ -243,7 +244,7 @@ func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
 		GraphSecretExpiry:  s.encoder.GraphSecretExpiry(),
 		Version:            s.version.Info(),
 		EventSeq:           s.encoder.EventSeq(),
-		Uploads:            s.encoder.UploadBacklog(),
+		Uploads:            uploads,
 		RecordingStorage:   s.encoder.RecordingStorageStatuses(),
 	}
 }

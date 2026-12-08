@@ -567,16 +567,14 @@ document.addEventListener('alpine:init', () => {
                         disk.error ? errorCause(disk.error) : `${formatBytes(disk.available_bytes)} free`);
                 }
             }
-            if (!this.config.audio_input) {
-                return status(archiveIssues.length ? 'warning' : 'pending', 'No input', archiveIssues);
-            }
+            // Input transitions keep a neutral label but still show archive problems.
+            const transition = label => status(archiveIssues.length ? 'warning' : 'pending', label, archiveIssues);
+            if (!this.config.audio_input) return transition('No input');
 
             // The encoder also reports starting while it retries a failed capture.
-            if (encoder.state === 'starting' && !this.hasSourceIssue) return status('pending', 'Starting...');
-            if (encoder.state === 'stopping' && !encoder.lastError) return status('pending', 'Stopping...');
-            if (this.encoderRunning && !encoder.inputStarted && !this.hasSourceIssue) {
-                return status('pending', 'Waiting for audio');
-            }
+            if (encoder.state === 'starting' && !this.hasSourceIssue) return transition('Starting...');
+            if (encoder.state === 'stopping' && !encoder.lastError) return transition('Stopping...');
+            if (this.encoderRunning && !encoder.inputStarted && !this.hasSourceIssue) return transition('Waiting for audio');
 
             const streams = this.streams.map(stream => ({ stream, health: this.streamHealth(stream) }))
                 .filter(s => s.health !== 'off');

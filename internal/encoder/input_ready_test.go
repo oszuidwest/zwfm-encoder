@@ -50,6 +50,11 @@ func TestRestartedRunIsReadyAfterEarlierRunEnded(t *testing.T) {
 	if e.Status().InputStarted {
 		t.Fatal("a new run without PCM inherits the earlier run's audio")
 	}
+	e.inputLostAt = time.Now()
+	if !e.Status().InputStarted {
+		t.Fatal("an open outage on a run without PCM reads as not started")
+	}
+	e.inputLostAt = time.Time{}
 	e.noteAudio(2)
 	e.runDistributor(1) // a stale exit of the old run
 	if !e.Status().InputReady {

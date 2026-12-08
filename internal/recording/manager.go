@@ -154,9 +154,9 @@ func (m *Manager) Close() {
 func (m *Manager) UploadBacklog() types.UploadBacklog {
 	b := types.UploadBacklog{Lost: m.outbox.unreadable}
 	now := m.uploader.clock()
-	tickets := m.outbox.snapshot()
-	for i := range tickets {
-		t := &tickets[i]
+	m.outbox.mu.Lock()
+	defer m.outbox.mu.Unlock()
+	for _, t := range m.outbox.tickets { //nolint:gocritic // A second map lookup per ticket lengthens the publication lock hold.
 		switch t.State {
 		case ticketReady, ticketDelivered:
 			b.Pending++
