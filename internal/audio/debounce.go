@@ -81,8 +81,5 @@ func (d *debouncer) restartTimers() {
 
 // reset clears detection state while preserving the incident sequence.
 func (d *debouncer) reset() {
-	d.start = time.Time{}
-	d.recoveryStart = time.Time{}
-	d.active = false
-	d.activeDurationMs = 0
+	*d = debouncer{incidentSeq: d.incidentSeq}
 }
