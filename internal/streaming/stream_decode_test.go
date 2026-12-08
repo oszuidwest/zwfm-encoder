@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net"
 	"slices"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -20,19 +18,16 @@ import (
 )
 
 // TestCallerStreamsDecodeWithFFmpeg checks that an independent decoder accepts the SRT payload.
-//
-//nolint:gocyclo // One table for a raw and a transport-stream codec.
 func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, ffprobePath := requireFFmpegTools(t)
 	for _, tc := range []struct {
-		codec            types.Codec
-		format           string
-		wantCodecName    string
-		transportPackets bool
+		codec         types.Codec
+		format        string
+		wantCodecName string
 	}{
-		{types.CodecMP3, "mp3", "mp3", false},
-		{types.CodecOpus, "mpegts", "opus", true},
+		{types.CodecMP3, "mp3", "mp3"},
+		{types.CodecOpus, "mpegts", "opus"},
 	} {
 		t.Run(string(tc.codec), func(t *testing.T) {
 			t.Parallel()
@@ -61,20 +56,18 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			stream.Codec, stream.Password = tc.codec, callerPassword
 			m, _ := startStreamWith(t, nil, stream)
 			feedAudio(t, m)
-			waitUntil(t, "a second of the stream", func() bool { mu.Lock(); defer mu.Unlock(); return size >= 20000 })
-			if err := m.Stop(stream.ID); err != nil {
-				t.Fatal(err)
-			}
+			waitUntil(t, "20,000 encoded bytes", func() bool { mu.Lock(); defer mu.Unlock(); return size >= 20000 })
+			m.Stop(stream.ID)
 
 			mu.Lock()
 			received := slices.Concat(msgs...)
 			for i, msg := range msgs {
-				if len(msg) > srtfanout.PayloadSize || tc.transportPackets && len(msg)%pcmts.PacketSize != 0 {
-					t.Errorf("message %d has %d bytes, want at most %d (whole TS packets: %t)", i, len(msg), srtfanout.PayloadSize, tc.transportPackets)
+				if len(msg) > srtfanout.PayloadSize || tc.format == "mpegts" && len(msg)%pcmts.PacketSize != 0 {
+					t.Errorf("message %d has %d bytes, want at most %d (whole TS packets: %t)", i, len(msg), srtfanout.PayloadSize, tc.format == "mpegts")
 				}
 			}
 			mu.Unlock()
-			if tc.transportPackets {
+			if tc.format == "mpegts" {
 				if !bytes.HasPrefix(received, []byte{0x47, 0x40, 0x00}) {
 					t.Fatalf("transport stream starts with % x, want a PAT", received[:min(4, len(received))])
 				}
@@ -128,10 +121,10 @@ func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 			}
 		}
 	}()
-	t.Cleanup(func() { _ = m.Stop(stream.ID); <-fed })
+	t.Cleanup(func() { m.Stop(stream.ID); <-fed })
 	time.Sleep(500 * time.Millisecond)
 
-	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	conn := dialTestSubscriber(t, stream.Endpoint())
 	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
 	n, err := conn.Read(make([]byte, 2048))
 	close(received)
@@ -139,9 +132,7 @@ func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 	if n == 0 {
 		t.Fatalf("late subscriber Read() = 0, %v; want encoded audio", err)
 	}
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatal(err)
-	}
+	m.Stop(stream.ID)
 	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) {
 		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
 	}

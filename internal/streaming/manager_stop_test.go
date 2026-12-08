@@ -78,34 +78,27 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name  string
 		state types.ProcessState
 		mode  types.StreamMode
 	}{
-		{"caller starting", types.ProcessStarting, types.StreamModeCaller},
-		{"caller stopped", types.ProcessStopped, types.StreamModeCaller},
-		{"caller error", types.ProcessError, types.StreamModeCaller},
-		{"listener starting", types.ProcessStarting, types.StreamModeListener},
-		{"listener error", types.ProcessError, types.StreamModeListener},
+		{types.ProcessStarting, types.StreamModeCaller},
+		{types.ProcessStopped, types.StreamModeCaller},
+		{types.ProcessError, types.StreamModeCaller},
+		{types.ProcessStarting, types.StreamModeListener},
+		{types.ProcessError, types.StreamModeListener},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s %s", tc.mode, tc.state), func(t *testing.T) {
 			t.Parallel()
 
 			m := NewManager()
 			events := recordStreamEvents(m)
 			m.streams["s1"] = &Stream{state: tc.state, mode: tc.mode}
 
-			for range 2 {
-				if err := m.Stop("s1"); err != nil {
-					t.Fatalf("Stop() error = %v", err)
-				}
-			}
+			m.Stop("s1")
+			m.Stop("s1")
 
-			if got := events.names(); len(got) != 1 || got[0] != "stream_stopped" {
-				t.Fatalf("events = %v, want exactly one stream_stopped", got)
-			}
-			if got := events.events[0].mode; got != string(tc.mode) {
-				t.Fatalf("stream_stopped mode = %q, want %q", got, tc.mode)
+			if got := events.events; len(got) != 1 || got[0].event != "stream_stopped" || got[0].mode != string(tc.mode) {
+				t.Fatalf("events = %+v, want one stream_stopped in mode %q", got, tc.mode)
 			}
 			if m.current("s1") != nil {
 				t.Fatal("Stop left the stream entry in the manager")
@@ -122,9 +115,7 @@ func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 	entry := &Stream{state: types.ProcessStopping, mode: types.StreamModeCaller}
 	m.streams["s1"] = entry
 
-	if err := m.Stop("s1"); err != nil {
-		t.Fatalf("Stop() error = %v", err)
-	}
+	m.Stop("s1")
 	if got := events.names(); len(got) != 0 {
 		t.Fatalf("events = %v, want none while another Stop owns shutdown", got)
 	}
@@ -140,21 +131,12 @@ func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
 	stream := validStream()
 	m, events := startStreamWith(t, fakeStart(longRunning), stream)
 
-	stopChan := make(chan struct{})
-	t.Cleanup(func() { close(stopChan) })
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		// The config stays present, as it does while a delete stops the stream.
-		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stopChan)
-	}()
+	done := startMonitor(t, m, stream)
 
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatalf("Stop() error = %v", err)
-	}
+	m.Stop(stream.ID)
 	waitMonitorDone(t, done)
 
-	if got := events.names(); len(got) != 2 || got[0] != "stream_started" || got[1] != "stream_stopped" {
+	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) {
 		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
 	}
 	if m.current(stream.ID) != nil {
@@ -181,21 +163,16 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 				wantErr = "connect to " + stream.Endpoint()
 			}
 			m, events := startStreamWith(t, tc.start, stream)
-			m.mu.Lock()
-			m.streams[stream.ID].backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
-			m.mu.Unlock()
+			m.current(stream.ID).backoff = util.NewBackoff(300*time.Millisecond, 300*time.Millisecond)
 			done := startMonitor(t, m, stream)
 
 			events.waitFor(t, "stream_retry", 1)
-			if got := events.last("stream_error").err; !strings.Contains(got, wantErr) {
-				t.Fatalf("stream_error = %q, want it to contain %q", got, wantErr)
+			eventErr := events.last("stream_error").err
+			statusErr := m.Statuses()[stream.ID].Error
+			if !strings.Contains(eventErr, wantErr) || !strings.Contains(statusErr, wantErr) {
+				t.Fatalf("stream_error = %q, status error = %q, want both to contain %q", eventErr, statusErr, wantErr)
 			}
-			if got := m.Statuses()[stream.ID].Error; !strings.Contains(got, wantErr) {
-				t.Fatalf("status error = %q, want it to contain %q", got, wantErr)
-			}
-			if err := m.Stop(stream.ID); err != nil {
-				t.Fatalf("Stop() error = %v", err)
-			}
+			m.Stop(stream.ID)
 			waitMonitorDone(t, done)
 
 			want := []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}
@@ -229,9 +206,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 				Codec:   tc.codec,
 			}
 			m, events := startStreamWith(t, tc.start, stream)
-			m.mu.Lock()
-			m.streams[stream.ID].backoff = util.NewBackoff(time.Hour, time.Hour)
-			m.mu.Unlock()
+			m.current(stream.ID).backoff = util.NewBackoff(time.Hour, time.Hour)
 			done := startMonitor(t, m, stream)
 
 			run := waitListenerRun(t, m, stream.ID, nil)
@@ -239,9 +214,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 				t.Fatalf("encoder Kill() error = %v", err)
 			}
 			events.waitFor(t, "stream_retry", 1)
-			if err := m.Stop(stream.ID); err != nil {
-				t.Fatalf("Stop(listener) error = %v", err)
-			}
+			m.Stop(stream.ID)
 			waitMonitorDone(t, done)
 
 			want := []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}
@@ -273,7 +246,7 @@ func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
 	m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
 		// Replace the entry while the old run's exit is being handled.
 		if event == "stream_error" && replaced.CompareAndSwap(false, true) {
-			_ = m.Stop(stream.ID)
+			m.Stop(stream.ID)
 			restarted, restartErr = m.Start(stream)
 		}
 	}, nil)

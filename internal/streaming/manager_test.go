@@ -497,31 +497,12 @@ func TestMonitorListenerEncoderRetriesWhileFanoutKeepsPort(t *testing.T) {
 		Port:    port,
 		Codec:   types.CodecMP3,
 	}
-	started, err := m.Start(stream)
-	if err != nil {
-		t.Fatalf("Start(listener) error = %v", err)
-	}
-	if !started {
-		t.Fatal("Start(listener) reported started=false")
+	if started, err := m.Start(stream); err != nil || !started {
+		t.Fatalf("Start(listener) = %t, %v; want started", started, err)
 	}
 	assertUDPPortUnavailable(t, port)
-	m.mu.Lock()
-	managed := m.streams[stream.ID]
-	managed.backoff = util.NewBackoff(500*time.Millisecond, 500*time.Millisecond)
-	m.mu.Unlock()
-	stopChan := make(chan struct{})
-	done := make(chan struct{})
-	t.Cleanup(func() {
-		close(stopChan)
-		if err := m.Stop(stream.ID); err != nil {
-			t.Fatalf("Stop(listener) cleanup error = %v", err)
-		}
-		<-done
-	})
-	go func() {
-		defer close(done)
-		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stopChan)
-	}()
+	m.current(stream.ID).backoff = util.NewBackoff(500*time.Millisecond, 500*time.Millisecond)
+	startMonitor(t, m, stream)
 	firstRun := waitListenerRun(t, m, stream.ID, nil)
 	if err := firstRun.result.Kill(); err != nil {
 		t.Fatalf("first encoder Kill() error = %v", err)
@@ -552,49 +533,21 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	}
 	m, events := startStreamWith(t, fakeStart(proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true, BlockStdin: true}), stream)
 	assertUDPPortUnavailable(t, port)
-	m.mu.Lock()
-	managed := m.streams[stream.ID]
-	managed.backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
-	m.mu.Unlock()
-	stopChan := make(chan struct{})
-	t.Cleanup(func() {
-		close(stopChan)
-		if err := m.Stop(stream.ID); err != nil {
-			t.Fatalf("Stop(listener) cleanup error = %v", err)
-		}
-	})
-	ctx := staticStreamContext{stream: stream}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		m.MonitorAndRetry(stream.ID, m.current(stream.ID), ctx, stopChan)
-	}()
+	m.current(stream.ID).backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
+	done := startMonitor(t, m, stream)
 	run := waitListenerRun(t, m, stream.ID, nil)
 	m.WriteAudioFanOut([]byte{1})
 	waitForListenerWriterToTakeAudio(t, run)
 	run.result.(*proctest.Fake).CloseStdout()
-	secondRun := waitListenerRun(t, m, stream.ID, run)
-	if secondRun == run {
-		t.Fatal("listener retry reused the failed encoder run")
-	}
+	waitListenerRun(t, m, stream.ID, run)
 	events.waitFor(t, "stream_started", 2)
-	lastStarted := events.last("stream_started")
-	if lastStarted.mode != string(types.StreamModeListener) {
-		t.Fatalf("restart event mode = %q, want %q", lastStarted.mode, types.StreamModeListener)
+	wantMessage := "Listening on " + stream.Endpoint()
+	if got := events.last("stream_started"); got.mode != string(types.StreamModeListener) || got.message != wantMessage {
+		t.Fatalf("restart event = %+v, want listener mode and message %q", got, wantMessage)
 	}
-	if lastStarted.message != "Listening on "+stream.Endpoint() {
-		t.Fatalf("restart event message = %q, want listener endpoint", lastStarted.message)
-	}
-	statuses := m.Statuses()
-	status := statuses[stream.ID]
-	if status.State != types.ProcessRunning {
-		t.Fatalf("listener state = %q, want %q", status.State, types.ProcessRunning)
-	}
-	if !status.EncoderRunning {
-		t.Fatal("listener encoder is not running after retry")
-	}
-	if status.RetryCount != 1 {
-		t.Fatalf("listener retry count = %d, want 1", status.RetryCount)
+	status := m.Statuses()[stream.ID]
+	if status.State != types.ProcessRunning || !status.EncoderRunning || status.RetryCount != 1 {
+		t.Fatalf("listener status after retry = %+v, want running with an active encoder and one retry", status)
 	}
 	select {
 	case <-done:

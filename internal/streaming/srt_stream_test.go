@@ -3,9 +3,7 @@ package streaming
 import (
 	"bytes"
 	"io"
-	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -106,9 +104,7 @@ func TestCallerStreamLifecycle(t *testing.T) {
 			if started := events.last("stream_started"); started.mode != "caller" || started.message != "Connecting to "+stream.Endpoint() {
 				t.Fatalf("stream_started = %+v", started)
 			}
-			if err := m.Stop(stream.ID); err != nil {
-				t.Fatal(err)
-			}
+			m.Stop(stream.ID)
 			waitMonitorDone(t, monitorDone)
 			waitDone(t, connClosed, "the SRT connection to close after Stop")
 			if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) || m.current(stream.ID) != nil {
@@ -162,17 +158,12 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	m, events := startStreamWith(t, nil, stream)
 	feedAudio(t, m)
 
-	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	conn := dialTestSubscriber(t, stream.Endpoint())
 	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
-	// Subscribers start on whole blocks even though 1456-byte SRT payloads split TS packets.
-	var ts []byte
 	// About 200 ms at 14 packets per block, so two PAT periods.
-	for buf := make([]byte, 2048); len(ts) < 20*14*pcmts.PacketSize; {
-		n, err := conn.Read(buf)
-		if err != nil {
-			t.Fatalf("subscriber Read() error = %v", err)
-		}
-		ts = append(ts, buf[:n]...)
+	ts := make([]byte, 20*14*pcmts.PacketSize)
+	if _, err := io.ReadFull(conn, ts); err != nil {
+		t.Fatalf("subscriber ReadFull() error = %v", err)
 	}
 	_ = conn.Close()
 	sawPAT := false
@@ -185,9 +176,7 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	if status := m.Statuses()[stream.ID]; !sawPAT || status.State != types.ProcessRunning || !status.EncoderRunning {
 		t.Fatalf("PAT seen = %t, status = %+v; want a PAT within 200 ms and a running encoder", sawPAT, status)
 	}
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatal(err)
-	}
+	m.Stop(stream.ID)
 	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) {
 		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
 	}
@@ -204,7 +193,7 @@ func TestListenerRebindsAfterSRTListenerStops(t *testing.T) {
 	// Serve ends while the manager still owns the stream, as when Accept2 fails.
 	old.fanout.Shutdown()
 	events.waitFor(t, "stream_started", 2)
-	_ = dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port))).Close()
+	_ = dialTestSubscriber(t, stream.Endpoint()).Close()
 }
 
 func TestOpusStreamEncoderUsesStreamBitrate(t *testing.T) {

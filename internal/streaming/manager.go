@@ -594,77 +594,48 @@ func (m *Manager) waitEncoderRunGoroutines(streamID string, run *encoderRun) {
 		func() { slog.Error("listener encoder force killed", "stream_id", streamID) })
 }
 
-// Stop terminates a stream with proper graceful shutdown.
-//
-// Every managed entry, whether running, starting, errored, or waiting to
-// retry, emits exactly one stream_stopped event before Stop returns. Retry
-// monitors observe the removal and exit without restarting the stream.
-func (m *Manager) Stop(streamID string) error {
+// Stop shuts down a stream, whether running, starting, errored, or waiting to
+// retry, and emits one stream_stopped event. It returns at once when the stream
+// is absent or another Stop is already shutting it down. Retry monitors observe
+// the removal and exit without restarting the stream.
+func (m *Manager) Stop(streamID string) {
 	m.mu.Lock()
 	stream, exists := m.streams[streamID]
 	if !exists || stream.state == types.ProcessStopping {
-		// Nothing to stop, or a concurrent Stop owns shutdown and its event.
 		m.mu.Unlock()
-		return nil
+		return
 	}
 	if stream.cancel != nil {
 		stream.cancel(errStoppedByUser)
 	}
 
 	// Cancel before removal: startup may own a listener or be about to start the encoder.
-	if stream.state == types.ProcessStarting {
+	idleCaller := stream.mode != types.StreamModeListener && stream.state != types.ProcessRunning
+	if stream.state == types.ProcessStarting || idleCaller {
 		delete(m.streams, streamID)
 		m.mu.Unlock()
 		m.stopStreamResources(streamID, stream)
 		m.emitStopped(streamID, stream.mode)
-		return nil
-	}
-
-	if stream.mode == types.StreamModeListener {
-		stream.state = types.ProcessStopping
-		m.mu.Unlock()
-
-		slog.Info("stopping listener stream", "stream_id", streamID)
-		m.stopListenerResources(streamID, stream)
-		m.emitStopped(streamID, stream.mode)
-
-		m.mu.Lock()
-		if m.streams[streamID] == stream {
-			delete(m.streams, streamID)
-		}
-		m.mu.Unlock()
-
-		return nil
-	}
-
-	if stream.state != types.ProcessRunning {
-		delete(m.streams, streamID)
-		m.mu.Unlock()
-
-		// Clean up writer goroutine. This path is hit when MonitorAndRetry
-		// sets ProcessStopped/ProcessError after a failure, including while
-		// the stream waits for its next retry.
-		m.stopStreamResources(streamID, stream)
-		m.emitStopped(streamID, stream.mode)
-
-		return nil
+		return
 	}
 
 	stream.state = types.ProcessStopping
 	result := stream.result
 	m.mu.Unlock()
 
-	slog.Info("stopping stream", "stream_id", streamID)
-
-	stream.closeAudioCh()
-	// Stop's cancel above already canceled the run; this keeps the cause explicit.
-	result.Cancel(errStoppedByUser)
-	// The run must end before writerWg.Wait: that unblocks a writer stuck in WriteStdin.
-	_ = proc.WaitEscalating(result, 5*time.Second, 2*time.Second,
-		func() { slog.Warn("stream did not stop in time, sending signal", "stream_id", streamID) },
-		func() { slog.Error("stream force killed", "stream_id", streamID) })
-	stream.writerWg.Wait()
-	result.CloseStdin()
+	if stream.mode == types.StreamModeListener {
+		slog.Info("stopping listener stream", "stream_id", streamID)
+		m.stopListenerResources(streamID, stream)
+	} else {
+		slog.Info("stopping stream", "stream_id", streamID)
+		stream.closeAudioCh()
+		// The run must end before writerWg.Wait: that unblocks a writer stuck in WriteStdin.
+		_ = proc.WaitEscalating(result, 5*time.Second, 2*time.Second,
+			func() { slog.Warn("stream did not stop in time, sending signal", "stream_id", streamID) },
+			func() { slog.Error("stream force killed", "stream_id", streamID) })
+		stream.writerWg.Wait()
+		result.CloseStdin()
+	}
 
 	// Stop owns the terminal event: the retry monitor exits on a
 	// ProcessStopping entry without emitting anything.
@@ -675,44 +646,27 @@ func (m *Manager) Stop(streamID string) error {
 		delete(m.streams, streamID)
 	}
 	m.mu.Unlock()
-
-	return nil
 }
 
 func (m *Manager) emitStopped(streamID string, mode types.StreamMode) {
 	m.emitEventWithMode(streamID, mode, "stream_stopped", "Stream stopped by user", "", 0)
 }
 
-// StopAll terminates all streams and returns any errors joined together.
-// Streams stop concurrently so one hung encoder (up to 7s of
-// signal/kill escalation) cannot stall shutdown of the others.
-func (m *Manager) StopAll() error {
+// StopAll stops streams concurrently so a stalled encoder cannot delay the others.
+func (m *Manager) StopAll() {
 	m.mu.RLock()
 	ids := slices.Collect(maps.Keys(m.streams))
 	m.mu.RUnlock()
 
-	var (
-		wg    sync.WaitGroup
-		errMu sync.Mutex
-		errs  []error
-	)
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		wg.Go(func() {
-			if err := m.Stop(id); err != nil {
-				slog.Error("failed to stop stream", "stream_id", id, "error", err)
-				errMu.Lock()
-				errs = append(errs, err)
-				errMu.Unlock()
-			}
-		})
+		wg.Go(func() { m.Stop(id) })
 	}
 	wg.Wait()
 
 	m.mu.Lock()
 	clear(m.streams)
 	m.mu.Unlock()
-
-	return errors.Join(errs...)
 }
 
 // WriteAudioFanOut queues PCM audio for every running stream that can accept it.
