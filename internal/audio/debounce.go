@@ -25,7 +25,7 @@ type debounceResult struct {
 	active             bool  // confirmed active state, including recovery
 	justEntered        bool  // active state entered on this update
 	justRecovered      bool  // active state cleared on this update
-	durationMs         int64 // active duration, or 0 during recovery
+	durationMs         int64 // active duration, frozen during recovery
 	totalDurationMs    int64 // final active duration on recovery
 	recoveryDurationMs int64 // elapsed recovery time on recovery
 }
@@ -83,6 +83,7 @@ func (d *debouncer) update(conditionActive bool, durationMs, recoveryMs int64, n
 	}
 
 	r.active = true
+	r.durationMs = d.activeDurationMs
 	return r
 }
 
