@@ -513,7 +513,6 @@ func (e *Encoder) stop(expectedGeneration *uint64) (err error) {
 	if sourceCancel != nil {
 		sourceCancel()
 	}
-	// Recordings outlive restarts (R1); Stop ends them through syncRecording.
 	e.streamManager.StopAll()
 	close(consumersStopped)
 
