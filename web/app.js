@@ -572,6 +572,8 @@ document.addEventListener('alpine:init', () => {
 
         /** Global keyboard: Escape closes views, Enter saves, arrows navigate tabs. */
         handleGlobalKeydown(event) {
+            // A pending save keeps its view; its response decides where to go.
+            if (this.saving) return;
             const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName);
 
             // Escape: close secondary views.
@@ -1239,6 +1241,7 @@ document.addEventListener('alpine:init', () => {
                 data.password = this.streamForm.password;
             }
 
+            this.saving = true;
             try {
                 let result;
                 if (this.isEditMode) {
@@ -1269,6 +1272,8 @@ document.addEventListener('alpine:init', () => {
                 this.showToast(toastMsg, 'success');
             } catch (err) {
                 this.showRequestError(err, 'Failed to save stream', form);
+            } finally {
+                this.saving = false;
             }
         },
 
@@ -1408,6 +1413,7 @@ document.addEventListener('alpine:init', () => {
                 data.s3_secret_access_key = secretKey;
             }
 
+            this.saving = true;
             try {
                 let result;
                 if (this.isRecorderEditMode) {
@@ -1438,6 +1444,8 @@ document.addEventListener('alpine:init', () => {
                 this.showToast(toastMsg, 'success');
             } catch (err) {
                 this.showRequestError(err, 'Failed to save recorder', form);
+            } finally {
+                this.saving = false;
             }
         },
 
