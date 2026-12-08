@@ -417,11 +417,14 @@ func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 				waitForRecorderState(t, r, types.ProcessRunning)
 				file := r.currentFile()
 				r.WriteAudio(testPCM(pcmts.BlockFrames, 1))
-				<-entered
+				select {
+				case <-entered:
+				case <-time.After(time.Second):
+					t.Fatal("write did not start")
+				}
 				r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2)) // Keeps the writer stuck.
 				start := time.Now()
-				rescue := time.AfterFunc(recorderCloseTimeout+time.Second, unhold)
-				defer rescue.Stop()
+				defer time.AfterFunc(recorderCloseTimeout+time.Second, unhold).Stop()
 				if err := tc.stop(m, *cfg); !errors.Is(err, tc.wantErr) || time.Since(start) != recorderCloseTimeout {
 					t.Fatalf("stop returned %v at %v", err, time.Since(start))
 				}
