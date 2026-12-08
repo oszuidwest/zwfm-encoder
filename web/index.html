@@ -81,7 +81,13 @@
             <header class="app-header">
                 <div class="brand">
                     <span class="logo" x-html="icons.appLogo"></span>
-                    <h1 class="title">{{.StationName}}</h1>
+                    <div class="name">
+                        <h1 class="title">{{.StationName}}</h1>
+                        <span class="status-pill" role="status" x-show="ready" :data-level="ready?.level">
+                            <span x-effect="setText($el, ready?.label ?? '')"></span>
+                            <span class="visually-hidden" x-effect="setText($el, (ready?.components ?? []).filter(c => c.severity !== 'ok').map(c => `${c.severity}: ${c.message}.`).join(' '))"></span>
+                        </span>
+                    </div>
                 </div>
                 <div class="actions">
                     <button class="icon-btn" type="button" tabindex="0" title="Settings" aria-label="Settings" @click="showSettings()">
@@ -92,6 +98,13 @@
                     </button>
                 </div>
             </header>
+
+            <template x-for="c in (ready?.components ?? []).filter(c => c.severity !== 'ok')" :key="c.name">
+                <div class="alert" :data-variant="c.severity === 'critical' ? 'danger' : c.severity">
+                    <span class="icon-container" x-html="icons.warning"></span>
+                    <div><span x-text="c.message"></span></div>
+                </div>
+            </template>
 
             <div class="banner" x-show="version.update_available && version.latest" x-cloak>
             <span class="icon-container" x-html="icons.refresh"></span>
