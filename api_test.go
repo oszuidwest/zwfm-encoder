@@ -794,46 +794,39 @@ func decodeJSON[T any](t *testing.T, body []byte) T {
 func TestNotificationTestEndpointPreflights(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name       string
-		path       string
-		body       string
-		wantStatus int
-		wantError  string
-		contains   bool
-		call       func(*Server, http.ResponseWriter, *http.Request)
+		name      string
+		path      string
+		body      string
+		wantError string
+		call      func(*Server, http.ResponseWriter, *http.Request)
 	}{
 		{
-			name:       "webhook empty url",
-			path:       "/api/notifications/test/webhook",
-			body:       `{}`,
-			wantStatus: http.StatusBadRequest,
-			wantError:  "No webhook URL configured",
-			call:       (*Server).handleAPITestWebhook,
+			name:      "webhook empty url",
+			path:      "/api/notifications/test/webhook",
+			body:      `{}`,
+			wantError: "No webhook URL configured",
+			call:      (*Server).handleAPITestWebhook,
 		},
 		{
-			name:       "webhook invalid url",
-			path:       "/api/notifications/test/webhook",
-			body:       `{"webhook_url":"not a url"}`,
-			wantStatus: http.StatusBadRequest,
-			wantError:  "Webhook URL is invalid",
-			call:       (*Server).handleAPITestWebhook,
+			name:      "webhook url without host",
+			path:      "/api/notifications/test/webhook",
+			body:      `{"webhook_url":"http://:8080/silence"}`,
+			wantError: "Webhook URL is invalid",
+			call:      (*Server).handleAPITestWebhook,
 		},
 		{
-			name:       "email missing secret",
-			path:       "/api/notifications/test/email",
-			body:       `{"graph_tenant_id":"tenant","graph_client_id":"client"}`,
-			wantStatus: http.StatusBadRequest,
-			wantError:  "Email not fully configured",
-			call:       (*Server).handleAPITestEmail,
+			name:      "email missing secret",
+			path:      "/api/notifications/test/email",
+			body:      `{"graph_tenant_id":"tenant","graph_client_id":"client"}`,
+			wantError: "Email not fully configured",
+			call:      (*Server).handleAPITestEmail,
 		},
 		{
-			name:       "zabbix out-of-range port reaches runtime",
-			path:       "/api/notifications/test/zabbix",
-			body:       `{"zabbix_server":"zabbix.example.com","zabbix_port":70000,"zabbix_host":"encoder-01","zabbix_silence_key":"silence"}`,
-			wantStatus: http.StatusBadGateway,
-			wantError:  "not fully configured",
-			contains:   true,
-			call:       (*Server).handleAPITestZabbix,
+			name:      "zabbix out-of-range port",
+			path:      "/api/notifications/test/zabbix",
+			body:      `{"zabbix_server":"zabbix.example.com","zabbix_port":70000,"zabbix_host":"encoder-01","zabbix_silence_key":"silence"}`,
+			wantError: "Zabbix port must be between 1 and 65535",
+			call:      (*Server).handleAPITestZabbix,
 		},
 	}
 	for _, tt := range tests {
@@ -843,12 +836,8 @@ func TestNotificationTestEndpointPreflights(t *testing.T) {
 			rec := runJSONHandler(t, func(w http.ResponseWriter, r *http.Request) {
 				tt.call(s, w, r)
 			}, http.MethodPost, tt.path, tt.body)
-			assertStatus(t, rec, tt.wantStatus)
-			if tt.contains {
-				assertErrorContains(t, rec, tt.wantError)
-			} else {
-				assertErrorEqual(t, rec, tt.wantError)
-			}
+			assertStatus(t, rec, http.StatusBadRequest)
+			assertErrorEqual(t, rec, tt.wantError)
 		})
 	}
 }
@@ -1608,10 +1597,9 @@ func TestNotificationTestEndpointSavedFallbacks(t *testing.T) {
 			name:       "zabbix omitted server falls back",
 			seed:       seededZabbixSettings,
 			path:       "/api/notifications/test/zabbix",
-			body:       `{"zabbix_port":70000}`,
-			wantStatus: http.StatusBadGateway,
-			wantError:  "not fully configured",
-			contains:   true,
+			body:       `{"zabbix_port":0}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "Zabbix port must be between 1 and 65535",
 			call:       (*Server).handleAPITestZabbix,
 		},
 		{
@@ -1628,9 +1616,8 @@ func TestNotificationTestEndpointSavedFallbacks(t *testing.T) {
 			seed:       seededZabbixImbalanceSettings,
 			path:       "/api/notifications/test/zabbix",
 			body:       `{"zabbix_port":70000}`,
-			wantStatus: http.StatusBadGateway,
-			wantError:  "not fully configured",
-			contains:   true,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "Zabbix port must be between 1 and 65535",
 			call:       (*Server).handleAPITestZabbix,
 		},
 		{
