@@ -20,6 +20,21 @@ var errRecorderClosed = errors.New("recorder was removed")
 
 const recorderCloseTimeout = 10 * time.Second
 
+var errStillFinalizing = errors.New("recording is still finalizing")
+
+// awaitStopped waits for all stopped channels, up to recorderCloseTimeout in total.
+func awaitStopped(stopped ...<-chan struct{}) error {
+	deadline := time.After(recorderCloseTimeout)
+	for _, done := range stopped {
+		select {
+		case <-done:
+		case <-deadline:
+			return errStillFinalizing
+		}
+	}
+	return nil
+}
+
 // GenericRecorder saves audio to files with optional S3 upload. One loop
 // goroutine owns the run: the methods send it commands, and blocking work
 // (preparing a file, starting its encoder, finalizing) runs in helpers that
@@ -209,8 +224,8 @@ func (r *GenericRecorder) startOnDemand() error {
 	return err
 }
 
-// stopOnDemand stops a running or starting on-demand recorder and waits for
-// its recording to be finalized.
+// stopOnDemand stops a running or starting on-demand recorder and waits up to
+// recorderCloseTimeout for its recording to be finalized.
 func (r *GenericRecorder) stopOnDemand() error {
 	err := errRecorderClosed
 	var stopped <-chan struct{}
@@ -221,11 +236,11 @@ func (r *GenericRecorder) stopOnDemand() error {
 		case r.run.state != types.ProcessRunning && r.run.state != types.ProcessStarting:
 			err = ErrNotRecording
 		default:
-			err, stopped = nil, r.stop()
+			stopped = r.stop()
 		}
 	})
 	if stopped != nil {
-		<-stopped
+		return awaitStopped(stopped)
 	}
 	return err
 }

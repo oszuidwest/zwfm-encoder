@@ -279,8 +279,8 @@ func (m *Manager) RemoveRecorder(id string) error {
 // UpdateRecorder updates an existing recorder configuration and applies it
 // right away: a disabled recorder stops, an enabled hourly recorder starts
 // while the manager runs (also after an error), a failed on-demand run is torn
-// down, and new output settings start a new file. It waits for a stop it
-// causes.
+// down, and new output settings start a new file. It waits up to
+// recorderCloseTimeout for a stop it causes, then leaves it to finish.
 func (m *Manager) UpdateRecorder(cfg *types.Recorder) error {
 	m.mu.RLock()
 	recorder, exists := m.recorders[cfg.ID]
@@ -294,7 +294,9 @@ func (m *Manager) UpdateRecorder(cfg *types.Recorder) error {
 	}
 	// Waiting recordings use the new credentials.
 	err = m.saveDestination(recorder)
-	<-stopped
+	if awaitStopped(stopped) != nil {
+		slog.Warn("recording is still finalizing after a recorder update", "id", cfg.ID)
+	}
 	if err != nil {
 		return fmt.Errorf("store upload credentials: %w", err)
 	}
@@ -359,16 +361,18 @@ func (m *Manager) Start() error {
 	return nil
 }
 
-// Stop stops all recorders and background schedulers and waits for their
-// recordings to be finalized. Recorders refuse starts until the next Start.
+// Stop stops all recorders and background schedulers and waits up to
+// recorderCloseTimeout for their recordings to be finalized. Recorders refuse
+// starts until the next Start.
 func (m *Manager) Stop() error {
 	return m.BeginStop()()
 }
 
 // BeginStop stops all recorders and background schedulers, and returns a
-// function that waits for their recordings to be finalized. That wait holds
-// no lock, so a finalization hung on its storage does not keep a later Start
-// from restarting the other recorders; the hung one restarts once it returns.
+// function that waits up to recorderCloseTimeout for their recordings to be
+// finalized. That wait holds no lock, so a finalization hung on its storage
+// does not keep a later Start from restarting the other recorders; a hung
+// hourly recorder restarts once its finalization returns.
 func (m *Manager) BeginStop() (wait func() error) {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
@@ -386,8 +390,8 @@ func (m *Manager) BeginStop() (wait func() error) {
 		stopped = append(stopped, recorder.deactivate())
 	}
 	return func() error {
-		for _, done := range stopped {
-			<-done
+		if err := awaitStopped(stopped...); err != nil {
+			return err
 		}
 		slog.Info("recording manager stopped")
 		return nil

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
@@ -388,4 +389,61 @@ func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 				tc.name, len(decoded), firstDifference(decoded, tc.want), len(tc.want))
 		}
 	}
+}
+
+// A stop that a stuck write keeps from finishing returns after
+// recorderCloseTimeout; the recording is quarantined once the write returns.
+func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stop    func(*Manager, types.Recorder) error
+		wantErr error // An update is applied, so it reports no error.
+	}{
+		"StopRecorder":   {func(m *Manager, cfg types.Recorder) error { return m.StopRecorder(cfg.ID) }, errStillFinalizing},
+		"Manager.Stop":   {func(m *Manager, _ types.Recorder) error { return m.Stop() }, errStillFinalizing},
+		"UpdateRecorder": {func(m *Manager, cfg types.Recorder) error { cfg.Enabled = false; return m.UpdateRecorder(&cfg) }, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				entered, release := make(chan struct{}), make(chan struct{})
+				replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
+				cfg := localOnDemandRecorder(t, "held")
+				cfg.Codec = types.CodecPCM
+				m, r := startedTestManager(t, cfg)
+				unhold := sync.OnceFunc(func() { close(release) })
+				t.Cleanup(unhold)
+				if err := m.StartRecorder(cfg.ID); err != nil {
+					t.Fatal(err)
+				}
+				waitForRecorderState(t, r, types.ProcessRunning)
+				file := r.currentFile()
+				r.WriteAudio(testPCM(pcmts.BlockFrames, 1))
+				select {
+				case <-entered:
+				case <-time.After(time.Second):
+					t.Fatal("write did not start")
+				}
+				r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2)) // Keeps the writer stuck.
+				start := time.Now()
+				defer time.AfterFunc(recorderCloseTimeout+time.Second, unhold).Stop()
+				if err := tc.stop(m, *cfg); !errors.Is(err, tc.wantErr) || time.Since(start) != recorderCloseTimeout {
+					t.Fatalf("stop returned %v at %v", err, time.Since(start))
+				}
+				unhold()
+				waitForRecorderState(t, r, types.ProcessStopped)
+				assertRecordingQuarantined(t, r, file)
+			})
+		})
+	}
+}
+
+// One deadline covers all channels: a later one does not get a fresh budget.
+func TestAwaitStoppedSharesOneDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, never := make(chan struct{}), make(chan struct{})
+		time.AfterFunc(recorderCloseTimeout/2, func() { close(first) })
+		start := time.Now()
+		if err := awaitStopped(first, never); !errors.Is(err, errStillFinalizing) || time.Since(start) != recorderCloseTimeout {
+			t.Fatalf("awaitStopped returned %v at %v", err, time.Since(start))
+		}
+	})
 }
