@@ -33,54 +33,40 @@ type debounceResult struct {
 // update applies the instantaneous condition and returns transition flags.
 func (d *debouncer) update(conditionActive bool, durationMs, recoveryMs int64, now time.Time) debounceResult {
 	var r debounceResult
-
-	if conditionActive {
+	switch {
+	case conditionActive:
 		d.recoveryStart = time.Time{}
-
 		if d.start.IsZero() {
 			d.start = now
 			d.incidentSeq = max(1, d.incidentSeq+1)
 		}
-		r.incidentID = d.incidentSeq
 
 		d.activeDurationMs = now.Sub(d.start).Milliseconds()
 		if !d.active && d.activeDurationMs >= durationMs {
 			d.active = true
 			r.justEntered = true
 		}
-		if d.active {
-			r.active = true
-			r.durationMs = d.activeDurationMs
+	case d.active:
+		if d.recoveryStart.IsZero() {
+			d.recoveryStart = now
 		}
-		return r
-	}
-
-	if !d.active {
+		recoveryElapsed := now.Sub(d.recoveryStart).Milliseconds()
+		if recoveryElapsed >= recoveryMs {
+			r.justRecovered = true
+			r.totalDurationMs = d.activeDurationMs
+			r.recoveryDurationMs = recoveryElapsed
+			d.reset()
+		}
+	default:
 		d.start = time.Time{}
 		return r
 	}
+
 	r.incidentID = d.incidentSeq
-
-	// Keep start during recovery so totalDurationMs spans the whole active event.
-	if d.recoveryStart.IsZero() {
-		d.recoveryStart = now
+	if d.active {
+		r.active = true
+		r.durationMs = d.activeDurationMs
 	}
-
-	recoveryElapsed := now.Sub(d.recoveryStart).Milliseconds()
-	if recoveryElapsed >= recoveryMs {
-		r.justRecovered = true
-		r.totalDurationMs = d.activeDurationMs
-		r.recoveryDurationMs = recoveryElapsed
-
-		d.active = false
-		d.activeDurationMs = 0
-		d.start = time.Time{}
-		d.recoveryStart = time.Time{}
-		return r
-	}
-
-	r.active = true
-	r.durationMs = d.activeDurationMs
 	return r
 }
 
