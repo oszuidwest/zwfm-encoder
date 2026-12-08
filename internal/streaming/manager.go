@@ -602,7 +602,6 @@ func (m *Manager) Stop(streamID string) {
 	m.mu.Lock()
 	stream, exists := m.streams[streamID]
 	if !exists || stream.state == types.ProcessStopping {
-		// Nothing to stop, or a concurrent Stop owns shutdown and its event.
 		m.mu.Unlock()
 		return
 	}
@@ -611,7 +610,6 @@ func (m *Manager) Stop(streamID string) {
 	}
 
 	// Cancel before removal: startup may own a listener or be about to start the encoder.
-	// A caller that is not running failed and may be waiting for its next retry.
 	idleCaller := stream.mode != types.StreamModeListener && stream.state != types.ProcessRunning
 	if stream.state == types.ProcessStarting || idleCaller {
 		delete(m.streams, streamID)
@@ -621,38 +619,23 @@ func (m *Manager) Stop(streamID string) {
 		return
 	}
 
-	if stream.mode == types.StreamModeListener {
-		stream.state = types.ProcessStopping
-		m.mu.Unlock()
-
-		slog.Info("stopping listener stream", "stream_id", streamID)
-		m.stopListenerResources(streamID, stream)
-		m.emitStopped(streamID, stream.mode)
-
-		m.mu.Lock()
-		if m.streams[streamID] == stream {
-			delete(m.streams, streamID)
-		}
-		m.mu.Unlock()
-
-		return
-	}
-
 	stream.state = types.ProcessStopping
 	result := stream.result
 	m.mu.Unlock()
 
-	slog.Info("stopping stream", "stream_id", streamID)
-
-	stream.closeAudioCh()
-	// Stop's cancel above already canceled the run; this keeps the cause explicit.
-	result.Cancel(errStoppedByUser)
-	// The run must end before writerWg.Wait: that unblocks a writer stuck in WriteStdin.
-	_ = proc.WaitEscalating(result, 5*time.Second, 2*time.Second,
-		func() { slog.Warn("stream did not stop in time, sending signal", "stream_id", streamID) },
-		func() { slog.Error("stream force killed", "stream_id", streamID) })
-	stream.writerWg.Wait()
-	result.CloseStdin()
+	if stream.mode == types.StreamModeListener {
+		slog.Info("stopping listener stream", "stream_id", streamID)
+		m.stopListenerResources(streamID, stream)
+	} else {
+		slog.Info("stopping stream", "stream_id", streamID)
+		stream.closeAudioCh()
+		// The run must end before writerWg.Wait: that unblocks a writer stuck in WriteStdin.
+		_ = proc.WaitEscalating(result, 5*time.Second, 2*time.Second,
+			func() { slog.Warn("stream did not stop in time, sending signal", "stream_id", streamID) },
+			func() { slog.Error("stream force killed", "stream_id", streamID) })
+		stream.writerWg.Wait()
+		result.CloseStdin()
+	}
 
 	// Stop owns the terminal event: the retry monitor exits on a
 	// ProcessStopping entry without emitting anything.

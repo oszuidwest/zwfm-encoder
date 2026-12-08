@@ -691,10 +691,7 @@ func (e *Encoder) StartStream(streamID string) error {
 // While the input is being reopened it only stops the stream, so the old
 // process cannot outlive the edit; the next source run starts it again.
 func (e *Encoder) RestartStream(streamID string) {
-	e.mu.RLock()
-	active := e.state == types.StateRunning || e.state == types.StateStarting
-	e.mu.RUnlock()
-	if !active {
+	if state := e.State(); state != types.StateRunning && state != types.StateStarting {
 		return
 	}
 

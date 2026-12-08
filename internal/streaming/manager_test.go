@@ -497,25 +497,14 @@ func TestMonitorListenerEncoderRetriesWhileFanoutKeepsPort(t *testing.T) {
 		Port:    port,
 		Codec:   types.CodecMP3,
 	}
-	started, err := m.Start(stream)
-	if err != nil {
-		t.Fatalf("Start(listener) error = %v", err)
-	}
-	if !started {
-		t.Fatal("Start(listener) reported started=false")
+	if started, err := m.Start(stream); err != nil || !started {
+		t.Fatalf("Start(listener) = %t, %v; want started", started, err)
 	}
 	assertUDPPortUnavailable(t, port)
 	m.mu.Lock()
-	managed := m.streams[stream.ID]
-	managed.backoff = util.NewBackoff(500*time.Millisecond, 500*time.Millisecond)
+	m.streams[stream.ID].backoff = util.NewBackoff(500*time.Millisecond, 500*time.Millisecond)
 	m.mu.Unlock()
-	stopChan := make(chan struct{})
-	done := make(chan struct{})
-	t.Cleanup(func() { close(stopChan); m.Stop(stream.ID); <-done })
-	go func() {
-		defer close(done)
-		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stopChan)
-	}()
+	startMonitor(t, m, stream)
 	firstRun := waitListenerRun(t, m, stream.ID, nil)
 	if err := firstRun.result.Kill(); err != nil {
 		t.Fatalf("first encoder Kill() error = %v", err)
@@ -547,17 +536,9 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	m, events := startStreamWith(t, fakeStart(proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true, BlockStdin: true}), stream)
 	assertUDPPortUnavailable(t, port)
 	m.mu.Lock()
-	managed := m.streams[stream.ID]
-	managed.backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
+	m.streams[stream.ID].backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
 	m.mu.Unlock()
-	stopChan := make(chan struct{})
-	t.Cleanup(func() { close(stopChan); m.Stop(stream.ID) })
-	ctx := staticStreamContext{stream: stream}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		m.MonitorAndRetry(stream.ID, m.current(stream.ID), ctx, stopChan)
-	}()
+	done := startMonitor(t, m, stream)
 	run := waitListenerRun(t, m, stream.ID, nil)
 	m.WriteAudioFanOut([]byte{1})
 	waitForListenerWriterToTakeAudio(t, run)

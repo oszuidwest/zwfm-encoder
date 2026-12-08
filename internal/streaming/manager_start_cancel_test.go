@@ -91,7 +91,7 @@ func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
 	entry.backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
 	ctx := &sourceEndingOnRetryConfig{cfg: cfg}
 	ctx.running.Store(true)
-	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, m.current(cfg.ID), ctx, stop) }()
+	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, entry, ctx, stop) }()
 	run := waitListenerRun(t, m, cfg.ID, nil)
 	if err := run.result.Kill(); err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestCallerRetryLosingSourceRemovesItsEntry(t *testing.T) {
 	ctx.running.Store(true)
 	stop, done := make(chan struct{}), make(chan struct{})
 	defer close(stop)
-	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, m.current(cfg.ID), ctx, stop) }()
+	go func() { defer close(done); m.MonitorAndRetry(cfg.ID, entry, ctx, stop) }()
 	if err := entry.result.Kill(); err != nil {
 		t.Fatal(err)
 	}
