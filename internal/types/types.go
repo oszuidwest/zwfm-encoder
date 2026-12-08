@@ -445,10 +445,12 @@ type EncoderStatus struct {
 	SourceRetryCount int          `json:"source_retry_count,omitzero"`
 	// InputReady reports recent PCM from the current run with no open input outage.
 	InputReady bool `json:"input_ready"`
-	// InputStarted reports that the current run has delivered PCM or the input
-	// has an open outage, so a false InputReady means the input was lost rather
-	// than not started yet.
+	// InputStarted reports that the current run has delivered PCM, so a false
+	// InputReady means the input was lost rather than not started yet.
 	InputStarted bool `json:"input_started"`
+	// InputLost reports an open input outage. It lasts until steady audio
+	// confirms recovery, also across restarts and before a source opens.
+	InputLost bool `json:"input_lost"`
 }
 
 // WSRuntimeStatus contains runtime status sent to clients periodically.

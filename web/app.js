@@ -363,7 +363,8 @@ document.addEventListener('alpine:init', () => {
             sourceRetryCount: 0,
             lastError: '',
             inputReady: false,
-            inputStarted: false
+            inputStarted: false,
+            inputLost: false
         },
 
         streams: [],
@@ -537,11 +538,16 @@ document.addEventListener('alpine:init', () => {
         get hasSourceIssue() {
             // The encoder clears lastError once a reopened input is confirmed.
             return (this.encoder.sourceRetryCount > 0 && this.encoder.state !== 'stopped') ||
-                   Boolean(this.encoder.lastError);
+                   Boolean(this.encoder.lastError) || this.encoder.inputLost;
         },
 
         get encoderRunning() {
             return this.encoder.state === 'running';
+        },
+
+        // Writes only real changes, so a live region does not re-announce on every levels message.
+        setText(el, text) {
+            if (el.textContent !== text) el.textContent = text;
         },
 
         get stationStatus() {
@@ -967,6 +973,7 @@ document.addEventListener('alpine:init', () => {
             this.encoder.lastError = msg.encoder.last_error || '';
             this.encoder.inputReady = Boolean(msg.encoder.input_ready);
             this.encoder.inputStarted = Boolean(msg.encoder.input_started);
+            this.encoder.inputLost = Boolean(msg.encoder.input_lost);
 
             if (!this.encoderRunning) {
                 this.resetVuMeter();

@@ -352,7 +352,8 @@ func (e *Encoder) Status() types.EncoderStatus {
 		LastError:        e.lastError,
 		SourceRetryCount: e.retryCount,
 		InputReady:       e.state == types.StateRunning && e.inputLostAt.IsZero() && !ended && !lastAudio.IsZero() && time.Since(lastAudio) <= inputAudioGap,
-		InputStarted:     e.state == types.StateRunning && (!lastAudio.IsZero() || !e.inputLostAt.IsZero()),
+		InputStarted:     e.state == types.StateRunning && !lastAudio.IsZero(),
+		InputLost:        !e.inputLostAt.IsZero(),
 	}
 }
 

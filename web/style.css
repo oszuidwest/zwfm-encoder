@@ -288,6 +288,16 @@
 
 /* Utilities are intentionally small and reusable from markup. */
 @layer utilities {
+    /* Read by screen readers, not shown. */
+    .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
     .container {
         width: 100%;
         max-width: 28rem;

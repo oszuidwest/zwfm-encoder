@@ -83,7 +83,7 @@
                     <span class="logo" x-html="icons.appLogo"></span>
                     <div class="name">
                         <h1 class="title">{{.StationName}}</h1>
-                        <span class="status-pill" role="status" :class="stationStatus.cls" x-text="stationStatus.label"></span>
+                        <span class="status-pill" role="status" :class="stationStatus.cls"><span x-effect="setText($el, stationStatus.label)"></span><span class="visually-hidden" x-effect="setText($el, stationStatus.issues.map(i => `${i.severity === 'danger' ? 'Critical' : 'Warning'}: ${i.title}.`).join(' '))"></span></span>
                     </div>
                 </div>
                 <div class="actions">

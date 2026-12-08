@@ -80,6 +80,8 @@ test('an input that keeps failing to reopen is off air, not starting', () => {
     expect(s.issues[0]).toMatchObject({ key: 'input', title: 'Input lost', detail: 'Reconnecting, attempt 3 · No such device' });
 
     expect(pill(status(dashboard(), { encoder: { state: 'starting', input_ready: false } }))).toEqual(['pending', 'Starting...']);
+    // An outage that is still open after a restart stays reported while the input opens.
+    expect(pill(status(dashboard(), { encoder: { state: 'starting', input_ready: false, input_lost: true } }))).toEqual(['danger', 'Off air']);
 });
 
 test('a restart that hangs while stopping is reported', () => {
