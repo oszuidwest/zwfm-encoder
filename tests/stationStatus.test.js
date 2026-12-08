@@ -32,7 +32,7 @@ function status(app, { encoder = {}, streams = {}, recorders = {}, ...rest } = {
         type: 'status',
         mp3_available: true,
         recording_available: true,
-        encoder: { state: 'running', uptime_seconds: 60, input_ready: true, stream_count: app.streams.length, ...encoder },
+        encoder: { state: 'running', uptime_seconds: 60, input_ready: true, input_started: true, stream_count: app.streams.length, ...encoder },
         stream_status: streams,
         recorder_statuses: recorders,
         event_seq: 0,
@@ -60,12 +60,15 @@ test('connected streams put the station on air', () => {
 test('the station waits for the first audio, and loses the air when audio stops', () => {
     const app = dashboard({ streams: [push] });
     const streams = { push: running({ stable: true }) };
-    expect(pill(status(app, { encoder: { input_ready: false }, streams }))).toEqual(['pending', 'Waiting for audio']);
+    expect(pill(status(app, { encoder: { input_ready: false, input_started: false }, streams }))).toEqual(['pending', 'Waiting for audio']);
     expect(pill(status(app, { streams }))).toEqual(['ok', 'On air']);
 
     const stalled = status(app, { encoder: { input_ready: false }, streams });
     expect(pill(stalled)).toEqual(['danger', 'Off air']);
     expect(stalled.issues[0]).toMatchObject({ title: 'Input lost', detail: 'The input stopped delivering audio' });
+
+    // A restart starts a new run that has not delivered audio yet.
+    expect(pill(status(app, { encoder: { input_ready: false, input_started: false }, streams }))).toEqual(['pending', 'Waiting for audio']);
 });
 
 test('an input that keeps failing to reopen is off air, not starting', () => {

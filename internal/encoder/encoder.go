@@ -335,7 +335,7 @@ func (e *Encoder) Waveform(from int) (end int, points []byte) {
 func (e *Encoder) Status() types.EncoderStatus {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	lastAudio := e.liveAudioAt(e.sourceRunID)
+	lastAudio, ended := e.runAudio(e.sourceRunID)
 
 	var uptime string
 	var uptimeSeconds int64
@@ -351,7 +351,8 @@ func (e *Encoder) Status() types.EncoderStatus {
 		UptimeSeconds:    uptimeSeconds,
 		LastError:        e.lastError,
 		SourceRetryCount: e.retryCount,
-		InputReady:       e.state == types.StateRunning && e.inputLostAt.IsZero() && !lastAudio.IsZero() && time.Since(lastAudio) <= inputAudioGap,
+		InputReady:       e.state == types.StateRunning && e.inputLostAt.IsZero() && !ended && !lastAudio.IsZero() && time.Since(lastAudio) <= inputAudioGap,
+		InputStarted:     e.state == types.StateRunning && !lastAudio.IsZero(),
 	}
 }
 
@@ -1091,15 +1092,15 @@ func (e *Encoder) endAudio(runID uint64) {
 	}
 }
 
-// liveAudioAt returns when runID last delivered PCM, or zero once its PCM has
-// ended or before it started.
-func (e *Encoder) liveAudioAt(runID uint64) time.Time {
+// runAudio returns when runID last delivered PCM, zero before it started, and
+// whether its PCM has ended. Both come from one lock so they agree.
+func (e *Encoder) runAudio(runID uint64) (last time.Time, ended bool) {
 	e.audioMu.Lock()
 	defer e.audioMu.Unlock()
-	if e.audioRunID != runID || e.audioEnded {
-		return time.Time{}
+	if e.audioRunID != runID {
+		return time.Time{}, false
 	}
-	return e.lastAudioAt
+	return e.lastAudioAt, e.audioEnded
 }
 
 // audioTimes returns since when runID has delivered PCM without long pauses

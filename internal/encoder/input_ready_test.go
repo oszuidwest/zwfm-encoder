@@ -32,8 +32,8 @@ func TestInputReadinessClearsAfterFlushedPCMEnds(t *testing.T) {
 	if !sawTail {
 		t.Fatal("flushed PCM did not reach readiness and the level meter")
 	}
-	if e.Status().InputReady {
-		t.Fatal("input is ready after the terminal read while source teardown is pending")
+	if status := e.Status(); status.InputReady || !status.InputStarted {
+		t.Fatal("input after the terminal read is not reported as lost while source teardown is pending")
 	}
 	// Supervision reads these to report the source's own exit error, not a stall.
 	if _, last := e.audioTimes(1); last.IsZero() {
@@ -47,6 +47,9 @@ func TestRestartedRunIsReadyAfterEarlierRunEnded(t *testing.T) {
 	e.noteAudio(1)
 	e.runDistributor(1) // run 1's PCM ends
 	e.sourceRunID = 2
+	if e.Status().InputStarted {
+		t.Fatal("a new run without PCM inherits the earlier run's audio")
+	}
 	e.noteAudio(2)
 	e.runDistributor(1) // a stale exit of the old run
 	if !e.Status().InputReady {
