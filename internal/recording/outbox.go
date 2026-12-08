@@ -87,7 +87,6 @@ type outbox struct {
 
 	mu         sync.Mutex
 	tickets    map[string]ticket // By ID.
-	paths      map[string]string // Path to ticket ID.
 	destMu     sync.Mutex        // Serializes destination writes.
 	unreadable int               // Tickets a read error kept from loading; counted as lost.
 	wake       chan struct{}
@@ -102,7 +101,6 @@ func openOutbox(spoolDir string, logInterrupted func(t *ticket)) (*outbox, error
 	o := &outbox{
 		dir:     filepath.Join(spoolDir, "outbox"),
 		tickets: make(map[string]ticket),
-		paths:   make(map[string]string),
 		wake:    make(chan struct{}, 1),
 	}
 	if err := mkdirSynced(o.destinationDir(), 0o750); err != nil {
@@ -123,7 +121,6 @@ func openOutbox(spoolDir string, logInterrupted func(t *ticket)) (*outbox, error
 			continue
 		}
 		o.tickets[t.ID] = *t
-		o.paths[t.Path] = t.ID
 		if t.Dest != "" {
 			referenced[t.Dest] = true
 		}
@@ -327,9 +324,6 @@ func (o *outbox) remove(t *ticket) error {
 	}
 	o.mu.Lock()
 	delete(o.tickets, t.ID)
-	if o.paths[t.Path] == t.ID {
-		delete(o.paths, t.Path)
-	}
 	o.mu.Unlock()
 	return nil
 }
@@ -383,7 +377,6 @@ func (o *outbox) removeFiles(t *ticket) error {
 func (o *outbox) publish(t *ticket) {
 	o.mu.Lock()
 	o.tickets[t.ID] = *t
-	o.paths[t.Path] = t.ID
 	o.mu.Unlock()
 	if t.State == ticketReady || t.State == ticketDelivered {
 		o.signal()
@@ -434,12 +427,19 @@ func (o *outbox) write(t *ticket) error {
 	return nil
 }
 
-// hasPath reports whether a ticket owns path, whether or not its file exists.
+// hasPath reports whether a ticket owns a file named like path, whether or not
+// it exists. The name counts in every folder, so another path to the same folder
+// still finds it, also on a share that ignores case.
 func (o *outbox) hasPath(path string) bool {
+	name := filepath.Base(path)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	_, ok := o.paths[path]
-	return ok
+	for id := range o.tickets {
+		if strings.EqualFold(filepath.Base(o.tickets[id].Path), name) {
+			return true
+		}
+	}
+	return false
 }
 
 // snapshot returns a copy of every ticket.

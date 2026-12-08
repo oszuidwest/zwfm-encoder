@@ -105,7 +105,8 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 	if err := recorder.UpdateConfig(&updated); err != nil {
 		t.Fatal(err)
 	}
-	tk := ticket{Path: filepath.Join(directory, "Studio-2000-01-01-00-06.mp3"), Dest: "s3"}
+	// The ticket still uses the old mount path and spelling.
+	tk := ticket{Path: filepath.Join(t.TempDir(), "studio-2000-01-01-00-06.mp3"), Dest: "s3"}
 	if err := recorder.outbox.newTicket(&tk); err != nil {
 		t.Fatal(err)
 	}

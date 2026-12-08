@@ -130,13 +130,8 @@ func validateRecorderLocalPath(recorder *types.Recorder) error {
 	if recorder.StorageMode == types.StorageS3 {
 		return nil
 	}
-	if err := util.ValidatePath("local_path", recorder.LocalPath); err != nil {
-		return err
-	}
-	if err := util.CheckPathWritable(recorder.LocalPath); err != nil {
-		return fmt.Errorf("local_path: %w", err)
-	}
-	return nil
+	// The recorder checks the folder when it records: a share that hangs must not hold the save.
+	return util.ValidatePath("local_path", recorder.LocalPath)
 }
 
 // handleAPIConfig returns the full configuration for the frontend.
