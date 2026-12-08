@@ -169,11 +169,10 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 			done := startMonitor(t, m, stream)
 
 			events.waitFor(t, "stream_retry", 1)
-			if got := events.last("stream_error").err; !strings.Contains(got, wantErr) {
-				t.Fatalf("stream_error = %q, want it to contain %q", got, wantErr)
-			}
-			if got := m.Statuses()[stream.ID].Error; !strings.Contains(got, wantErr) {
-				t.Fatalf("status error = %q, want it to contain %q", got, wantErr)
+			eventErr := events.last("stream_error").err
+			statusErr := m.Statuses()[stream.ID].Error
+			if !strings.Contains(eventErr, wantErr) || !strings.Contains(statusErr, wantErr) {
+				t.Fatalf("stream_error = %q, status error = %q, want both to contain %q", eventErr, statusErr, wantErr)
 			}
 			m.Stop(stream.ID)
 			waitMonitorDone(t, done)
