@@ -12,7 +12,9 @@ import (
 // (32768 and up on Linux, 49152 and up elsewhere), so outgoing sockets do not
 // take it. A TCP listener on the same number reserves it until the test ends:
 // the UDP listener under test can still bind it, while other callers of this
-// helper, in any package or test process, skip it.
+// helper, in any package or test process, skip it. A test that binds the port
+// must not overlap a fork by the same test process. The child can keep the
+// UDP probe or listener socket bound until exec.
 func FreeUDPPort(t testing.TB) int {
 	t.Helper()
 	for range 100 {
