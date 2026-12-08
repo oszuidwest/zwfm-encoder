@@ -487,16 +487,13 @@ func (m *Manager) runListenerWriter(streamID string, run *encoderRun) {
 	defer run.wg.Done()
 
 	for data := range run.audioCh {
-		_, err := run.result.WriteStdin(data)
-		if err == nil {
-			continue
-		}
-		if errors.Is(err, proc.ErrStdinClosed) || errors.Is(context.Cause(run.result.Context()), errStoppedByUser) {
+		if _, err := run.result.WriteStdin(data); err != nil {
+			if !errors.Is(err, proc.ErrStdinClosed) && !errors.Is(context.Cause(run.result.Context()), errStoppedByUser) {
+				slog.Warn("listener encoder stdin write failed", "stream_id", streamID, "error", err)
+				run.result.CloseStdin()
+			}
 			return
 		}
-		slog.Warn("listener encoder stdin write failed", "stream_id", streamID, "error", err)
-		run.result.CloseStdin()
-		return
 	}
 }
 

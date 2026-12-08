@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -180,6 +181,9 @@ func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 		return server.ClientCount() == 1
 	}, "subscriber count to reach 1")
 	server.Shutdown()
+	if server.addSubscriber(&subscriber{conn: newFakeConn()}) {
+		t.Fatal("accepted a subscriber after Shutdown")
+	}
 	if err := server.Wait(); err != nil {
 		t.Fatalf("Wait() error = %v", err)
 	}
@@ -199,34 +203,24 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 	t.Parallel()
 	// gosrt closes subscriber connections during Shutdown before sub.done closes.
 	for _, stopping := range []bool{false, true} {
-		server := newQueueTestServer(t)
-		var logs bytes.Buffer
-		server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-		conn := newFakeConn()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			server.handleSubscribe(conn)
-		}()
-		eventually(t, func() bool {
-			return server.ClientCount() == 1
-		}, "subscriber count to reach 1")
-		server.stopping.Store(stopping)
-		if err := conn.Close(); err != nil {
-			t.Fatalf("fake connection Close() error = %v", err)
-		}
-		server.Write([]byte("after-disconnect"))
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("handleSubscribe did not return after client write failure")
-		}
-		if got := server.ClientCount(); got != 0 {
-			t.Fatalf("ClientCount() = %d, want 0", got)
-		}
-		if warned := bytes.Contains(logs.Bytes(), []byte("srt subscriber write failed")); warned == stopping {
-			t.Errorf("stopping = %t: logs = %q", stopping, logs.String())
-		}
+		synctest.Test(t, func(t *testing.T) {
+			server := newQueueTestServer(t)
+			var logs bytes.Buffer
+			server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			conn := newFakeConn()
+			go server.handleSubscribe(conn)
+			synctest.Wait()
+			server.stopping.Store(stopping)
+			_ = conn.Close()
+			server.Write([]byte("after-disconnect"))
+			_ = server.Wait()
+			if got := server.ClientCount(); got != 0 {
+				t.Fatalf("ClientCount() = %d, want 0", got)
+			}
+			if warned := logs.Len() != 0; warned == stopping {
+				t.Errorf("stopping = %t: logs = %q", stopping, logs.String())
+			}
+		})
 	}
 }
 func TestAddSubscriberEnforcesMaxClients(t *testing.T) {

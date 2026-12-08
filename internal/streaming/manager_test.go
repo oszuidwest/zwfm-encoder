@@ -374,7 +374,7 @@ func TestListenerWriterWarnsOnlyWhenNotStopped(t *testing.T) {
 		close(run.audioCh)
 		run.wg.Add(1)
 		new(Manager).runListenerWriter("pcm-listener", run)
-		if warned := bytes.Contains(logs.Bytes(), []byte("listener encoder stdin write failed")); warned == (cause == errStoppedByUser) {
+		if warned := bytes.Contains(logs.Bytes(), []byte("WARN listener encoder stdin write failed")); warned != (cause == proctest.ErrKilled) {
 			t.Errorf("cause %v: logs = %q", cause, logs.String())
 		}
 	}
