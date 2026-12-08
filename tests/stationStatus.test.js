@@ -274,7 +274,7 @@ test('upload problems and low disks warn without taking the station off air', ()
     expect(s.issues.map(i => i.key)).toEqual(['uploads', 'storage:/rec']);
 });
 
-test('rising drop counters warn; an old total or a restarted counter does not', () => {
+test('rising drop counters warn, also after a restart; an old total does not', () => {
     const app = dashboard({ streams: [push, listener], recorders: [hourly] });
     const at = (pushDrops, pullDrops, recDrops) => status(app, {
         streams: {
@@ -288,7 +288,7 @@ test('rising drop counters warn; an old total or a restarted counter does not', 
     const s = at(52, 19, 8);
     expect(pill(s)).toEqual(['warning', '3 problems']);
     expect(s.issues.map(i => [i.title, i.detail])).toEqual([
-        ['Gaps in stream: stream.example.com:9000', '12 audio chunks dropped in the last minute'],
+        ['Gaps in stream: stream.example.com:9000 #studio', '12 audio chunks dropped in the last minute'],
         ['Clients missing audio: 0.0.0.0:9001', '12 chunks dropped for slow clients in the last minute'],
         ['Gaps in recording: Archive', '5 audio chunks dropped in the last minute'],
     ]);
@@ -296,6 +296,8 @@ test('rising drop counters warn; an old total or a restarted counter does not', 
     for (const samples of Object.values(app.dropSamples)) for (const sample of samples) sample.t -= 61_000;
     expect(at(52, 19, 8).issues).toEqual([]);
 
-    expect(at(undefined, 0, 1).issues).toEqual([]);
-    expect(at(12, 0, 1).issues.map(i => i.detail)).toEqual(['12 audio chunks dropped in the last minute']);
+    // A restarted counter starts from zero, so what it reports after the restart is new.
+    expect(at(undefined, 19, 8).issues).toEqual([]);
+    expect(at(12, 19, 8).issues.map(i => i.detail)).toEqual(['12 audio chunks dropped in the last minute']);
+    expect(at(5, 19, 8).issues.map(i => i.detail)).toEqual(['5 audio chunks dropped in the last minute']);
 });

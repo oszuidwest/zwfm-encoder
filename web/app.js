@@ -615,9 +615,9 @@ document.addEventListener('alpine:init', () => {
 
             for (const { stream, health } of streams) {
                 const endpoint = this.streamEndpoint(stream);
+                const id = !this.isListenerStream(stream) && stream.stream_id ? ` #${stream.stream_id}` : '';
                 if (health === 'down') {
                     const s = this.streamStatuses[stream.id] || {};
-                    const id = !this.isListenerStream(stream) && stream.stream_id ? ` #${stream.stream_id}` : '';
                     const retry = s.retry_count > 0 ? ` · retry ${s.retry_count}` : '';
                     add(`stream:${stream.id}`, 'danger', `Stream down: ${endpoint}${id}`,
                         `${errorCause(s.error) || 'Not running'}${retry}`);
@@ -626,7 +626,7 @@ document.addEventListener('alpine:init', () => {
                 const audio = this.recentDrops(`stream:${stream.id}:audio`);
                 const listener = this.recentDrops(`stream:${stream.id}:listener`);
                 if (audio > 0 && health === 'up') {
-                    add(`drops:stream:${stream.id}`, 'warning', `Gaps in stream: ${endpoint}`,
+                    add(`drops:stream:${stream.id}`, 'warning', `Gaps in stream: ${endpoint}${id}`,
                         `${audio} audio chunks dropped in the last minute`);
                 }
                 if (listener > 0) {
@@ -1681,8 +1681,10 @@ document.addEventListener('alpine:init', () => {
                 for (const [kind, total = 0] of Object.entries(drops)) {
                     const id = `${key}:${kind}`;
                     let samples = (this.dropSamples[id] || []).filter(sample => now - sample.t <= DROP_WINDOW_MS);
-                    // Drop counters can reset when an output restarts.
-                    if (samples.length > 0 && total < samples[samples.length - 1].total) samples = [];
+                    // Drop counters restart from zero when an output restarts.
+                    if (samples.length > 0 && total < samples[samples.length - 1].total) {
+                        samples = [{ t: samples[samples.length - 1].t, total: 0 }];
+                    }
                     dropSamples[id] = [...samples, { t: now, total }];
                 }
             };

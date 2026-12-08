@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -196,12 +198,15 @@ func (s *Server) runWSBroadcaster() {
 
 // broadcastShared marshals the payload once and queues the bytes on every
 // client channel. The payload is only built when at least one client is
-// connected. Full client channels are skipped.
+// connected. It goes only to clients registered before the build; a client
+// that registers meanwhile skips it, so it cannot get a payload older than
+// the initial status and waveform from registration. Full client channels are
+// skipped.
 func (s *Server) broadcastShared(build func() any) {
 	s.wsClientsMu.RLock()
-	clientCount := len(s.wsClients)
+	clients := slices.Collect(maps.Keys(s.wsClients))
 	s.wsClientsMu.RUnlock()
-	if clientCount == 0 {
+	if len(clients) == 0 {
 		return
 	}
 
@@ -213,7 +218,10 @@ func (s *Server) broadcastShared(build func() any) {
 
 	s.wsClientsMu.RLock()
 	defer s.wsClientsMu.RUnlock()
-	for ch := range s.wsClients {
+	for _, ch := range clients {
+		if _, ok := s.wsClients[ch]; !ok {
+			continue // unregistered meanwhile
+		}
 		select {
 		case ch <- data:
 		default:

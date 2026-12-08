@@ -519,3 +519,18 @@ func TestWaveformPageKeepsTheServerWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestBroadcastSkipsClientsThatJoinDuringTheBuild(t *testing.T) {
+	early, late := make(chan []byte, 1), make(chan []byte, 1)
+	s := &Server{wsClients: map[chan []byte]struct{}{early: {}}}
+	s.broadcastShared(func() any {
+		// A client that joins now gets a newer initial status from registration.
+		s.wsClientsMu.Lock()
+		s.wsClients[late] = struct{}{}
+		s.wsClientsMu.Unlock()
+		return "old"
+	})
+	if len(early) != 1 || len(late) != 0 {
+		t.Fatalf("early got %d, late got %d messages; want 1 and 0", len(early), len(late))
+	}
+}
