@@ -170,7 +170,10 @@ func TestWriteDoesNotBlockOnFullSubscriberQueue(t *testing.T) {
 func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	t.Parallel()
 	server := newQueueTestServer(t)
+	var logs bytes.Buffer
+	server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	conn := newFakeConn()
+	conn.beforeWrite = server.Shutdown // Shutdown closes the connection mid-write.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -179,7 +182,7 @@ func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	eventually(t, func() bool {
 		return server.ClientCount() == 1
 	}, "subscriber count to reach 1")
-	server.Shutdown()
+	server.Write([]byte("in flight"))
 	if err := server.Wait(); err != nil {
 		t.Fatalf("Wait() error = %v", err)
 	}
@@ -191,6 +194,9 @@ func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	if !conn.isClosed() {
 		t.Fatal("subscriber connection was not closed")
 	}
+	if bytes.Contains(logs.Bytes(), []byte("srt subscriber write failed")) {
+		t.Fatalf("logs = %q", logs.String())
+	}
 	if got := server.ClientCount(); got != 0 {
 		t.Fatalf("ClientCount() = %d, want 0", got)
 	}
@@ -198,6 +204,8 @@ func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 	t.Parallel()
 	server := newQueueTestServer(t)
+	var logs bytes.Buffer
+	server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	conn := newFakeConn()
 	done := make(chan struct{})
 	go func() {
@@ -215,6 +223,9 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("handleSubscribe did not return after client write failure")
+	}
+	if !bytes.Contains(logs.Bytes(), []byte("srt subscriber write failed")) {
+		t.Fatalf("logs = %q", logs.String())
 	}
 	if got := server.ClientCount(); got != 0 {
 		t.Fatalf("ClientCount() = %d, want 0", got)
@@ -438,10 +449,11 @@ func (r *fakeRequest) Accept() (srt.Conn, error)              { return newFakeCo
 func (r *fakeRequest) Reject(srt.RejectionReason)             {}
 
 type fakeConn struct {
-	mu        sync.Mutex
-	closeOnce sync.Once
-	closed    atomic.Bool
-	writes    [][]byte
+	beforeWrite func()
+	mu          sync.Mutex
+	closeOnce   sync.Once
+	closed      atomic.Bool
+	writes      [][]byte
 }
 
 func newFakeConn() *fakeConn {
@@ -450,6 +462,9 @@ func newFakeConn() *fakeConn {
 func (c *fakeConn) Read([]byte) (int, error)           { return 0, io.EOF }
 func (c *fakeConn) ReadPacket() (packet.Packet, error) { return nil, io.EOF }
 func (c *fakeConn) Write(p []byte) (int, error) {
+	if c.beforeWrite != nil {
+		c.beforeWrite()
+	}
 	if c.closed.Load() {
 		return 0, io.EOF
 	}

@@ -62,7 +62,7 @@ type Server struct {
 	serveErr  error
 
 	mu          sync.RWMutex
-	stopping    bool
+	stopping    atomic.Bool
 	subscribers map[*subscriber]struct{}
 
 	subscriberWg sync.WaitGroup
@@ -154,7 +154,7 @@ func (s *Server) serve() {
 func (s *Server) Shutdown() {
 	s.stopOnce.Do(func() {
 		s.mu.Lock()
-		s.stopping = true
+		s.stopping.Store(true)
 		subscribers := slices.Collect(maps.Keys(s.subscribers))
 		s.mu.Unlock()
 
@@ -276,10 +276,10 @@ func (s *Server) handleSubscribe(conn srt.Conn) {
 			return
 		case chunk := <-sub.ch:
 			if _, err := (PayloadSink{Conn: conn}).Write(chunk); err != nil {
-				s.cfg.Logger.Warn("srt subscriber write failed",
-					"stream_id", s.cfg.StreamID,
-					"remote_addr", conn.RemoteAddr(),
-					"error", err)
+				if !s.stopping.Load() {
+					s.cfg.Logger.Warn("srt subscriber write failed", "stream_id", s.cfg.StreamID,
+						"remote_addr", conn.RemoteAddr(), "error", err)
+				}
 				return
 			}
 		}
@@ -291,7 +291,7 @@ func (s *Server) addSubscriber(sub *subscriber) bool {
 	defer s.mu.Unlock()
 
 	// handleConnect runs per handshake in its own goroutine, so recheck the limit here.
-	if s.stopping || len(s.subscribers) >= s.cfg.MaxClients {
+	if s.stopping.Load() || len(s.subscribers) >= s.cfg.MaxClients {
 		return false
 	}
 
