@@ -430,10 +430,8 @@ func (s *Server) handleDeleteStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err := s.config.RemoveStream(id)
-	if config.Committed(err) {
-		// Also stop a start that claimed the stream between that stop and the removal.
-		_ = s.encoder.StopStream(id)
-	}
+	// Also stop a start that claimed the stream between that stop and the removal.
+	_ = s.encoder.StopStream(id)
 	if err != nil {
 		s.writeConfigError(w, err)
 		return

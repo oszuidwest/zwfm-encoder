@@ -727,7 +727,14 @@ func (e *Encoder) startStream(streamID string, runID uint64) error {
 	stopChan := e.stopChan
 	stops := e.streamStops[streamID]
 	e.mu.RUnlock()
-	active := func() bool { return e.consumerStartAllowed(runID, stopChan) }
+	// A save stops the stream after writing its config, so a stop since stops was
+	// read means the copy read below may predate that save.
+	active := func() bool {
+		e.mu.RLock()
+		same := e.streamStops[streamID] == stops
+		e.mu.RUnlock()
+		return same && e.consumerStartAllowed(runID, stopChan)
+	}
 	if !active() {
 		return ErrNotRunning
 	}
@@ -740,14 +747,7 @@ func (e *Encoder) startStream(streamID string, runID uint64) error {
 		return ErrStreamDisabled
 	}
 
-	// A save stops the stream after writing its config, so a stop since stops was
-	// read means this copy may predate that save.
-	started, err := e.streamManager.StartIfActive(stream, func() bool {
-		e.mu.RLock()
-		stopped := e.streamStops[streamID] != stops
-		e.mu.RUnlock()
-		return !stopped && active()
-	})
+	started, err := e.streamManager.StartIfActive(stream, active)
 	if started != nil {
 		go e.streamManager.MonitorAndRetry(streamID, started, e, stopChan)
 	}
