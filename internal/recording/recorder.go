@@ -18,8 +18,6 @@ import (
 // errRecorderClosed is returned by commands sent after the recorder was removed.
 var errRecorderClosed = errors.New("recorder was removed")
 
-// recorderCloseTimeout bounds a wait for a recorder to stop. A write hung on
-// storage finishes its finalization later.
 const recorderCloseTimeout = 10 * time.Second
 
 var errStillFinalizing = errors.New("recording is still finalizing")
@@ -238,7 +236,7 @@ func (r *GenericRecorder) stopOnDemand() error {
 		case r.run.state != types.ProcessRunning && r.run.state != types.ProcessStarting:
 			err = ErrNotRecording
 		default:
-			err, stopped = nil, r.stop()
+			stopped = r.stop()
 		}
 	})
 	if stopped != nil {
