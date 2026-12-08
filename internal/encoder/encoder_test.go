@@ -246,8 +246,8 @@ func TestNativeDanteSourceUsesEncoderLifecycle(t *testing.T) {
 		defer e.mu.RUnlock()
 		return e.state == types.StateRunning && e.sourceCancel != nil && e.sourceStdout != nil
 	})
-	if e.Status().InputReady {
-		t.Fatal("running input without PCM is ready")
+	if got := e.Status().Input; got != types.InputWaiting {
+		t.Fatalf("running input without PCM: Input = %q, want waiting", got)
 	}
 	if err := e.Stop(); err != nil {
 		t.Fatalf("Stop() error = %v", err)

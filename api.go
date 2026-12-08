@@ -920,19 +920,6 @@ type HealthResponse struct {
 	ChannelImbalanceDetected bool `json:"channel_imbalance_detected"`
 }
 
-// ReadyResponse is the response body for the readiness endpoint.
-type ReadyResponse struct {
-	Status     string                    `json:"status"`
-	Components map[string]ReadyComponent `json:"components"`
-}
-
-// ReadyComponent reports readiness for one subsystem.
-type ReadyComponent struct {
-	OK      bool           `json:"ok"`
-	Message string         `json:"message,omitempty"`
-	Details map[string]any `json:"details,omitempty"`
-}
-
 // readinessMaxStorageAge rejects storage observations older than three check intervals.
 const readinessMaxStorageAge = 3 * time.Minute
 
@@ -986,14 +973,21 @@ func buildHealthResponse(in *healthInputs) (resp HealthResponse, httpStatus int)
 	}, httpStatus
 }
 
-// handleReady returns broadcast-readiness status for production monitoring.
+// handleReady returns the station verdict for production monitoring.
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	in := s.observe()
+	resp, httpStatus := buildReadyResponse(&in)
+	s.writeJSON(w, httpStatus, resp)
+}
+
+// observe reads what the station verdict is judged from, once, so the
+// dashboard cards and the verdict in one status message agree.
+func (s *Server) observe() readyInputs {
 	cfg := s.config.Snapshot()
-	encoderStatus := s.encoder.Status()
-	resp, httpStatus := buildReadyResponse(&readyInputs{
-		mp3Available:       s.encoder.MP3Available(),
+	return readyInputs{
+		audioInput:         cfg.AudioInput,
 		recordingAvailable: s.encoder.RecordingAvailable(),
-		encoderStatus:      encoderStatus,
+		encoderStatus:      s.encoder.Status(),
 		streams:            cfg.Streams,
 		streamStatuses:     s.encoder.StreamStatuses(cfg.Streams),
 		recorders:          cfg.Recorders,
@@ -1001,12 +995,11 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 		audioLevels:        s.encoder.AudioLevels(),
 		uploads:            s.encoder.UploadBacklog(),
 		recordingStorage:   s.encoder.RecordingStorageStatuses(),
-	})
-	s.writeJSON(w, httpStatus, resp)
+	}
 }
 
 type readyInputs struct {
-	mp3Available       bool
+	audioInput         string
 	recordingAvailable bool
 	encoderStatus      types.EncoderStatus
 	streams            []types.Stream
@@ -1018,178 +1011,209 @@ type readyInputs struct {
 	recordingStorage   []types.RecordingStorageStatus
 }
 
-func buildReadyResponse(in *readyInputs) (resp ReadyResponse, httpStatus int) {
-	components := map[string]ReadyComponent{
-		"process":           readyProcess(in.mp3Available, &in.encoderStatus),
-		"input":             readyInput(&in.encoderStatus),
-		"streams":           readyStreams(in.streams, in.streamStatuses),
-		"silence":           readySilence(&in.audioLevels),
-		"channel_imbalance": readyChannelImbalance(&in.audioLevels),
-		"recorders":         readyRecorders(in.recordingAvailable, in.recorders, in.recorderStatuses),
-		"uploads":           readyUploads(in.uploads),
-		"recording_storage": readyRecordingStorage(in.recordingStorage, in.recorders),
-	}
+// onAirComponents counts the first components, process, input and streams,
+// that decide whether the station is on air.
+const onAirComponents = 3
 
-	status := "ready"
-	httpStatus = http.StatusOK
-	for _, component := range components {
-		if !component.OK {
-			status = "not_ready"
-			httpStatus = http.StatusServiceUnavailable
-			break
+var (
+	readyOK       = types.ReadyComponent{Severity: types.SeverityOK}
+	severityOrder = []types.Severity{types.SeverityOK, types.SeverityPending, types.SeverityWarning, types.SeverityCritical}
+)
+
+// buildReadyResponse judges every component. /ready is 200 only when all are ok.
+func buildReadyResponse(in *readyInputs) (resp types.Readiness, httpStatus int) {
+	named := func(name string, c types.ReadyComponent) types.ReadyComponent {
+		c.Name = name
+		return c
+	}
+	resp.Components = []types.ReadyComponent{
+		named("process", readyProcess(in.audioInput, &in.encoderStatus)),
+		named("input", readyInput(&in.encoderStatus)),
+		named("streams", readyStreams(in.streams, in.streamStatuses)),
+		named("silence", alarm(in.audioLevels.SilenceLevel == audio.SilenceLevelActive, types.SeverityCritical, "Silence on input")),
+		named("channel_imbalance", alarm(in.audioLevels.ChannelImbalanceLevel == audio.ImbalanceLevelActive, types.SeverityWarning, "Channel imbalance")),
+		named("recorders", readyRecorders(in.recordingAvailable, in.recorders, in.recorderStatuses)),
+		named("uploads", readyUploads(in.uploads)),
+		named("recording_storage", readyRecordingStorage(in.recordingStorage, in.recorders)),
+	}
+	resp.Level, resp.Label = summarize(resp.Components, in.streams)
+	if resp.Level != types.SeverityOK {
+		return resp, http.StatusServiceUnavailable
+	}
+	return resp, http.StatusOK
+}
+
+// summarize returns the worst severity and a short label for the station.
+func summarize(components []types.ReadyComponent, streams []types.Stream) (level types.Severity, label string) {
+	level = types.SeverityOK
+	var problems []string
+	for _, c := range components {
+		if slices.Index(severityOrder, c.Severity) > slices.Index(severityOrder, level) {
+			level = c.Severity
+		}
+		if c.Severity != types.SeverityOK {
+			problems = append(problems, c.Message)
 		}
 	}
-
-	return ReadyResponse{
-		Status:     status,
-		Components: components,
-	}, httpStatus
+	for _, c := range components[:onAirComponents] {
+		switch {
+		case c.Severity == types.SeverityCritical:
+			return level, "Off air"
+		// A transition names the station only while nothing is critical.
+		case c.Severity == types.SeverityPending && level != types.SeverityCritical:
+			return level, c.Message
+		}
+	}
+	switch {
+	case len(problems) == 1:
+		return level, problems[0]
+	case len(problems) > 1:
+		return level, fmt.Sprintf("%d problems", len(problems))
+	case slices.ContainsFunc(streams, func(s types.Stream) bool { return s.Enabled }):
+		return level, "On air"
+	}
+	return level, "Running"
 }
 
-func readyProcess(mp3Available bool, status *types.EncoderStatus) ReadyComponent {
-	details := map[string]any{
-		"mp3_available": mp3Available,
-		"encoder_state": status.State,
+// readyProcess is never critical: a stopped encoder is an operator's choice
+// unless the input reports a failure.
+func readyProcess(audioInput string, status *types.EncoderStatus) types.ReadyComponent {
+	message := "Encoder stopped"
+	switch {
+	case status.State == types.StateRunning:
+		return readyOK
+	case audioInput == "":
+		message = "No input selected"
+	case status.State == types.StateStarting:
+		message = "Starting..."
+	case status.State == types.StateStopping:
+		message = "Stopping..."
 	}
-	if status.State != types.StateRunning {
-		return ReadyComponent{OK: false, Message: "encoder is not running", Details: details}
-	}
-	return ReadyComponent{OK: true, Details: details}
+	return types.ReadyComponent{Severity: types.SeverityPending, Message: message}
 }
 
-func readyInput(status *types.EncoderStatus) ReadyComponent {
-	if !status.InputReady {
-		return ReadyComponent{OK: false, Message: "audio input is unavailable, awaiting confirmation or has not delivered recent audio"}
+func readyInput(status *types.EncoderStatus) types.ReadyComponent {
+	switch status.Input {
+	case types.InputReady:
+		return readyOK
+	case types.InputLost:
+		return types.ReadyComponent{Severity: types.SeverityCritical, Message: "Input lost"}
+	case types.InputWaiting:
+		return types.ReadyComponent{Severity: types.SeverityPending, Message: "Waiting for steady audio"}
 	}
-	return ReadyComponent{OK: true}
+	return types.ReadyComponent{Severity: types.SeverityPending, Message: "Input not running"}
 }
 
-func readyStreams(streams []types.Stream, statuses map[string]types.ProcessStatus) ReadyComponent {
-	enabled := 0
-	monitored := 0
-	notReady := []string{}
+// readyStreams needs every enabled stream up. A stream is down only on
+// evidence: an error state or an error message. The station is off air when
+// every deciding stream is down: the push streams, or the listeners without them.
+func readyStreams(streams []types.Stream, statuses map[string]types.ProcessStatus) types.ReadyComponent {
+	type tally struct{ enabled, down, pending int }
+	var push, listener tally
 	for i := range streams {
 		stream := &streams[i]
 		if !stream.Enabled {
 			continue
 		}
-		enabled++
+		st := statuses[stream.ID]
+		t, up := &push, st.Stable
 		if stream.ModeOrDefault() == types.StreamModeListener {
-			continue
+			t, up = &listener, st.EncoderRunning
 		}
-		monitored++
-		status := statuses[stream.ID]
-		if status.State == types.ProcessRunning && status.Stable {
-			continue
+		t.enabled++
+		switch {
+		// Delivery wins: a recovered stream keeps its retry count.
+		case st.State == types.ProcessRunning && up:
+		case st.State == types.ProcessError || st.Error != "":
+			t.down++
+		default:
+			t.pending++
 		}
-		notReady = append(notReady, stream.ID)
 	}
-
-	details := map[string]any{
-		"enabled":              enabled,
-		"production_monitored": monitored,
-		"not_ready":            notReady,
+	enabled, down := push.enabled+listener.enabled, push.down+listener.down
+	deciding := push
+	if push.enabled == 0 {
+		deciding = listener
 	}
-	if len(notReady) > 0 {
-		return ReadyComponent{OK: false, Message: "one or more enabled streams are not stable", Details: details}
+	switch {
+	case down > 0 && deciding.down == deciding.enabled:
+		return types.ReadyComponent{Severity: types.SeverityCritical, Message: fmt.Sprintf("%d of %d streams down", down, enabled)}
+	case down > 0:
+		return types.ReadyComponent{Severity: types.SeverityWarning, Message: fmt.Sprintf("%d of %d streams down", down, enabled)}
+	case push.pending+listener.pending > 0:
+		return types.ReadyComponent{Severity: types.SeverityPending, Message: fmt.Sprintf("Connecting %d of %d streams", push.pending+listener.pending, enabled)}
 	}
-	return ReadyComponent{OK: true, Details: details}
+	return readyOK
 }
 
-func readySilence(levels *audio.AudioLevels) ReadyComponent {
-	details := map[string]any{
-		"silence_level": levels.SilenceLevel,
-		"left_db":       levels.Left,
-		"right_db":      levels.Right,
+func alarm(active bool, severity types.Severity, message string) types.ReadyComponent {
+	if !active {
+		return readyOK
 	}
-	if levels.SilenceLevel == audio.SilenceLevelActive {
-		return ReadyComponent{OK: false, Message: "silence is active", Details: details}
-	}
-	return ReadyComponent{OK: true, Details: details}
+	return types.ReadyComponent{Severity: severity, Message: message}
 }
 
-func readyChannelImbalance(levels *audio.AudioLevels) ReadyComponent {
-	details := map[string]any{
-		"channel_imbalance_level": levels.ChannelImbalanceLevel,
-		"balance_db":              levels.BalanceDB,
-		"imbalance_db":            levels.ImbalanceDB,
-	}
-	if levels.ChannelImbalanceLevel == audio.ImbalanceLevelActive {
-		return ReadyComponent{OK: false, Message: "channel imbalance is active", Details: details}
-	}
-	return ReadyComponent{OK: true, Details: details}
-}
-
+// readyRecorders needs every enabled recorder running without an error, or an
+// on-demand one stopped between recordings.
 func readyRecorders(
 	recordingAvailable bool,
 	recorders []types.Recorder,
 	statuses map[string]types.ProcessStatus,
-) ReadyComponent {
-	enabled := 0
-	notReady := []string{}
+) types.ReadyComponent {
+	enabled, failing, stopped := 0, 0, 0
 	for i := range recorders {
 		recorder := &recorders[i]
 		if !recorder.Enabled {
 			continue
 		}
 		enabled++
-		status := statuses[recorder.ID]
-		if status.State == types.ProcessError {
-			notReady = append(notReady, recorder.ID)
-			continue
+		switch status := statuses[recorder.ID]; {
+		case status.State == types.ProcessError || status.Error != "":
+			failing++
+		case status.State == types.ProcessRunning,
+			recorder.RecordingMode == types.RecordingOnDemand && status.State == types.ProcessStopped:
+		default:
+			stopped++
 		}
-		if recorder.RecordingMode == types.RecordingHourly && status.State != types.ProcessRunning {
-			notReady = append(notReady, recorder.ID)
-		}
-	}
-
-	details := map[string]any{
-		"enabled":             enabled,
-		"recording_available": recordingAvailable,
-		"not_ready":           notReady,
-	}
-	if enabled > 0 && !recordingAvailable {
-		return ReadyComponent{OK: false, Message: "recording manager is not available", Details: details}
-	}
-	if len(notReady) > 0 {
-		return ReadyComponent{OK: false, Message: "one or more enabled recorders are not ready", Details: details}
-	}
-	return ReadyComponent{OK: true, Details: details}
-}
-
-// readyUploads is not ready only for recordings that need attention: a
-// pending upload is normal, an overdue, failed or lost recording is not.
-func readyUploads(b recording.UploadBacklog) ReadyComponent {
-	details := map[string]any{
-		"pending": b.Pending,
-		"overdue": b.Overdue,
-		"failed":  b.Failed,
-		"lost":    b.Lost,
 	}
 	switch {
-	case b.Lost > 0:
-		return ReadyComponent{OK: false, Message: "recordings were lost before their upload", Details: details}
-	case b.Failed > 0:
-		return ReadyComponent{OK: false, Message: "failed recordings are kept on disk for inspection", Details: details}
-	case b.Overdue > 0:
-		return ReadyComponent{OK: false, Message: "recording uploads are overdue", Details: details}
+	case enabled > 0 && !recordingAvailable:
+		return types.ReadyComponent{Severity: types.SeverityWarning, Message: "Recording unavailable"}
+	case failing > 0:
+		return types.ReadyComponent{Severity: types.SeverityWarning, Message: fmt.Sprintf("%d of %d recorders failing", failing, enabled)}
+	case stopped > 0:
+		return types.ReadyComponent{Severity: types.SeverityPending, Message: fmt.Sprintf("%d of %d recorders not running", stopped, enabled)}
 	}
-	return ReadyComponent{OK: true, Details: details}
+	return readyOK
 }
 
-func readyRecordingStorage(paths []types.RecordingStorageStatus, recorders []types.Recorder) ReadyComponent {
-	details := map[string]any{"paths": paths}
+// readyUploads warns only for recordings that need attention: a pending
+// upload is normal, an overdue, failed or lost recording is not.
+func readyUploads(b recording.UploadBacklog) types.ReadyComponent {
+	switch {
+	case b.Lost > 0:
+		return types.ReadyComponent{Severity: types.SeverityWarning, Message: "Recordings lost before upload"}
+	case b.Failed > 0:
+		return types.ReadyComponent{Severity: types.SeverityWarning, Message: "Failed recordings kept on disk"}
+	case b.Overdue > 0:
+		return types.ReadyComponent{Severity: types.SeverityWarning, Message: "Uploads overdue"}
+	}
+	return readyOK
+}
+
+func readyRecordingStorage(paths []types.RecordingStorageStatus, recorders []types.Recorder) types.ReadyComponent {
+	unchecked := types.ReadyComponent{Severity: types.SeverityWarning, Message: "Recording storage not checked"}
 	if len(paths) == 0 {
 		for i := range recorders {
 			if recorders[i].Enabled {
-				return ReadyComponent{OK: false, Message: "recording storage has not been checked", Details: details}
+				return unchecked
 			}
 		}
 	}
 	checked := make(map[string]struct{}, len(paths))
 	for _, p := range paths {
 		if p.Unhealthy() || time.Since(p.CheckedAt) > readinessMaxStorageAge {
-			return ReadyComponent{OK: false, Message: "recording storage is low, unavailable or stale", Details: details}
+			return types.ReadyComponent{Severity: types.SeverityWarning, Message: "Recording storage low, unavailable or stale"}
 		}
 		checked[filepath.Clean(p.Path)] = struct{}{}
 	}
@@ -1200,10 +1224,10 @@ func readyRecordingStorage(paths []types.RecordingStorageStatus, recorders []typ
 			continue
 		}
 		if _, ok := checked[filepath.Clean(r.LocalPath)]; !ok {
-			return ReadyComponent{OK: false, Message: "recording storage has not been checked", Details: details}
+			return unchecked
 		}
 	}
-	return ReadyComponent{OK: true, Details: details}
+	return readyOK
 }
 
 func countStableStreams(statuses map[string]types.ProcessStatus) int {

@@ -552,7 +552,7 @@ Recorder events track the lifecycle of audio recording, file uploads, and cleanu
 
 - **Severity:** `error`
 - **UI Label:** Error
-- **Triggered:** When a recorder encounters an error (path not writable, output reservation or upload-queue failure, encoder write or finalize failure, writer-drain timeout, failure to start the next hourly file, a recording recovered after a crash, etc.). Each failed finalization emits exactly one event, including when the encoder is killed to release a blocked writer. File-specific failures include `filename` and the error. Failed outputs are retained for inspection and never uploaded; retention does not remove them. Delete the file and restart the service once it has been handled. A failed hourly finalize can leave the next file `running`: `status.error` then carries the last warning until the next successful rotation, Stop or successful start. The UI state indicator and `/ready` recorder check follow the process state, not this warning. Output names are reserved exclusively before the encoder starts; an unrelated replacement detected at finalization is left untouched and is not uploaded.
+- **Triggered:** When a recorder encounters an error (path not writable, output reservation or upload-queue failure, encoder write or finalize failure, writer-drain timeout, failure to start the next hourly file, a recording recovered after a crash, etc.). Each failed finalization emits exactly one event, including when the encoder is killed to release a blocked writer. File-specific failures include `filename` and the error. Failed outputs are retained for inspection and never uploaded; retention does not remove them. Delete the file and restart the service once it has been handled. A failed hourly finalize can leave the next file `running`: `status.error` then carries the last warning until the next successful rotation, Stop or successful start. The recorder card follows the process state, while `/ready` and the dashboard station status warn about the recorder until the warning clears. Output names are reserved exclusively before the encoder starts; an unrelated replacement detected at finalization is left untouched and is not uploaded.
 
 ```json
 {
@@ -723,7 +723,7 @@ available to the process, leaving out free blocks reserved for root), `threshold
 a recovery.
 Webhook events use the same two event names and carry the aggregate snapshot in `storage_paths`;
 email and the separate Zabbix `<upload key>.storage` item also report aggregate recovery only
-when no monitored path remains unhealthy. `/ready` exposes the cached observations, rejects
+when no monitored path remains unhealthy. `/ready` judges the cached observations, rejects
 observations older than three minutes, and keeps a low path not ready until it reaches
 `recovery_bytes`.
 

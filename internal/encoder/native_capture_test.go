@@ -195,8 +195,8 @@ func TestNativeCaptureFailureIsReopenedAndRestored(t *testing.T) {
 	if duration, _ := restored["duration_ms"].(float64); duration <= 0 {
 		t.Fatalf("input_restored duration_ms = %v, want > 0", restored["duration_ms"])
 	}
-	if status := e.Status(); status.SourceRetryCount != 0 || !status.InputReady {
-		t.Fatalf("after recovery: SourceRetryCount = %d, InputReady = %t; want 0, true", status.SourceRetryCount, status.InputReady)
+	if status := e.Status(); status.SourceRetryCount != 0 || status.Input != types.InputReady {
+		t.Fatalf("after recovery: SourceRetryCount = %d, Input = %q; want 0, ready", status.SourceRetryCount, status.Input)
 	}
 	if c := opener.opened(); len(c) < 2 || !c[0].ended() {
 		t.Fatalf("opened %d captures, want the failed one ended and reopened", len(c))
@@ -216,7 +216,7 @@ func TestNativeCaptureOutlivesTheOpenTimeout(t *testing.T) {
 	if err := e.Start(); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
-	waitForCondition(t, 5*time.Second, "input ready", func() bool { return e.Status().InputReady })
+	waitForCondition(t, 5*time.Second, "input ready", func() bool { return e.Status().Input == types.InputReady })
 	time.Sleep(3 * e.inputStartupTimeout)
 	if got := opener.attempts.Load(); got != 1 {
 		t.Fatalf("opens = %d, want 1: the capture was ended after opening in time", got)
@@ -242,8 +242,8 @@ func TestNativeCaptureWithoutAudioIsReopened(t *testing.T) {
 		defer e.mu.RUnlock()
 		return e.retryCount >= 2
 	})
-	if status := e.Status(); status.LastError != "no audio from input within 300ms" || status.InputReady {
-		t.Fatalf("Status() LastError = %q, InputReady = %t; want the startup timeout, false", status.LastError, status.InputReady)
+	if status := e.Status(); status.LastError != "no audio from input within 300ms" || status.Input == types.InputReady {
+		t.Fatalf("Status() LastError = %q, Input = %q; want the startup timeout, not ready", status.LastError, status.Input)
 	}
 	captures := opener.opened()
 	for i, c := range captures[:len(captures)-1] {
@@ -317,7 +317,7 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 		}
 
 		close(release)
-		waitForCondition(t, 10*time.Second, "input ready on a new open", func() bool { return e.Status().InputReady })
+		waitForCondition(t, 10*time.Second, "input ready on a new open", func() bool { return e.Status().Input == types.InputReady })
 		late := opener.opened()[0]
 		if !late.ended() || late.waits.Load() != 1 {
 			t.Fatalf("late source ended = %t, waits = %d; want ended and waited once", late.ended(), late.waits.Load())
