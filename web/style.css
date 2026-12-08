@@ -288,6 +288,16 @@
 
 /* Utilities are intentionally small and reusable from markup. */
 @layer utilities {
+    /* Read by screen readers, not shown. */
+    .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
     .container {
         width: 100%;
         max-width: 28rem;
@@ -700,7 +710,16 @@
             stroke-width: 8px;
         }
 
+        .name {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.25rem 0.5rem;
+            min-width: 0;
+        }
+
         .title {
+            max-width: 100%;
             font-size: 1rem;
             font-weight: 600;
             color: var(--text-primary);
@@ -708,6 +727,19 @@
             text-overflow: ellipsis;
             white-space: nowrap;
         }
+
+        .status-pill {
+            padding: 0.1875rem 0.5rem;
+            border-radius: var(--radius-md);
+            font-size: var(--text-sm);
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+
+        .status-pill[data-level="ok"] { background: var(--success-bg); }
+        .status-pill[data-level="pending"] { background: var(--stopped-bg); }
+        .status-pill[data-level="warning"] { background: var(--warning-bg); }
+        .status-pill[data-level="critical"] { background: var(--danger-bg); }
 
         .actions {
             display: flex;
@@ -1070,6 +1102,15 @@
 
         :scope[data-variant="danger"] > .icon-container {
             color: var(--danger);
+        }
+
+        :scope[data-variant="pending"] {
+            background: var(--stopped-bg);
+            border-color: var(--border-default);
+        }
+
+        :scope[data-variant="pending"] :is(span, p) {
+            color: var(--text-secondary);
         }
     }
 

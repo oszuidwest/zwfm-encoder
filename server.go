@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -102,21 +103,26 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	s.runWebSocketReader(conn)
 }
 
-// registerWSClient adds send to the broadcast list with the status and the
-// whole waveform queued first. It builds them while it holds the lock, so no
-// broadcast can come before them (the browser ignores waveform points older
-// than the newest it has) and a config change made meanwhile still reaches the
-// client. The new channel has room for both.
+// registerWSClient adds send to the broadcast list with the status, the whole
+// waveform and a config_changed queued first. The status is built before the
+// lock because it reads the upload backlog; a broadcast built meanwhile can
+// still follow it with an older verdict until the next status. The waveform
+// is built under the lock, so no broadcast comes before it (the browser
+// ignores waveform points older than the newest it has). The config_changed
+// makes the client reload a configuration that changed before it was
+// registered; later changes reach it as broadcasts. The channel has room.
 func (s *Server) registerWSClient(send chan []byte) {
+	status, statusErr := json.Marshal(s.buildWSRuntime())
 	s.wsClientsMu.Lock()
 	defer s.wsClientsMu.Unlock()
-	for _, msg := range []any{s.buildWSRuntime(), s.levelsMessage(0)} {
-		data, err := json.Marshal(msg)
-		if err != nil {
-			slog.Error("failed to marshal WebSocket payload", "error", err)
-			continue
+	levels, levelsErr := json.Marshal(s.levelsMessage(0))
+	if err := errors.Join(statusErr, levelsErr); err != nil {
+		slog.Error("failed to marshal WebSocket payload", "error", err)
+	}
+	for _, data := range [][]byte{status, levels, []byte(`{"type":"config_changed"}`)} {
+		if data != nil {
+			send <- data
 		}
-		send <- data
 	}
 	s.wsClients[send] = struct{}{}
 }
@@ -229,20 +235,22 @@ func (s *Server) levelsMessage(from int) types.WSLevelsResponse {
 }
 
 func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
-	cfg := s.config.Snapshot()
-	status := s.encoder.Status()
-	status.StreamCount = len(cfg.Streams)
+	in := s.observe()
+	ready, _ := buildReadyResponse(&in)
+	status := in.encoderStatus
+	status.StreamCount = len(in.streams)
 
 	return types.WSRuntimeStatus{
 		Type:               "status",
 		MP3Available:       s.encoder.MP3Available(),
-		RecordingAvailable: s.encoder.RecordingAvailable(),
+		RecordingAvailable: in.recordingAvailable,
 		Encoder:            status,
-		StreamStatus:       s.encoder.StreamStatuses(cfg.Streams),
-		RecorderStatuses:   s.encoder.RecorderStatuses(),
+		StreamStatus:       in.streamStatuses,
+		RecorderStatuses:   in.recorderStatuses,
 		GraphSecretExpiry:  s.encoder.GraphSecretExpiry(),
 		Version:            s.version.Info(),
 		EventSeq:           s.encoder.EventSeq(),
+		Ready:              ready,
 	}
 }
 

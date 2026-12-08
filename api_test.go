@@ -196,7 +196,7 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			name:      "input without recent confirmed audio",
 			component: "input",
 			mutate: func(in *readyInputs) {
-				in.encoderStatus.InputReady = false
+				in.encoderStatus.Input = types.InputLost
 			},
 		},
 		{
@@ -241,11 +241,8 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			if status != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want %d", status, http.StatusServiceUnavailable)
 			}
-			if resp.Status != "not_ready" {
-				t.Fatalf("ready status = %q, want not_ready", resp.Status)
-			}
-			if resp.Components[tt.component].OK {
-				t.Fatalf("component %q OK = true, want false; response = %+v", tt.component, resp)
+			if c := readyComponent(t, &resp, tt.component); c.Severity == types.SeverityOK {
+				t.Fatalf("component %q = %+v, want not ok; response = %+v", tt.component, c, resp)
 			}
 		})
 	}
@@ -276,20 +273,21 @@ func TestBuildReadyResponseRequiresEveryLocalStoragePath(t *testing.T) {
 					ID: "recorder-2", Enabled: true, RecordingMode: types.RecordingOnDemand,
 					StorageMode: tt.mode, LocalPath: "/new-recordings",
 				})
+				in.recorderStatuses["recorder-2"] = types.ProcessStatus{State: types.ProcessStopped}
 			} else {
 				in.recorders[0].StorageMode = tt.mode
 				in.recorders[0].LocalPath = "/new-recordings"
 			}
 			resp, status := buildReadyResponse(&in)
-			if status != http.StatusServiceUnavailable || resp.Components["recording_storage"].OK {
-				t.Fatalf("unchecked path: status=%d storage=%+v, want 503 and not ready", status, resp.Components["recording_storage"])
+			if c := readyComponent(t, &resp, "recording_storage"); status != http.StatusServiceUnavailable || c.Severity == types.SeverityOK {
+				t.Fatalf("unchecked path: status=%d storage=%+v, want 503 and not ready", status, c)
 			}
 			in.recordingStorage = append(in.recordingStorage, types.RecordingStorageStatus{
 				Path: "/new-recordings", CheckedAt: time.Now(),
 			})
 			resp, status = buildReadyResponse(&in)
-			if status != http.StatusOK || !resp.Components["recording_storage"].OK {
-				t.Fatalf("checked path: status=%d storage=%+v, want 200 and ready", status, resp.Components["recording_storage"])
+			if status != http.StatusOK {
+				t.Fatalf("checked path: status=%d response=%+v, want 200", status, resp)
 			}
 		})
 	}
@@ -301,34 +299,25 @@ func TestBuildReadyResponseStaysReady(t *testing.T) {
 	addRecorder := func(enabled bool, mode types.StorageMode, path string) func(*readyInputs) {
 		return func(in *readyInputs) {
 			in.recorders = append(in.recorders, types.Recorder{ID: "recorder-2", Enabled: enabled, RecordingMode: types.RecordingOnDemand, StorageMode: mode, LocalPath: path})
+			in.recorderStatuses["recorder-2"] = types.ProcessStatus{State: types.ProcessStopped}
 		}
 	}
 	tests := []struct {
-		name          string
-		mutate        func(*readyInputs)
-		wantMonitored int // streams.Details["production_monitored"]
+		name   string
+		mutate func(*readyInputs)
 	}{
 		{
-			name:          "stopped on-demand recorder",
-			wantMonitored: 1,
+			name: "stopped on-demand recorder",
 			mutate: func(in *readyInputs) {
 				in.recorders[0].RecordingMode = types.RecordingOnDemand
 				in.recorderStatuses["recorder-1"] = types.ProcessStatus{State: types.ProcessStopped}
 			},
 		},
 		// Storage path coverage exceptions: a second recorder that needs no new storage check.
-		{name: "disabled local recorder", wantMonitored: 1, mutate: addRecorder(false, types.StorageLocal, "/unchecked")},
-		{name: "S3 ignores local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageS3, "/unused")},
-		{name: "shared local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageLocal, "/recordings")},
-		{name: "equivalent local path", wantMonitored: 1, mutate: addRecorder(true, types.StorageBoth, "/recordings/./")},
-		{
-			name:          "unstable listener-only streams",
-			wantMonitored: 0,
-			mutate: func(in *readyInputs) {
-				in.streams = []types.Stream{{ID: "listener-1", Enabled: true, Mode: types.StreamModeListener}}
-				in.streamStatuses = map[string]types.ProcessStatus{"listener-1": {State: types.ProcessRunning, Stable: false}}
-			},
-		},
+		{name: "disabled local recorder", mutate: addRecorder(false, types.StorageLocal, "/unchecked")},
+		{name: "S3 ignores local path", mutate: addRecorder(true, types.StorageS3, "/unused")},
+		{name: "shared local path", mutate: addRecorder(true, types.StorageLocal, "/recordings")},
+		{name: "equivalent local path", mutate: addRecorder(true, types.StorageBoth, "/recordings/./")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -336,19 +325,99 @@ func TestBuildReadyResponseStaysReady(t *testing.T) {
 			in := readyFixture()
 			tt.mutate(&in)
 			resp, status := buildReadyResponse(&in)
-			if status != http.StatusOK {
+			if status != http.StatusOK || resp.Level != types.SeverityOK {
 				t.Fatalf("status = %d, want 200; response = %+v", status, resp)
-			}
-			for _, name := range []string{"recorders", "recording_storage", "streams"} {
-				if !resp.Components[name].OK {
-					t.Fatalf("%s component = %+v, want OK", name, resp.Components[name])
-				}
-			}
-			if got := resp.Components["streams"].Details["production_monitored"]; got != tt.wantMonitored {
-				t.Fatalf("production_monitored = %v, want %d", got, tt.wantMonitored)
 			}
 		})
 	}
+}
+
+func TestReadinessLabelsTheStation(t *testing.T) {
+	t.Parallel()
+	push := func(st types.ProcessStatus) func(*readyInputs) {
+		return func(in *readyInputs) {
+			in.streams = append(in.streams, types.Stream{ID: "stream-2", Enabled: true})
+			in.streamStatuses["stream-2"] = st
+		}
+	}
+	listener := func(st types.ProcessStatus) func(*readyInputs) {
+		return func(in *readyInputs) {
+			in.streams = []types.Stream{{ID: "listener", Enabled: true, Mode: types.StreamModeListener}}
+			in.streamStatuses = map[string]types.ProcessStatus{"listener": st}
+		}
+	}
+	down := types.ProcessStatus{State: types.ProcessError}
+	tests := []struct {
+		name   string
+		mutate func(*readyInputs)
+		level  types.Severity
+		label  string
+	}{
+		{"healthy", func(*readyInputs) {}, types.SeverityOK, "On air"},
+		{"no streams", func(in *readyInputs) { in.streams = nil }, types.SeverityOK, "Running"},
+		{"one of two pushes down", push(down), types.SeverityWarning, "1 of 2 streams down"},
+		{"every push down", func(in *readyInputs) {
+			in.streamStatuses["stream-1"] = down
+			in.streams = append(in.streams, types.Stream{ID: "listener", Enabled: true, Mode: types.StreamModeListener})
+			in.streamStatuses["listener"] = types.ProcessStatus{State: types.ProcessRunning, EncoderRunning: true}
+		}, types.SeverityCritical, "Off air"},
+		{"push recovering with a retry count", push(types.ProcessStatus{State: types.ProcessRunning, RetryCount: 1}), types.SeverityPending, "Connecting 1 of 2 streams"},
+		{"recovered listener keeps its retry count", listener(types.ProcessStatus{State: types.ProcessRunning, EncoderRunning: true, RetryCount: 1}), types.SeverityOK, "On air"},
+		{"listener encoder failing", listener(types.ProcessStatus{State: types.ProcessRunning, Error: "encoder exited"}), types.SeverityCritical, "Off air"},
+		{"on-demand recorder without a status", func(in *readyInputs) {
+			in.recorders[0].RecordingMode = types.RecordingOnDemand
+			delete(in.recorderStatuses, "recorder-1")
+		}, types.SeverityPending, "1 of 1 recorders not running"},
+		{"recorder running with an error", func(in *readyInputs) {
+			in.recorderStatuses["recorder-1"] = types.ProcessStatus{State: types.ProcessRunning, Error: "cannot sync recording to disk"}
+		}, types.SeverityWarning, "1 of 1 recorders failing"},
+		{"waiting for audio with a lost upload", func(in *readyInputs) {
+			in.encoderStatus.Input = types.InputWaiting
+			in.uploads.Lost = 1
+		}, types.SeverityWarning, "Waiting for steady audio"},
+		{"input lost while starting", func(in *readyInputs) {
+			in.audioInput = "default"
+			in.encoderStatus = types.EncoderStatus{State: types.StateStarting, Input: types.InputLost}
+		}, types.SeverityCritical, "Off air"},
+		{"clean stop", func(in *readyInputs) {
+			in.audioInput = "default"
+			in.encoderStatus = types.EncoderStatus{State: types.StateStopped, Input: types.InputOff}
+		}, types.SeverityPending, "Encoder stopped"},
+		{"no input selected", func(in *readyInputs) {
+			in.encoderStatus = types.EncoderStatus{State: types.StateStopped, Input: types.InputOff}
+		}, types.SeverityPending, "No input selected"},
+		{"silence", func(in *readyInputs) { in.audioLevels.SilenceLevel = audio.SilenceLevelActive }, types.SeverityCritical, "Silence on input"},
+		{"silence while a push connects", func(in *readyInputs) {
+			in.audioLevels.SilenceLevel = audio.SilenceLevelActive
+			in.streamStatuses["stream-1"] = types.ProcessStatus{State: types.ProcessRunning}
+		}, types.SeverityCritical, "2 problems"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			in := readyFixture()
+			tt.mutate(&in)
+			resp, status := buildReadyResponse(&in)
+			wantStatus := http.StatusServiceUnavailable
+			if tt.level == types.SeverityOK {
+				wantStatus = http.StatusOK
+			}
+			if status != wantStatus || resp.Level != tt.level || resp.Label != tt.label {
+				t.Fatalf("got %d %s %q, want %d %s %q; response = %+v", status, resp.Level, resp.Label, wantStatus, tt.level, tt.label, resp)
+			}
+		})
+	}
+}
+
+func readyComponent(t *testing.T, resp *types.Readiness, name string) types.ReadyComponent {
+	t.Helper()
+	for _, c := range resp.Components {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("no component %q in %+v", name, resp)
+	return types.ReadyComponent{}
 }
 
 func TestHandleAPIEventsDecoratesClassificationAndKeepsPagination(t *testing.T) {
@@ -515,8 +584,8 @@ func readyFixture() readyInputs {
 	return readyInputs{
 		recordingAvailable: true,
 		encoderStatus: types.EncoderStatus{
-			State:      types.StateRunning,
-			InputReady: true,
+			State: types.StateRunning,
+			Input: types.InputReady,
 		},
 		streams: []types.Stream{
 			{

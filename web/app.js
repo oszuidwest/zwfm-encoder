@@ -413,7 +413,6 @@ document.addEventListener('alpine:init', () => {
             streams: [],
             recorders: []
         },
-        configLoaded: false,
         configRequests: 0, // Configuration loads started
         configApplied: 0, // The newest load whose answer was applied
 
@@ -478,6 +477,9 @@ document.addEventListener('alpine:init', () => {
         // API key copy feedback
         apiKeyCopied: false,
 
+        // The server's station verdict, the same as /ready. Null when unknown.
+        ready: null,
+
         banner: {
             visible: false,
             message: '',
@@ -499,6 +501,11 @@ document.addEventListener('alpine:init', () => {
 
         get encoderRunning() {
             return this.encoder.state === 'running';
+        },
+
+        // Writes only real changes, so a live region does not repeat itself every status.
+        setText(el, text) {
+            if (el.textContent !== text) el.textContent = text;
         },
 
         get isEditMode() {
@@ -548,7 +555,6 @@ document.addEventListener('alpine:init', () => {
                 if (request < this.configApplied) return;
                 this.configApplied = request;
                 this.config = data;
-                this.configLoaded = true;
 
                 this.streams = data.streams || [];
                 this.recorders = data.recorders || [];
@@ -633,10 +639,9 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        // A reconnected socket reloads the configuration: changes made while
-        // it was closed sent no config_changed to this tab. So does the first
-        // socket when the configuration failed to load at startup.
-        connectWebSocket(reconnected = false) {
+        // The server queues config_changed on every connection, so the tab
+        // reloads a configuration that changed while its socket was closed.
+        connectWebSocket() {
             const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
             this.ws = new WebSocket(`${protocol}//${location.host}/ws`);
 
@@ -663,11 +668,11 @@ document.addEventListener('alpine:init', () => {
             this.ws.onopen = () => {
                 // Clear stale toasts from before disconnect
                 this.clearToasts();
-                if (reconnected || !this.configLoaded) this.refreshConfig();
             };
 
             this.ws.onclose = () => {
                 this.encoder.state = 'connecting';
+                this.ready = null;
                 this.resetVuMeter();
                 // The server sends the whole waveform again on connect. Drawing
                 // the empty one clears the old trace, so it cannot pass for live.
@@ -690,7 +695,7 @@ document.addEventListener('alpine:init', () => {
                 window.location.assign('/login');
                 return;
             }
-            this.connectWebSocket(true);
+            this.connectWebSocket();
         },
 
         // Apply PPM ballistics; server clip counts retrigger the clip indicator.
@@ -795,6 +800,7 @@ document.addEventListener('alpine:init', () => {
 
         // Runtime updates arrive here; loadConfig() owns saved configuration.
         handleStatus(msg) {
+            this.ready = msg.ready ?? null;
             this.mp3Available = msg.mp3_available ?? true;
             this.recordingAvailable = msg.recording_available ?? true;
 

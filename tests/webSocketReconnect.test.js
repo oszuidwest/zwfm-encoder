@@ -77,28 +77,16 @@ test('a slow session check holds back the next one', async () => {
     expect(page.sockets).toHaveLength(2);
 });
 
-test('a reconnected tab reloads the configuration, unless a form holds edits', async () => {
-    const saved = async () => ({ status: 200, ok: true, json: async () => ({ streams: [{ id: 'added' }] }) });
+// The server queues config_changed on every connection.
+test('config_changed reloads the configuration, unless a form holds edits', async () => {
     for (const [view, streams] of [['dashboard', [{ id: 'added' }]], ['settings', []]]) {
         const page = dashboard();
-        page.app.configLoaded = true; // The page loaded the configuration just before.
-        page.respond = saved;
-        page.sockets[0].onopen();
-        await page.drop(saved);
+        page.respond = async () => ({ status: 200, ok: true, json: async () => ({ streams: [{ id: 'added' }] }) });
         page.app.view = view;
-        page.sockets[1].onopen();
+        page.sockets[0].onmessage({ data: '{"type":"config_changed"}' });
         await Bun.sleep(0);
         expect(page.app.streams).toEqual(streams);
-        expect(page.checks.filter(({ url }) => url === '/api/config')).toHaveLength(streams.length);
     }
-});
-
-test('the first socket loads the configuration when the startup load failed', async () => {
-    const page = dashboard();
-    page.respond = async () => ({ status: 200, ok: true, json: async () => ({ streams: [{ id: 'late' }] }) });
-    page.sockets[0].onopen();
-    await Bun.sleep(0);
-    expect(page.app.streams).toEqual([{ id: 'late' }]);
 });
 
 test('an older configuration answer cannot replace a newer one', async () => {

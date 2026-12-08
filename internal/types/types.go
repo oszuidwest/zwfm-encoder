@@ -443,8 +443,45 @@ type EncoderStatus struct {
 	LastError        string       `json:"last_error,omitzero"`
 	StreamCount      int          `json:"stream_count"`
 	SourceRetryCount int          `json:"source_retry_count,omitzero"`
-	// InputReady reports recent PCM from the current run with no open input outage.
-	InputReady bool `json:"input_ready"`
+	Input            InputState   `json:"input"`
+}
+
+// InputState is the state of the audio input. It is waiting while a running
+// input has no audio yet, and while recovered audio awaits confirmation.
+type InputState string
+
+// Input states.
+const (
+	InputOff     InputState = "off"
+	InputWaiting InputState = "waiting"
+	InputReady   InputState = "ready"
+	InputLost    InputState = "lost"
+)
+
+// Severity grades a readiness component. Pending is unconfirmed without
+// evidence of a failure; critical means the station is off air or silent.
+type Severity string
+
+// Severities, from best to worst.
+const (
+	SeverityOK       Severity = "ok"
+	SeverityPending  Severity = "pending"
+	SeverityWarning  Severity = "warning"
+	SeverityCritical Severity = "critical"
+)
+
+// Readiness is the station verdict that /ready and the dashboard share.
+type Readiness struct {
+	Level      Severity         `json:"level"` // the worst component severity
+	Label      string           `json:"label"`
+	Components []ReadyComponent `json:"components"`
+}
+
+// ReadyComponent is the verdict on one part of the station.
+type ReadyComponent struct {
+	Name     string   `json:"name"`
+	Severity Severity `json:"severity"`
+	Message  string   `json:"message,omitempty"`
 }
 
 // WSRuntimeStatus contains runtime status sent to clients periodically.
@@ -458,6 +495,7 @@ type WSRuntimeStatus struct {
 	GraphSecretExpiry  SecretExpiryInfo         `json:"graph_secret_expiry"`
 	Version            VersionInfo              `json:"version"`
 	EventSeq           uint64                   `json:"event_seq"` // event-log change counter; clients refetch events only when it changes
+	Ready              Readiness                `json:"ready"`
 }
 
 // APIConfigResponse contains the complete encoder configuration for API responses.

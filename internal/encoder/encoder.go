@@ -335,7 +335,24 @@ func (e *Encoder) Waveform(from int) (end int, points []byte) {
 func (e *Encoder) Status() types.EncoderStatus {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	lastAudio := e.liveAudioAt(e.sourceRunID)
+	lastAudio, ended := e.runAudioAt(e.sourceRunID)
+	audioFresh := !lastAudio.IsZero() && !ended && time.Since(lastAudio) <= inputAudioGap
+	running := e.state == types.StateRunning
+
+	input := types.InputOff
+	switch {
+	case running && audioFresh && e.inputLostAt.IsZero():
+		input = types.InputReady
+	// Recovered audio keeps the outage open until it has been steady long enough.
+	case running && audioFresh:
+		input = types.InputWaiting
+	case !e.inputLostAt.IsZero() || e.lastError != "" || (e.retryCount > 0 && e.state != types.StateStopped):
+		input = types.InputLost
+	case running && lastAudio.IsZero():
+		input = types.InputWaiting
+	case running:
+		input = types.InputLost
+	}
 
 	var uptime string
 	var uptimeSeconds int64
@@ -351,7 +368,7 @@ func (e *Encoder) Status() types.EncoderStatus {
 		UptimeSeconds:    uptimeSeconds,
 		LastError:        e.lastError,
 		SourceRetryCount: e.retryCount,
-		InputReady:       e.state == types.StateRunning && e.inputLostAt.IsZero() && !lastAudio.IsZero() && time.Since(lastAudio) <= inputAudioGap,
+		Input:            input,
 	}
 }
 
@@ -1091,15 +1108,15 @@ func (e *Encoder) endAudio(runID uint64) {
 	}
 }
 
-// liveAudioAt returns when runID last delivered PCM, or zero once its PCM has
-// ended or before it started.
-func (e *Encoder) liveAudioAt(runID uint64) time.Time {
+// runAudioAt returns when runID last delivered PCM, zero before it did, and
+// whether that PCM has ended.
+func (e *Encoder) runAudioAt(runID uint64) (last time.Time, ended bool) {
 	e.audioMu.Lock()
 	defer e.audioMu.Unlock()
-	if e.audioRunID != runID || e.audioEnded {
-		return time.Time{}
+	if e.audioRunID != runID {
+		return time.Time{}, false
 	}
-	return e.lastAudioAt
+	return e.lastAudioAt, e.audioEnded
 }
 
 // audioTimes returns since when runID has delivered PCM without long pauses

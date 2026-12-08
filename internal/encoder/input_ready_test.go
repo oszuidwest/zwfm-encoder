@@ -24,7 +24,7 @@ func TestInputReadinessClearsAfterFlushedPCMEnds(t *testing.T) {
 		n, err := pcm.Read(p)
 		if err == io.EOF {
 			// The media timeout flush reaches consumers before teardown completes.
-			sawTail = e.Status().InputReady && e.AudioLevels().Left > -10
+			sawTail = e.Status().Input == types.InputReady && e.AudioLevels().Left > -10
 		}
 		return n, err
 	}))
@@ -32,8 +32,8 @@ func TestInputReadinessClearsAfterFlushedPCMEnds(t *testing.T) {
 	if !sawTail {
 		t.Fatal("flushed PCM did not reach readiness and the level meter")
 	}
-	if e.Status().InputReady {
-		t.Fatal("input is ready after the terminal read while source teardown is pending")
+	if got := e.Status().Input; got != types.InputLost {
+		t.Fatalf("Input = %q after the terminal read while source teardown is pending, want lost", got)
 	}
 	// Supervision reads these to report the source's own exit error, not a stall.
 	if _, last := e.audioTimes(1); last.IsZero() {
@@ -49,32 +49,34 @@ func TestRestartedRunIsReadyAfterEarlierRunEnded(t *testing.T) {
 	e.sourceRunID = 2
 	e.noteAudio(2)
 	e.runDistributor(1) // a stale exit of the old run
-	if !e.Status().InputReady {
-		t.Fatal("the restarted run is not ready after an earlier run's PCM ended")
+	if got := e.Status().Input; got != types.InputReady {
+		t.Fatalf("Input = %q for the restarted run after an earlier run's PCM ended, want ready", got)
 	}
 }
 
-func TestInputReadinessRequiresRecentPCMFromCurrentRun(t *testing.T) {
+func TestInputStateFollowsPCMFromCurrentRun(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		state      types.EncoderState
 		last, lost time.Time
 		audioRun   uint64
-		want       bool
+		want       types.InputState
 	}{
-		{name: "opened but no PCM", state: types.StateRunning, audioRun: 1},
-		{name: "recent PCM", state: types.StateRunning, audioRun: 1, last: time.Now(), want: true},
-		{name: "stalled PCM", state: types.StateRunning, audioRun: 1, last: time.Now().Add(-3 * time.Second)},
-		{name: "old run", state: types.StateRunning, audioRun: 2, last: time.Now()},
-		{name: "outage awaiting confirmation", state: types.StateRunning, audioRun: 1, last: time.Now(), lost: time.Now().Add(-time.Minute)},
-		{name: "stopped", state: types.StateStopped, audioRun: 1, last: time.Now()},
+		{name: "opened but no PCM", state: types.StateRunning, audioRun: 1, want: types.InputWaiting},
+		{name: "recent PCM", state: types.StateRunning, audioRun: 1, last: time.Now(), want: types.InputReady},
+		{name: "stalled PCM", state: types.StateRunning, audioRun: 1, last: time.Now().Add(-3 * time.Second), want: types.InputLost},
+		{name: "old run", state: types.StateRunning, audioRun: 2, last: time.Now(), want: types.InputWaiting},
+		{name: "outage awaiting confirmation", state: types.StateRunning, audioRun: 1, last: time.Now(), lost: time.Now().Add(-time.Minute), want: types.InputWaiting},
+		{name: "outage before PCM", state: types.StateRunning, audioRun: 1, lost: time.Now(), want: types.InputLost},
+		{name: "outage while the input opens", state: types.StateStarting, lost: time.Now(), want: types.InputLost},
+		{name: "stopped", state: types.StateStopped, audioRun: 1, last: time.Now(), want: types.InputOff},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := &Encoder{state: tt.state, sourceRunID: 1, audioRunID: tt.audioRun, lastAudioAt: tt.last, inputLostAt: tt.lost}
-			if got := e.Status().InputReady; got != tt.want {
-				t.Fatalf("InputReady = %t, want %t", got, tt.want)
+			if got := e.Status().Input; got != tt.want {
+				t.Fatalf("Input = %q, want %q", got, tt.want)
 			}
 		})
 	}

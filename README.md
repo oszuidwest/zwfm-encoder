@@ -207,20 +207,29 @@ Both endpoints are public (no login) and return JSON.
 
 `GET /health` returns `200` while the encoder is running, otherwise `503`. Stream, silence, imbalance and recorder problems do not affect it. During an input outage it returns `503` between reopen attempts, but it can return `200` while an open input delivers no audio. The body reports the encoder state, stream and recorder counts, uptime, and whether silence or imbalance is detected.
 
-`GET /ready` returns `200` only when every component is ready, otherwise `503`:
+`GET /ready` judges the station now and returns `200` only when every component is `ok`, otherwise `503`. The dashboard shows the same verdict beside the station name.
 
-| Component | Ready when |
-|-----------|------------|
+| Component | OK when |
+|-----------|---------|
 | `process` | Encoder running |
-| `input` | Encoder running, audio received within the last 2 seconds, no open input outage |
-| `streams` | Enabled push streams are stable (listener streams are excluded) |
+| `input` | Audio from the current input run within the last 2 seconds, no open input outage |
+| `streams` | Every enabled stream up: a push stream stable, a listener stream encoding (clients are not needed) |
 | `silence` | No silence alarm |
 | `channel_imbalance` | No imbalance alarm |
-| `recorders` | Enabled hourly recorders running, no enabled recorder in error |
+| `recorders` | Every enabled recorder running without an error, or on-demand and stopped between recordings |
 | `uploads` | No upload waiting longer than two hours, no failed or lost recording (a normal pending upload is fine) |
 | `recording_storage` | All required paths checked within the last 3 minutes, none low or unavailable |
 
-The response lists every component with `ok` and, where relevant, a `message` and `details`. The overall status is strict: one overdue upload, a failed recording or a planned silence makes it `503`. To page only on on-air problems, alert on `process`, `input`, `streams`, `silence` and `channel_imbalance` instead of the overall status.
+```json
+{"level": "warning", "label": "Uploads overdue", "components": [
+  {"name": "process", "severity": "ok"},
+  {"name": "uploads", "severity": "warning", "message": "Uploads overdue"}
+]}
+```
+
+The example is shortened: the list always has all eight components, in this order. Every component has a `severity`: `ok`, `pending` (not confirmed yet, without evidence of a failure, such as a stream that is connecting or an encoder that was stopped), `warning` (a problem that keeps the station on air) or `critical` (off air or silent). `level` is the worst severity and `label` the short text the dashboard shows; a warning level does not by itself mean the station is on air, because a pending component can sit beside it. The dashboard receives the same object as `ready` in each WebSocket status message. Messages give counts, not stream addresses or recorder names, because `/ready` needs no login. To page only on on-air problems, alert on `.components[] | select(.name == "streams") | .severity` and the other components you care about, by name rather than position.
+
+Version 2 changed this response: `status`, the components map with `ok` and `details`, and `encoder.input_ready` in the WebSocket status are gone. Use `level`, the `components` list and `encoder.input` (`off`, `waiting`, `ready` or `lost`). Listener streams now count, and a running recorder with an error is no longer ready.
 
 ### Event Log
 

@@ -398,7 +398,8 @@ func TestWebSocketRouteServesSessionUntilDisconnect(t *testing.T) {
 		}
 	}
 	readType("status")
-	readType("levels") // With the whole waveform, before any broadcast.
+	readType("levels")         // With the whole waveform, before any broadcast.
+	readType("config_changed") // Reloads a configuration changed before registration.
 	s.broadcastConfigChanged()
 	readType("config_changed")
 
