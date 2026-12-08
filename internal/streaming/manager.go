@@ -599,13 +599,13 @@ func (m *Manager) waitEncoderRunGoroutines(streamID string, run *encoderRun) {
 // Every managed entry, whether running, starting, errored, or waiting to
 // retry, emits exactly one stream_stopped event before Stop returns. Retry
 // monitors observe the removal and exit without restarting the stream.
-func (m *Manager) Stop(streamID string) error {
+func (m *Manager) Stop(streamID string) {
 	m.mu.Lock()
 	stream, exists := m.streams[streamID]
 	if !exists || stream.state == types.ProcessStopping {
 		// Nothing to stop, or a concurrent Stop owns shutdown and its event.
 		m.mu.Unlock()
-		return nil
+		return
 	}
 	if stream.cancel != nil {
 		stream.cancel(errStoppedByUser)
@@ -617,7 +617,7 @@ func (m *Manager) Stop(streamID string) error {
 		m.mu.Unlock()
 		m.stopStreamResources(streamID, stream)
 		m.emitStopped(streamID, stream.mode)
-		return nil
+		return
 	}
 
 	if stream.mode == types.StreamModeListener {
@@ -634,7 +634,7 @@ func (m *Manager) Stop(streamID string) error {
 		}
 		m.mu.Unlock()
 
-		return nil
+		return
 	}
 
 	if stream.state != types.ProcessRunning {
@@ -647,7 +647,7 @@ func (m *Manager) Stop(streamID string) error {
 		m.stopStreamResources(streamID, stream)
 		m.emitStopped(streamID, stream.mode)
 
-		return nil
+		return
 	}
 
 	stream.state = types.ProcessStopping
@@ -675,44 +675,29 @@ func (m *Manager) Stop(streamID string) error {
 		delete(m.streams, streamID)
 	}
 	m.mu.Unlock()
-
-	return nil
 }
 
 func (m *Manager) emitStopped(streamID string, mode types.StreamMode) {
 	m.emitEventWithMode(streamID, mode, "stream_stopped", "Stream stopped by user", "", 0)
 }
 
-// StopAll terminates all streams and returns any errors joined together.
+// StopAll terminates all streams.
 // Streams stop concurrently so one hung encoder (up to 7s of
 // signal/kill escalation) cannot stall shutdown of the others.
-func (m *Manager) StopAll() error {
+func (m *Manager) StopAll() {
 	m.mu.RLock()
 	ids := slices.Collect(maps.Keys(m.streams))
 	m.mu.RUnlock()
 
-	var (
-		wg    sync.WaitGroup
-		errMu sync.Mutex
-		errs  []error
-	)
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		wg.Go(func() {
-			if err := m.Stop(id); err != nil {
-				slog.Error("failed to stop stream", "stream_id", id, "error", err)
-				errMu.Lock()
-				errs = append(errs, err)
-				errMu.Unlock()
-			}
-		})
+		wg.Go(func() { m.Stop(id) })
 	}
 	wg.Wait()
 
 	m.mu.Lock()
 	clear(m.streams)
 	m.mu.Unlock()
-
-	return errors.Join(errs...)
 }
 
 // WriteAudioFanOut queues PCM audio for every running stream that can accept it.

@@ -62,9 +62,7 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 			m, _ := startStreamWith(t, nil, stream)
 			feedAudio(t, m)
 			waitUntil(t, "a second of the stream", func() bool { mu.Lock(); defer mu.Unlock(); return size >= 20000 })
-			if err := m.Stop(stream.ID); err != nil {
-				t.Fatal(err)
-			}
+			m.Stop(stream.ID)
 
 			mu.Lock()
 			received := slices.Concat(msgs...)
@@ -128,7 +126,7 @@ func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 			}
 		}
 	}()
-	t.Cleanup(func() { _ = m.Stop(stream.ID); <-fed })
+	t.Cleanup(func() { m.Stop(stream.ID); <-fed })
 	time.Sleep(500 * time.Millisecond)
 
 	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
@@ -139,9 +137,7 @@ func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 	if n == 0 {
 		t.Fatalf("late subscriber Read() = 0, %v; want encoded audio", err)
 	}
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatal(err)
-	}
+	m.Stop(stream.ID)
 	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) {
 		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
 	}

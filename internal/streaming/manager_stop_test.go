@@ -96,9 +96,7 @@ func TestStopEmitsOneStoppedEventForIdleStates(t *testing.T) {
 			m.streams["s1"] = &Stream{state: tc.state, mode: tc.mode}
 
 			for range 2 {
-				if err := m.Stop("s1"); err != nil {
-					t.Fatalf("Stop() error = %v", err)
-				}
+				m.Stop("s1")
 			}
 
 			if got := events.names(); len(got) != 1 || got[0] != "stream_stopped" {
@@ -122,9 +120,7 @@ func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 	entry := &Stream{state: types.ProcessStopping, mode: types.StreamModeCaller}
 	m.streams["s1"] = entry
 
-	if err := m.Stop("s1"); err != nil {
-		t.Fatalf("Stop() error = %v", err)
-	}
+	m.Stop("s1")
 	if got := events.names(); len(got) != 0 {
 		t.Fatalf("events = %v, want none while another Stop owns shutdown", got)
 	}
@@ -149,9 +145,7 @@ func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
 		m.MonitorAndRetry(stream.ID, m.current(stream.ID), staticStreamContext{stream: stream}, stopChan)
 	}()
 
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatalf("Stop() error = %v", err)
-	}
+	m.Stop(stream.ID)
 	waitMonitorDone(t, done)
 
 	if got := events.names(); len(got) != 2 || got[0] != "stream_started" || got[1] != "stream_stopped" {
@@ -193,9 +187,7 @@ func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 			if got := m.Statuses()[stream.ID].Error; !strings.Contains(got, wantErr) {
 				t.Fatalf("status error = %q, want it to contain %q", got, wantErr)
 			}
-			if err := m.Stop(stream.ID); err != nil {
-				t.Fatalf("Stop() error = %v", err)
-			}
+			m.Stop(stream.ID)
 			waitMonitorDone(t, done)
 
 			want := []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}
@@ -239,9 +231,7 @@ func TestStopDuringListenerRetryWaitCancelsRestart(t *testing.T) {
 				t.Fatalf("encoder Kill() error = %v", err)
 			}
 			events.waitFor(t, "stream_retry", 1)
-			if err := m.Stop(stream.ID); err != nil {
-				t.Fatalf("Stop(listener) error = %v", err)
-			}
+			m.Stop(stream.ID)
 			waitMonitorDone(t, done)
 
 			want := []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}
@@ -273,7 +263,7 @@ func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
 	m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
 		// Replace the entry while the old run's exit is being handled.
 		if event == "stream_error" && replaced.CompareAndSwap(false, true) {
-			_ = m.Stop(stream.ID)
+			m.Stop(stream.ID)
 			restarted, restartErr = m.Start(stream)
 		}
 	}, nil)

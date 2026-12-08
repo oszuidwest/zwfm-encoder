@@ -513,9 +513,7 @@ func TestMonitorListenerEncoderRetriesWhileFanoutKeepsPort(t *testing.T) {
 	done := make(chan struct{})
 	t.Cleanup(func() {
 		close(stopChan)
-		if err := m.Stop(stream.ID); err != nil {
-			t.Fatalf("Stop(listener) cleanup error = %v", err)
-		}
+		m.Stop(stream.ID)
 		<-done
 	})
 	go func() {
@@ -559,9 +557,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	stopChan := make(chan struct{})
 	t.Cleanup(func() {
 		close(stopChan)
-		if err := m.Stop(stream.ID); err != nil {
-			t.Fatalf("Stop(listener) cleanup error = %v", err)
-		}
+		m.Stop(stream.ID)
 	})
 	ctx := staticStreamContext{stream: stream}
 	done := make(chan struct{})

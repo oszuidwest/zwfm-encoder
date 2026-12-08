@@ -106,9 +106,7 @@ func TestCallerStreamLifecycle(t *testing.T) {
 			if started := events.last("stream_started"); started.mode != "caller" || started.message != "Connecting to "+stream.Endpoint() {
 				t.Fatalf("stream_started = %+v", started)
 			}
-			if err := m.Stop(stream.ID); err != nil {
-				t.Fatal(err)
-			}
+			m.Stop(stream.ID)
 			waitMonitorDone(t, monitorDone)
 			waitDone(t, connClosed, "the SRT connection to close after Stop")
 			if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) || m.current(stream.ID) != nil {
@@ -185,9 +183,7 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	if status := m.Statuses()[stream.ID]; !sawPAT || status.State != types.ProcessRunning || !status.EncoderRunning {
 		t.Fatalf("PAT seen = %t, status = %+v; want a PAT within 200 ms and a running encoder", sawPAT, status)
 	}
-	if err := m.Stop(stream.ID); err != nil {
-		t.Fatal(err)
-	}
+	m.Stop(stream.ID)
 	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) {
 		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
 	}

@@ -32,10 +32,7 @@ func TestStopCancelsStartWaitingForOldStreamResources(t *testing.T) {
 		if m.current(cfg.ID) != claim {
 			t.Error("the old monitor replaced or removed the new claim")
 		}
-		if err := m.Stop(cfg.ID); err != nil {
-			old.writerWg.Done()
-			t.Fatal(err)
-		}
+		m.Stop(cfg.ID)
 		old.writerWg.Done()
 		if err := <-done; err != nil {
 			t.Fatalf("resumed startup = %v, want a cancelled claim reported like a lost one", err)
@@ -69,9 +66,7 @@ func TestStopCancelsReservedListenerEncoderRetry(t *testing.T) {
 				t.Fatal("active listener retry could not reserve startup")
 			}
 			defer cancel(nil)
-			if err := m.Stop(cfg.ID); err != nil {
-				t.Fatal(err)
-			}
+			m.Stop(cfg.ID)
 			if err := m.startListenerEncoderRun(ctx, cfg.ID, stream, cfg); !errors.Is(err, context.Canceled) {
 				t.Fatalf("resumed listener retry = %v, want cancellation before the encoder starts", err)
 			}
@@ -91,7 +86,7 @@ func TestListenerRetryLosingItsSourceDoesNotStrandFanout(t *testing.T) {
 	}
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	t.Cleanup(func() { close(stop); _ = m.Stop(cfg.ID); <-done })
+	t.Cleanup(func() { close(stop); m.Stop(cfg.ID); <-done })
 	entry := m.current(cfg.ID)
 	entry.backoff = util.NewBackoff(time.Millisecond, time.Millisecond)
 	ctx := &sourceEndingOnRetryConfig{cfg: cfg}
@@ -187,9 +182,7 @@ func TestStopEndsEncoderOfStreamMarkedErrorByWriter(t *testing.T) {
 	waitStatus(t, m, cfg.ID, func(status types.ProcessStatus) bool {
 		return status.State == types.ProcessError
 	}, "writer to mark the stream as errored")
-	if err := m.Stop(cfg.ID); err != nil {
-		t.Fatal(err)
-	}
+	m.Stop(cfg.ID)
 	exited := make(chan struct{})
 	go func() { _ = result.Wait(); close(exited) }()
 	select {

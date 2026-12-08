@@ -425,14 +425,11 @@ func (s *Server) handleDeleteStream(w http.ResponseWriter, r *http.Request) {
 
 	// Stop before removing the config: Stop emits stream_stopped for every
 	// runtime state, which needs the configured name, and ends any pending retry.
-	if err := s.encoder.StopStream(id); err != nil {
-		//nolint:gosec // G706: structured logging of request-derived ID
-		slog.Warn("failed to stop stream before delete", "stream_id", id, "error", err)
-	}
+	s.encoder.StopStream(id)
 
 	err := s.config.RemoveStream(id)
 	// Catch any start that claimed the stream after the first stop.
-	_ = s.encoder.StopStream(id)
+	s.encoder.StopStream(id)
 	if err != nil {
 		s.writeConfigError(w, err)
 		return

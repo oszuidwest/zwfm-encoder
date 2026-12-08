@@ -514,10 +514,7 @@ func (e *Encoder) stop(expectedGeneration *uint64) (err error) {
 		sourceCancel()
 	}
 	// Recordings outlive restarts (R1); Stop ends them through syncRecording.
-	streamsErr := e.streamManager.StopAll()
-	if streamsErr != nil {
-		streamsErr = fmt.Errorf("stop streams: %w", streamsErr)
-	}
+	e.streamManager.StopAll()
 	close(consumersStopped)
 
 	// A timed-out Stop must keep Start out until the old loop and cleanup finish.
@@ -532,7 +529,7 @@ func (e *Encoder) stop(expectedGeneration *uint64) (err error) {
 		close(stopped)
 	}()
 
-	return errors.Join(streamsErr, waitForSourceStop(stopped))
+	return waitForSourceStop(stopped)
 }
 
 func waitForSourceStop(stopped <-chan struct{}) error {
@@ -702,9 +699,7 @@ func (e *Encoder) RestartStream(streamID string) {
 		return
 	}
 
-	if err := e.StopStream(streamID); err != nil {
-		slog.Warn("failed to stop stream for restart", "stream_id", streamID, "error", err)
-	}
+	e.StopStream(streamID)
 
 	// Bind the restart to the run after the stop: a run published before it
 	// skipped the stream while the old process still ran.
@@ -774,14 +769,14 @@ func (e *Encoder) startStream(streamID string, runID uint64) error {
 }
 
 // StopStream terminates the stream with the given ID.
-func (e *Encoder) StopStream(streamID string) error {
+func (e *Encoder) StopStream(streamID string) {
 	e.mu.Lock()
 	if e.streamStops == nil {
 		e.streamStops = make(map[string]uint64)
 	}
 	e.streamStops[streamID]++
 	e.mu.Unlock()
-	return e.streamManager.Stop(streamID)
+	e.streamManager.Stop(streamID)
 }
 
 // GraphSecretExpiry returns the current Graph API client secret expiry info.

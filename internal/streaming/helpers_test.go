@@ -102,7 +102,7 @@ func startMonitor(t *testing.T, m *Manager, stream *types.Stream) <-chan struct{
 		defer close(done)
 		m.MonitorAndRetry(stream.ID, owned, staticStreamContext{stream: stream}, stop)
 	}(m.current(stream.ID))
-	t.Cleanup(func() { _ = m.Stop(stream.ID); close(stop); waitMonitorDone(t, done) })
+	t.Cleanup(func() { m.Stop(stream.ID); close(stop); waitMonitorDone(t, done) })
 	return done
 }
 
