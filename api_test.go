@@ -81,6 +81,9 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			assertStatus(t, rec, tt.status)
+			if got := rec.Result().Header.Get("X-Config-Committed"); (got == "true") != (tt.field == "error") {
+				t.Fatalf("X-Config-Committed = %q, want it on the committed-save error", got)
+			}
 			response := decodeJSON[map[string]string](t, rec.Body.Bytes())
 			if got := response["api_key"]; tt.name == "regenerate-key" && (got == "" || got != cfg.RecordingAPIKey()) {
 				t.Fatalf("api_key = %q, want the live key %q", got, cfg.RecordingAPIKey())

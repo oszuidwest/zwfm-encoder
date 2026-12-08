@@ -48,6 +48,7 @@ func (s *Server) writeNoContent(w http.ResponseWriter) {
 func (s *Server) writeConfigError(w http.ResponseWriter, err error) {
 	if errors.Is(err, config.ErrSaveCommitted) {
 		s.broadcastConfigChanged()
+		w.Header().Set("X-Config-Committed", "true")
 		s.writeError(w, http.StatusInternalServerError, err.Error()+"; reload the page to see the saved configuration, resolve the error and restart the encoder application")
 		return
 	}

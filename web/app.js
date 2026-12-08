@@ -97,6 +97,7 @@ const requestJSON = async (url, { method = 'GET', body } = {}) => {
     if (!response.ok) {
         const error = new Error(result?.error || `HTTP ${response.status}`);
         error.status = response.status;
+        error.committed = response.headers?.get('X-Config-Committed') === 'true';
         error.errors = result?.errors;
         throw error;
     }
@@ -577,6 +578,8 @@ document.addEventListener('alpine:init', () => {
 
         /** Global keyboard: Escape closes views, Enter saves, arrows navigate tabs. */
         handleGlobalKeydown(event) {
+            // A pending save keeps its view; its response decides where to go.
+            if (this.saving) return;
             const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName);
 
             // Escape: close secondary views.
@@ -1067,7 +1070,7 @@ document.addEventListener('alpine:init', () => {
                 this.showDashboard();
                 this.showToast('Settings saved', 'success');
             } catch (err) {
-                this.showRequestError(err, 'Failed to save settings');
+                this.showRequestError(err, 'Failed to save settings', form);
             } finally {
                 this.saving = false;
             }
@@ -1228,6 +1231,7 @@ document.addEventListener('alpine:init', () => {
 
         async submitStreamForm() {
             if (!this.canSaveStreamForm()) return;
+            const form = this.streamForm;
             const mode = streamMode(this.streamForm);
 
             const data = {
@@ -1243,6 +1247,7 @@ document.addEventListener('alpine:init', () => {
                 data.password = this.streamForm.password;
             }
 
+            this.saving = true;
             try {
                 let result;
                 if (this.isEditMode) {
@@ -1272,7 +1277,9 @@ document.addEventListener('alpine:init', () => {
                 this.showDashboard();
                 this.showToast(toastMsg, 'success');
             } catch (err) {
-                this.showRequestError(err, 'Failed to save stream');
+                this.showRequestError(err, 'Failed to save stream', form);
+            } finally {
+                this.saving = false;
             }
         },
 
@@ -1357,6 +1364,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         async submitRecorderForm() {
+            const form = this.recorderForm;
             const name = this.recorderForm.name?.trim();
             const storageMode = this.recorderForm.storage_mode;
             const localPath = this.recorderForm.local_path?.trim();
@@ -1411,6 +1419,7 @@ document.addEventListener('alpine:init', () => {
                 data.s3_secret_access_key = secretKey;
             }
 
+            this.saving = true;
             try {
                 let result;
                 if (this.isRecorderEditMode) {
@@ -1440,7 +1449,9 @@ document.addEventListener('alpine:init', () => {
                 this.showDashboard();
                 this.showToast(toastMsg, 'success');
             } catch (err) {
-                this.showRequestError(err, 'Failed to save recorder');
+                this.showRequestError(err, 'Failed to save recorder', form);
+            } finally {
+                this.saving = false;
             }
         },
 
@@ -1937,7 +1948,13 @@ document.addEventListener('alpine:init', () => {
             this.banner.visible = false;
         },
 
-        showRequestError(err, fallbackMessage) {
+        showRequestError(err, fallbackMessage, form) {
+            // The change is saved: leave the form that sent it, where Save would add it again.
+            if (err.committed) {
+                const open = { 'stream-form': this.streamForm, 'recorder-form': this.recorderForm, settings: this.settingsForm }[this.view];
+                if (form && form === open) this.showDashboard();
+                this.loadConfig();
+            }
             if (err.errors?.length) {
                 for (const msg of err.errors) {
                     this.showToast(msg, 'error');

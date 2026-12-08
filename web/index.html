@@ -284,7 +284,7 @@
         </div>
 
         <!-- Settings -->
-        <div id="settings-view" class="settings" x-show="view === 'settings'" x-cloak>
+        <div id="settings-view" class="settings" :inert="saving" x-show="view === 'settings'" x-cloak>
             <header class="nav">
                 <button class="nav-btn" type="button" tabindex="0" @click="cancelSettings()" :disabled="saving">Cancel</button>
                 <h2>Settings</h2>
@@ -924,7 +924,7 @@
         </div>
 
         <!-- Stream form -->
-        <div id="stream-form-view" class="settings" x-show="view === 'stream-form'" x-cloak>
+        <div id="stream-form-view" class="settings" :inert="saving" x-show="view === 'stream-form'" x-cloak>
             <header class="nav">
                 <button class="nav-btn" type="button" tabindex="0" @click="showDashboard()">Cancel</button>
                 <h2 x-text="isEditMode ? 'Edit Stream' : 'New Stream'">Stream</h2>
@@ -1087,7 +1087,7 @@
         </div>
 
         <!-- Recorder form -->
-        <div id="recorder-form-view" class="settings" x-show="view === 'recorder-form'" x-cloak>
+        <div id="recorder-form-view" class="settings" :inert="saving" x-show="view === 'recorder-form'" x-cloak>
             <header class="nav">
                 <button class="nav-btn" type="button" tabindex="0" @click="showDashboard()">Cancel</button>
                 <h2 x-text="isRecorderEditMode ? 'Edit Recorder' : 'New Recorder'">Recorder</h2>
