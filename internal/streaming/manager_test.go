@@ -262,9 +262,8 @@ func TestListenerStartFailureIsRetried(t *testing.T) {
 }
 
 func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
-	// Keep this test serial: a process forked by a sibling test can hold the FreeUDPPort port.
 	const id = "listener-1"
-	port := testnet.FreeUDPPort(t)
+	port := testnet.FreeUDPPort(t) // Keep this test serial.
 	fanout, err := srtfanout.NewServer(srtfanout.Config{
 		StreamID:    id,
 		BindHost:    "127.0.0.1",

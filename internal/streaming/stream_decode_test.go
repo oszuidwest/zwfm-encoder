@@ -111,9 +111,8 @@ func TestCallerStreamsDecodeWithFFmpeg(t *testing.T) {
 }
 
 func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
-	// Keep this test serial: a process forked by a sibling test can hold the FreeUDPPort port.
 	lametest.Require(t)
-	port := testnet.FreeUDPPort(t)
+	port := testnet.FreeUDPPort(t) // Keep this test serial.
 	stream := &types.Stream{ID: "mp3-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3}
 	m, events := startStreamWith(t, nil, stream)
 	received, fed := make(chan struct{}), make(chan struct{})
