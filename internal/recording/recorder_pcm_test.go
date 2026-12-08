@@ -391,8 +391,8 @@ func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 	}
 }
 
-// A stop that a held write keeps from finishing returns after
-// recorderCloseTimeout; the recording finishes once the write returns.
+// A stop that a stuck write keeps from finishing returns after
+// recorderCloseTimeout; the recording is quarantined once the write returns.
 func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 	for name, tc := range map[string]struct {
 		stop    func(*Manager, types.Recorder) error
@@ -415,12 +415,14 @@ func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 					t.Fatal(err)
 				}
 				waitForRecorderState(t, r, types.ProcessRunning)
+				file := r.currentFile()
 				r.WriteAudio(testPCM(pcmts.BlockFrames, 1))
 				select {
 				case <-entered:
 				case <-time.After(time.Second):
 					t.Fatal("write did not start")
 				}
+				r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2)) // Keeps the writer stuck.
 				start := time.Now()
 				rescue := time.AfterFunc(recorderCloseTimeout+time.Second, unhold)
 				defer rescue.Stop()
@@ -429,6 +431,7 @@ func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 				}
 				unhold()
 				waitForRecorderState(t, r, types.ProcessStopped)
+				assertRecordingQuarantined(t, r, file)
 			})
 		})
 	}
