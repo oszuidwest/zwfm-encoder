@@ -14,7 +14,7 @@ type debouncer struct {
 	start            time.Time // current active period start
 	recoveryStart    time.Time // recovery-window start
 	active           bool      // confirmed active state
-	activeDurationMs int64     // last active duration for recovery reporting
+	activeDurationMs int64     // elapsed since start; frozen during recovery
 	// incidentSeq survives detector resets to keep incident IDs monotonic.
 	incidentSeq IncidentID
 }
@@ -25,7 +25,7 @@ type debounceResult struct {
 	active             bool  // confirmed active state, including recovery
 	justEntered        bool  // active state entered on this update
 	justRecovered      bool  // active state cleared on this update
-	durationMs         int64 // active duration, or 0 during recovery
+	durationMs         int64 // active duration, frozen during recovery
 	totalDurationMs    int64 // final active duration on recovery
 	recoveryDurationMs int64 // elapsed recovery time on recovery
 }
@@ -33,56 +33,40 @@ type debounceResult struct {
 // update applies the instantaneous condition and returns transition flags.
 func (d *debouncer) update(conditionActive bool, durationMs, recoveryMs int64, now time.Time) debounceResult {
 	var r debounceResult
-
-	if conditionActive {
+	switch {
+	case conditionActive:
 		d.recoveryStart = time.Time{}
-
 		if d.start.IsZero() {
 			d.start = now
 			d.incidentSeq = max(1, d.incidentSeq+1)
 		}
-		r.incidentID = d.incidentSeq
 
-		elapsed := now.Sub(d.start).Milliseconds()
-		d.activeDurationMs = elapsed
-
-		if d.active {
-			r.active = true
-			r.durationMs = elapsed
-		} else if elapsed >= durationMs {
+		d.activeDurationMs = now.Sub(d.start).Milliseconds()
+		if !d.active && d.activeDurationMs >= durationMs {
 			d.active = true
-			r.active = true
-			r.durationMs = elapsed
 			r.justEntered = true
 		}
-		return r
-	}
-
-	if !d.active {
+	case d.active:
+		if d.recoveryStart.IsZero() {
+			d.recoveryStart = now
+		}
+		recoveryElapsed := now.Sub(d.recoveryStart).Milliseconds()
+		if recoveryElapsed >= recoveryMs {
+			r.justRecovered = true
+			r.totalDurationMs = d.activeDurationMs
+			r.recoveryDurationMs = recoveryElapsed
+			d.reset()
+		}
+	default:
 		d.start = time.Time{}
 		return r
 	}
+
 	r.incidentID = d.incidentSeq
-
-	// Keep start during recovery so totalDurationMs spans the whole active event.
-	if d.recoveryStart.IsZero() {
-		d.recoveryStart = now
+	if d.active {
+		r.active = true
+		r.durationMs = d.activeDurationMs
 	}
-
-	recoveryElapsed := now.Sub(d.recoveryStart).Milliseconds()
-	if recoveryElapsed >= recoveryMs {
-		r.justRecovered = true
-		r.totalDurationMs = d.activeDurationMs
-		r.recoveryDurationMs = recoveryElapsed
-
-		d.active = false
-		d.activeDurationMs = 0
-		d.start = time.Time{}
-		d.recoveryStart = time.Time{}
-		return r
-	}
-
-	r.active = true
 	return r
 }
 
@@ -97,8 +81,5 @@ func (d *debouncer) restartTimers() {
 
 // reset clears detection state while preserving the incident sequence.
 func (d *debouncer) reset() {
-	d.start = time.Time{}
-	d.recoveryStart = time.Time{}
-	d.active = false
-	d.activeDurationMs = 0
+	*d = debouncer{incidentSeq: d.incidentSeq}
 }
