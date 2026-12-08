@@ -103,12 +103,14 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	s.runWebSocketReader(conn)
 }
 
-// registerWSClient adds send to the broadcast list with the status and the
-// whole waveform queued first. The status is built before the lock because it
-// reads the upload backlog; a broadcast built meanwhile can still follow it
-// with an older verdict until the next status. The waveform is built under the
-// lock, so no broadcast comes before it (the browser ignores waveform points
-// older than the newest it has). The new channel has room for both.
+// registerWSClient adds send to the broadcast list with the status, the whole
+// waveform and a config_changed queued first. The status is built before the
+// lock because it reads the upload backlog; a broadcast built meanwhile can
+// still follow it with an older verdict until the next status. The waveform
+// is built under the lock, so no broadcast comes before it (the browser
+// ignores waveform points older than the newest it has). The config_changed
+// makes the client reload a configuration that changed before it was
+// registered; later changes reach it as broadcasts. The channel has room.
 func (s *Server) registerWSClient(send chan []byte) {
 	status, statusErr := json.Marshal(s.buildWSRuntime())
 	s.wsClientsMu.Lock()
@@ -117,7 +119,7 @@ func (s *Server) registerWSClient(send chan []byte) {
 	if err := errors.Join(statusErr, levelsErr); err != nil {
 		slog.Error("failed to marshal WebSocket payload", "error", err)
 	}
-	for _, data := range [][]byte{status, levels} {
+	for _, data := range [][]byte{status, levels, []byte(`{"type":"config_changed"}`)} {
 		if data != nil {
 			send <- data
 		}
