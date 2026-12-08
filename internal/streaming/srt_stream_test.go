@@ -157,6 +157,7 @@ func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 }
 
 func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
+	// Keep this test serial: a process forked by a sibling test can hold the FreeUDPPort port.
 	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
 	m, events := startStreamWith(t, nil, stream)
@@ -195,6 +196,7 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 }
 
 func TestListenerRebindsAfterSRTListenerStops(t *testing.T) {
+	// Keep this test serial: a process forked by a sibling test can hold the FreeUDPPort port.
 	port := testnet.FreeUDPPort(t)
 	stream := &types.Stream{ID: "pcm-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecPCM}
 	m, events := startStreamWith(t, nil, stream)

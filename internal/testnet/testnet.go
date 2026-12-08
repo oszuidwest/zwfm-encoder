@@ -13,8 +13,8 @@ import (
 // take it. A TCP listener on the same number reserves it until the test ends:
 // the UDP listener under test can still bind it, while other callers of this
 // helper, in any package or test process, skip it. A test that binds the port
-// must not run in parallel with tests that start processes: a child forked
-// while the probe or listener is open keeps the port bound until it execs.
+// must not run in parallel with tests in its package that start processes: a
+// child forked while the port is bound keeps it until it execs.
 func FreeUDPPort(t testing.TB) int {
 	t.Helper()
 	for range 100 {
