@@ -150,6 +150,10 @@ func (s *identityStore) completeMultipart(w http.ResponseWriter, req *http.Reque
 	}
 	var parts [][]byte
 	for _, part := range slices.Sorted(maps.Keys(upload.parts)) {
+		if len(parts) > 0 && len(parts[len(parts)-1]) < 5<<20 { // Like S3: only the last part may be smaller.
+			writeS3Error(w, http.StatusBadRequest, "EntityTooSmall")
+			return
+		}
 		parts = append(parts, upload.parts[part])
 	}
 	if s.commit(w, req, key, storedTestUpload{id: upload.id, body: bytes.Join(parts, nil)}) {

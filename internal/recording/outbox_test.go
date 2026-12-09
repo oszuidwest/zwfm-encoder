@@ -208,6 +208,11 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertTicketState(t, reloaded, path, tt.want)
+			// /ready reports failed and lost recordings apart.
+			want := map[ticketState]UploadBacklog{ticketReady: {Pending: 1}, ticketFailed: {Failed: 1}, ticketLost: {Lost: 1}}[tt.want]
+			if b := (&Manager{outbox: reloaded, uploader: &uploader{now: time.Now}}).UploadBacklog(); b != want {
+				t.Fatalf("backlog after a restart = %+v, want %+v", b, want)
+			}
 			_, statErr := os.Stat(path)
 			if keepsFile := tt.file != nil && (*tt.file != "" || tt.synced > 0); keepsFile != (statErr == nil) {
 				t.Fatalf("file kept = %t, want %t", statErr == nil, keepsFile)

@@ -182,6 +182,45 @@ func TestReadLastIncludesRotatedLog(t *testing.T) {
 	wantMessages := []string{"newest", "newer", "older", "oldest"}
 	assertMessages(t, got, wantMessages)
 }
+
+// A restart restores the upload overdue state from the newest overdue or
+// cleared event, in the current log or else in the rotated one.
+func TestUploadOverdueOpenReadsNewestOverdueEvent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		rotated, current []EventType // Oldest first.
+		want             bool
+	}{
+		{name: "no events"},
+		{name: "open", current: []EventType{UploadOverdue, StreamStarted}, want: true},
+		{name: "cleared", current: []EventType{UploadOverdue, UploadOverdueCleared}},
+		{name: "open in the rotated log", rotated: []EventType{UploadOverdue}, current: []EventType{StreamStarted}, want: true},
+		{name: "cleared after a rotation", rotated: []EventType{UploadOverdue}, current: []EventType{UploadOverdueCleared}},
+		{name: "open after a rotation", rotated: []EventType{UploadOverdueCleared}, current: []EventType{UploadOverdue}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "encoder.jsonl")
+			for file, kinds := range map[string][]EventType{util.RotatedPath(path): tc.rotated, path: tc.current} {
+				var events []Event
+				for _, kind := range kinds {
+					events = append(events, Event{Type: kind})
+				}
+				writeEvents(t, file, events)
+			}
+			logger, err := NewLogger(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = logger.Close() })
+			if open, err := logger.UploadOverdueOpen(); err != nil || open != tc.want {
+				t.Fatalf("UploadOverdueOpen() = %t, %v; want %t", open, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestReadLastHandlesLineLongerThanChunk(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "encoder.jsonl")
