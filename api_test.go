@@ -154,9 +154,8 @@ func TestValidateRecorderLocalPath(t *testing.T) {
 func TestBuildReadyResponseFailures(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		component string
-		mutate    func(*readyInputs)
+		name, component string
+		mutate          func(*readyInputs)
 	}{
 		{
 			name: "overdue uploads", component: "uploads",
@@ -187,49 +186,35 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			mutate: func(in *readyInputs) { in.recordingStorage = nil },
 		},
 		{
-			name:      "encoder stopped",
-			component: "process",
+			name: "encoder stopped", component: "process",
+			mutate: func(in *readyInputs) { in.encoderStatus.State = types.StateStopped },
+		},
+		{
+			name: "input without recent confirmed audio", component: "input",
+			mutate: func(in *readyInputs) { in.encoderStatus.Input = types.InputLost },
+		},
+		{
+			name: "stream not stable", component: "streams",
 			mutate: func(in *readyInputs) {
-				in.encoderStatus.State = types.StateStopped
+				in.streamStatuses["stream-1"] = types.ProcessStatus{State: types.ProcessRunning}
 			},
 		},
 		{
-			name:      "input without recent confirmed audio",
-			component: "input",
-			mutate: func(in *readyInputs) {
-				in.encoderStatus.Input = types.InputLost
-			},
+			name: "active silence", component: "silence",
+			mutate: func(in *readyInputs) { in.audioLevels.SilenceLevel = audio.SilenceLevelActive },
 		},
 		{
-			name:      "stream not stable",
-			component: "streams",
-			mutate: func(in *readyInputs) {
-				status := in.streamStatuses["stream-1"]
-				status.Stable = false
-				in.streamStatuses["stream-1"] = status
-			},
+			name: "active channel imbalance", component: "channel_imbalance",
+			mutate: func(in *readyInputs) { in.audioLevels.ChannelImbalanceLevel = audio.ImbalanceLevelActive },
 		},
 		{
-			name:      "active silence",
-			component: "silence",
-			mutate: func(in *readyInputs) {
-				in.audioLevels.SilenceLevel = audio.SilenceLevelActive
-			},
+			name: "recording unavailable without recorders", component: "recorders",
+			mutate: func(in *readyInputs) { in.recordingAvailable, in.recorders = false, nil },
 		},
 		{
-			name:      "active channel imbalance",
-			component: "channel_imbalance",
+			name: "hourly recorder stopped", component: "recorders",
 			mutate: func(in *readyInputs) {
-				in.audioLevels.ChannelImbalanceLevel = audio.ImbalanceLevelActive
-			},
-		},
-		{
-			name:      "hourly recorder stopped",
-			component: "recorders",
-			mutate: func(in *readyInputs) {
-				status := in.recorderStatuses["recorder-1"]
-				status.State = types.ProcessStopped
-				in.recorderStatuses["recorder-1"] = status
+				in.recorderStatuses["recorder-1"] = types.ProcessStatus{State: types.ProcessStopped}
 			},
 		},
 	}
@@ -239,11 +224,8 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			input := readyFixture()
 			tt.mutate(&input)
 			resp, status := buildReadyResponse(&input)
-			if status != http.StatusServiceUnavailable {
-				t.Fatalf("status = %d, want %d", status, http.StatusServiceUnavailable)
-			}
-			if c := readyComponent(t, &resp, tt.component); c.Severity == types.SeverityOK {
-				t.Fatalf("component %q = %+v, want not ok; response = %+v", tt.component, c, resp)
+			if c := readyComponent(t, &resp, tt.component); status != http.StatusServiceUnavailable || c.Severity == types.SeverityOK {
+				t.Fatalf("status=%d component=%+v, want 503 and not ok; response=%+v", status, c, resp)
 			}
 		})
 	}
