@@ -134,7 +134,7 @@ func TestValidateRecorderLocalPath(t *testing.T) {
 		sub     string // Path below a fresh temp dir.
 		wantErr bool
 	}{
-		{name: "creates writable directory", mode: types.StorageLocal, sub: "archive"},
+		{name: "leaves the folder to the recorder", mode: types.StorageLocal, sub: "archive"},
 		{name: "rejects traversal", mode: types.StorageBoth, sub: "../archive", wantErr: true},
 	}
 	for _, tt := range tests {
@@ -145,10 +145,8 @@ func TestValidateRecorderLocalPath(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("validateRecorderLocalPath() error = %v, want error %t", err, tt.wantErr)
 			}
-			// Only an accepted path may exist as a directory afterwards.
-			info, statErr := os.Stat(path)
-			if created := statErr == nil && info.IsDir(); created == tt.wantErr {
-				t.Fatalf("local path directory created = %t, want %t", created, !tt.wantErr)
+			if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+				t.Fatalf("validation touched the folder: %v", statErr)
 			}
 		})
 	}
