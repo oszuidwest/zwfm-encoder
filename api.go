@@ -1152,8 +1152,9 @@ func alarm(active bool, severity types.Severity, message string) types.ReadyComp
 	return types.ReadyComponent{Severity: severity, Message: message}
 }
 
-// readyRecorders needs every enabled recorder running without an error, or an
-// on-demand one stopped between recordings.
+// readyRecorders needs recording available, also without enabled recorders
+// because queued recordings still upload, and every enabled recorder running
+// without an error, or an on-demand one stopped between recordings.
 func readyRecorders(
 	recordingAvailable bool,
 	recorders []types.Recorder,
@@ -1176,7 +1177,7 @@ func readyRecorders(
 		}
 	}
 	switch {
-	case enabled > 0 && !recordingAvailable:
+	case !recordingAvailable:
 		return types.ReadyComponent{Severity: types.SeverityWarning, Message: "Recording unavailable"}
 	case failing > 0:
 		return types.ReadyComponent{Severity: types.SeverityWarning, Message: fmt.Sprintf("%d of %d recorders failing", failing, enabled)}
