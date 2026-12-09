@@ -226,7 +226,7 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 		{
 			name: "recording unavailable without recorders", component: "recorders",
 			mutate: func(in *readyInputs) {
-				in.recordingAvailable, in.recorders, in.uploads, in.recordingStorage = false, nil, recording.UploadBacklog{}, nil
+				in.recordingAvailable, in.recorders = false, nil
 			},
 		},
 		{
