@@ -291,22 +291,22 @@ func (r *GenericRecorder) currentFile() string {
 	return ""
 }
 
-// Stop finalizes the recording and waits for that; uploads are the uploader's,
-// so Stop never waits for S3. A Stop already in progress is joined.
+// Stop finalizes the recording and waits up to recorderCloseTimeout for that;
+// uploads are the uploader's, so Stop never waits for S3. A Stop already in
+// progress is joined.
 func (r *GenericRecorder) Stop() {
 	stopped := closedChannel()
 	r.do(func() { stopped = r.stop() })
-	<-stopped
+	_ = awaitStopped(stopped)
 }
 
-// UpdateConfig applies cfg and waits for a stop it causes.
+// UpdateConfig applies cfg and waits up to recorderCloseTimeout for a stop it causes.
 func (r *GenericRecorder) UpdateConfig(cfg *types.Recorder) error {
 	stopped, err := r.update(cfg)
 	if err != nil {
 		return err
 	}
-	<-stopped
-	return nil
+	return awaitStopped(stopped)
 }
 
 func (r *GenericRecorder) generateFilename(t time.Time) string {

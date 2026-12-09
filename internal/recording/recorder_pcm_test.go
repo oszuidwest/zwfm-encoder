@@ -436,6 +436,36 @@ func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 	}
 }
 
+// A stop that starts waiting after a removal keeps its own deadline: the
+// removal giving up on a held write does not report that stop as done.
+func TestStopAfterRemovalKeepsItsOwnDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
+		cfg := localOnDemandRecorder(t, "removed")
+		cfg.Codec = types.CodecPCM
+		m, r := startedTestManager(t, cfg)
+		unhold := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(unhold)
+		if err := m.StartRecorder(cfg.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitForRecorderState(t, r, types.ProcessRunning)
+		r.WriteAudio(testPCM(pcmts.BlockFrames, 1))
+		<-entered
+		r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2)) // Keeps the writer stuck.
+		wait := m.BeginStop()
+		go func() { _ = m.RemoveRecorder(cfg.ID) }()
+		time.Sleep(time.Second)
+		start := time.Now()
+		if err := wait(); !errors.Is(err, errStillFinalizing) || time.Since(start) != recorderCloseTimeout {
+			t.Fatalf("stop returned %v at %v", err, time.Since(start))
+		}
+		unhold()
+		synctest.Wait() // The helper finishes the file before the test dirs go.
+	})
+}
+
 // One deadline covers all channels: a later one does not get a fresh budget.
 func TestAwaitStoppedSharesOneDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
