@@ -180,17 +180,6 @@ func (m *Manager) maybeEmitStable(id string, started *Stream) {
 	}
 }
 
-// awaitStable emits stream_stable once the run has lasted the stability window
-// and its SRT connection is up, never for a run that ends unconnected.
-func (m *Manager) awaitStable(id string, s *Stream, caller *srtCaller) {
-	time.Sleep(time.Until(s.startTime.Add(types.StableThreshold)))
-	select {
-	case <-caller.connected:
-		m.maybeEmitStable(id, s)
-	case <-caller.done:
-	}
-}
-
 // runWriter is the per-stream goroutine that drains audioCh into the encoder's stdin.
 func (m *Manager) runWriter(streamID string, s *Stream) {
 	defer s.writerWg.Done()
@@ -368,7 +357,15 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	m.mu.Unlock()
 
 	go m.runWriter(stream.ID, s)
-	go m.awaitStable(stream.ID, s, result)
+	// stream_stable waits for the stability window and the SRT connection; a run that ends unconnected gets none.
+	go func() {
+		time.Sleep(types.StableThreshold)
+		select {
+		case <-result.connected:
+			m.maybeEmitStable(stream.ID, s)
+		case <-result.done:
+		}
+	}()
 
 	m.emitEventWithMode(
 		stream.ID,
@@ -744,7 +741,6 @@ func (m *Manager) Statuses() map[string]types.ProcessStatus {
 	statuses := make(map[string]types.ProcessStatus)
 	for id, stream := range m.streams {
 		isRunning := stream.state == types.ProcessRunning
-		runDuration := time.Since(stream.startTime)
 		isListener := stream.mode == types.StreamModeListener
 		encoderRunning := false
 		clientCount := int64(0)
@@ -763,7 +759,7 @@ func (m *Manager) Statuses() map[string]types.ProcessStatus {
 
 		var uptime string
 		if isRunning {
-			uptime = util.FormatDuration(runDuration.Milliseconds())
+			uptime = util.FormatDuration(time.Since(stream.startTime).Milliseconds())
 		}
 
 		statuses[id] = types.ProcessStatus{

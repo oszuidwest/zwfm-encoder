@@ -136,7 +136,7 @@ func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
 				if !connect {
 					dial = func(context.Context) (srt.Conn, error) { <-release; return nil, errors.New("lookup timeout") }
 				}
-				m := NewManagerWith(func(ctx context.Context, _ *types.Stream) (proc.Process, error) { return startFakeEncoder(ctx), nil })
+				m := NewManagerWith(fakeStart(longRunning))
 				events := recordStreamEvents(m)
 				cfg := validStream()
 				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)

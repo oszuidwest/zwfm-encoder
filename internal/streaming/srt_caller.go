@@ -77,10 +77,7 @@ func startSRTCaller(
 		return nil, err
 	}
 	failed, fail := context.WithCancelCause(ctx)
-	c := &srtCaller{
-		Process: enc, ctx: ctx, cancel: cancel, failed: failed, fail: fail,
-		connected: make(chan struct{}), done: make(chan struct{}),
-	}
+	c := &srtCaller{Process: enc, ctx: ctx, cancel: cancel, failed: failed, fail: fail, connected: make(chan struct{}), done: make(chan struct{})}
 	endpoint := stream.Endpoint()
 	sinks := make(chan io.Writer, 1)
 	c.dialing.Go(func() { c.connect(endpoint, dial, sinks) })
