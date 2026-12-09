@@ -368,6 +368,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	m.mu.Unlock()
 
 	go m.runWriter(stream.ID, s)
+	go m.awaitStable(stream.ID, s, result)
 
 	m.emitEventWithMode(
 		stream.ID,
@@ -377,8 +378,6 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		"",
 		0,
 	)
-
-	go m.awaitStable(stream.ID, s, result)
 
 	return s, nil
 }
