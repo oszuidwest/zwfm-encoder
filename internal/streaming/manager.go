@@ -358,14 +358,14 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 
 	go m.runWriter(stream.ID, s)
 	// stream_stable waits for the stability window and the SRT connection; a run that ends unconnected gets none.
-	go func() {
-		time.Sleep(types.StableThreshold)
+	go func(id string) {
+		time.Sleep(time.Until(s.startTime.Add(types.StableThreshold)))
 		select {
 		case <-result.connected:
-			m.maybeEmitStable(stream.ID, s)
+			m.maybeEmitStable(id, s)
 		case <-result.done:
 		}
-	}()
+	}(stream.ID)
 
 	m.emitEventWithMode(
 		stream.ID,
