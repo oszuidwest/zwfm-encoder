@@ -239,11 +239,8 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			input := readyFixture()
 			tt.mutate(&input)
 			resp, status := buildReadyResponse(&input)
-			if status != http.StatusServiceUnavailable {
-				t.Fatalf("status = %d, want %d", status, http.StatusServiceUnavailable)
-			}
-			if c := readyComponent(t, &resp, tt.component); c.Severity == types.SeverityOK {
-				t.Fatalf("component %q = %+v, want not ok; response = %+v", tt.component, c, resp)
+			if c := readyComponent(t, &resp, tt.component); status != http.StatusServiceUnavailable || c.Severity == types.SeverityOK {
+				t.Fatalf("status=%d component=%+v, want 503 and not ok; response=%+v", status, c, resp)
 			}
 		})
 	}
