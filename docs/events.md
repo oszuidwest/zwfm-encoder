@@ -104,7 +104,7 @@ confirmed remote output.
 
 - **Severity:** `success`
 - **UI Label:** Connected
-- **Triggered:** When a caller stream's SRT dial has succeeded and the run is at least the stability threshold old (default: 10 seconds). A run that ends before it connects does not emit it. Local SRT listeners do not emit this event.
+- **Triggered:** When a caller stream's SRT dial has succeeded and the run is at least 10 seconds old. Local SRT listeners do not emit this event.
 
 ```json
 {

@@ -128,7 +128,10 @@ func TestMaybeEmitStableOnlyForSameRunningInstance(t *testing.T) {
 }
 
 func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
-	for _, connect := range []bool{true, false} {
+	for connect, want := range map[bool][]string{
+		true:  {"stream_started", "stream_stable"},
+		false: {"stream_started"},
+	} {
 		t.Run("connect="+strconv.FormatBool(connect), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
@@ -145,16 +148,11 @@ func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
 				}
 				defer m.Stop(cfg.ID)
 				time.Sleep(2 * types.StableThreshold)
-				synctest.Wait()
 				if m.Statuses()[cfg.ID].Stable || len(events.names()) != 1 {
 					t.Errorf("stable = true or events %v while the dial is held", events.names())
 				}
 				close(release)
 				synctest.Wait()
-				want := []string{"stream_started"}
-				if connect {
-					want = append(want, "stream_stable")
-				}
 				if stable := m.Statuses()[cfg.ID].Stable; stable != connect || !slices.Equal(events.names(), want) {
 					t.Fatalf("stable = %t, events %v after the dial returned; want %t, %v", stable, events.names(), connect, want)
 				}

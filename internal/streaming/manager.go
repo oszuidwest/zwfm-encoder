@@ -170,13 +170,11 @@ func (m *Manager) emitEventWithMode(
 // Pointer identity protects fast restarts that reuse the stream ID.
 func (m *Manager) maybeEmitStable(id string, started *Stream) {
 	m.mu.Lock()
-	cur, exists := m.streams[id]
-	stable := exists && cur == started && cur.state == types.ProcessRunning
+	stable := m.streams[id] == started && started.state == types.ProcessRunning
 	started.stable = stable
-	mode := started.mode
 	m.mu.Unlock()
 	if stable {
-		m.emitEventWithMode(id, mode, "stream_stable", "Stream connected and stable", "", 0)
+		m.emitEventWithMode(id, started.mode, "stream_stable", "Stream connected and stable", "", 0)
 	}
 }
 
@@ -357,7 +355,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	m.mu.Unlock()
 
 	go m.runWriter(stream.ID, s)
-	// stream_stable waits for the stability window and the SRT connection; a run that ends unconnected gets none.
+	// Start the wait before the stream_started callback, which can block.
 	go func(id string) {
 		time.Sleep(time.Until(s.startTime.Add(types.StableThreshold)))
 		select {
