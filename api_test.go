@@ -225,17 +225,13 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 		},
 		{
 			name: "recording unavailable without recorders", component: "recorders",
-			mutate: func(in *readyInputs) {
-				in.recordingAvailable, in.recorders = false, nil
-			},
+			mutate: func(in *readyInputs) { in.recordingAvailable, in.recorders = false, nil },
 		},
 		{
 			name:      "hourly recorder stopped",
 			component: "recorders",
 			mutate: func(in *readyInputs) {
-				status := in.recorderStatuses["recorder-1"]
-				status.State = types.ProcessStopped
-				in.recorderStatuses["recorder-1"] = status
+				in.recorderStatuses["recorder-1"] = types.ProcessStatus{State: types.ProcessStopped}
 			},
 		},
 	}

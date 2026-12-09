@@ -1152,9 +1152,8 @@ func alarm(active bool, severity types.Severity, message string) types.ReadyComp
 	return types.ReadyComponent{Severity: severity, Message: message}
 }
 
-// readyRecorders needs recording available (queued recordings upload even
-// without enabled recorders) and every enabled recorder running without an
-// error, or an on-demand one stopped between recordings.
+// readyRecorders requires the recording manager even with no enabled recorders
+// because it uploads queued recordings.
 func readyRecorders(
 	recordingAvailable bool,
 	recorders []types.Recorder,
