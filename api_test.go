@@ -154,9 +154,8 @@ func TestValidateRecorderLocalPath(t *testing.T) {
 func TestBuildReadyResponseFailures(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		component string
-		mutate    func(*readyInputs)
+		name, component string
+		mutate          func(*readyInputs)
 	}{
 		{
 			name: "overdue uploads", component: "uploads",
