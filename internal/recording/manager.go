@@ -43,7 +43,8 @@ type Manager struct {
 
 	cleanupStopCh chan struct{} // Stop signal for cleanup scheduler; created per run in Start, closed in Stop
 
-	storageProbeMu  sync.Mutex // Bounds non-cancellable filesystem probes across Stop/Start.
+	storageAlertMu  sync.Mutex // Orders snapshots, events and alert callbacks across runs.
+	probing         sync.Map   // One outstanding filesystem call per path, including across restarts.
 	storagePaths    []types.RecordingStorageStatus
 	onStorageChange func([]types.RecordingStorageStatus)
 	diskSpace       func(string) (uint64, uint64, error)

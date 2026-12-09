@@ -81,12 +81,12 @@ func TestStorageWarningsThresholdsDedupAndRecovery(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			calls := 0
-			m.diskSpace = func(string) (uint64, uint64, error) { calls++; return tt.available, tt.total, tt.err }
+			var calls atomic.Int32
+			m.diskSpace = func(string) (uint64, uint64, error) { calls.Add(1); return tt.available, tt.total, tt.err }
 			m.checkStorage(m.cleanupStopCh)
 			paths := m.StorageStatuses()
-			if calls != 2 || len(paths) != 2 || callbacks != tt.callbacks {
-				t.Fatalf("probe calls=%d paths=%+v callbacks=%d", calls, paths, callbacks)
+			if calls.Load() != 2 || len(paths) != 2 || callbacks != tt.callbacks {
+				t.Fatalf("probe calls=%d paths=%+v callbacks=%d", calls.Load(), paths, callbacks)
 			}
 			for _, p := range paths {
 				if p.Low != tt.low || (p.Error != "") != (tt.err != nil) || p.Path == "mutated by callback" || p.CheckedAt.IsZero() {
@@ -228,7 +228,7 @@ func testBlockedStorageProbe(t *testing.T) {
 	recorder.audioCh = make(chan []byte, 1)
 	captured := recorder.audioCh
 	recorder.recording.Store(true)
-	entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	entered, release := make(chan struct{}), make(chan struct{})
 	releaseProbe := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseProbe)
 	var probes atomic.Int32
@@ -236,7 +236,6 @@ func testBlockedStorageProbe(t *testing.T) {
 		if probes.Add(1) == 1 {
 			close(entered)
 			<-release
-			defer close(exited)
 		}
 		return 0, 10 << 30, nil
 	}
@@ -248,7 +247,6 @@ func testBlockedStorageProbe(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("probe did not start")
 	}
-	oldStop := m.cleanupStopCh
 	done := make(chan error, 1)
 	go func() {
 		m.WriteAudio([]byte{0, 0})
@@ -278,24 +276,14 @@ func testBlockedStorageProbe(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("capture was not delivered while the probe was blocked")
 	}
-	// Explicit new-run checks do not spawn or join another blocked OS probe.
-	m.checkStorage(m.cleanupStopCh)
-	if probes.Load() != 1 {
-		t.Fatalf("concurrent probes=%d", probes.Load())
+	// A new run reports the hanging path at once, without another OS probe.
+	synctest.Wait()
+	if paths := m.StorageStatuses(); probes.Load() != 1 || paths[0].Error != "storage does not answer" {
+		t.Fatalf("probes=%d paths=%+v", probes.Load(), paths)
 	}
-	synctest.Wait() // The new monitor has skipped the busy probe and is awaiting its ticker.
 	releaseProbe()
-	<-exited
-	// Wait for the old probe to pass its publication guard and release ownership.
-	func() {
-		m.storageProbeMu.Lock()
-		defer m.storageProbeMu.Unlock()
-	}()
-	if len(m.StorageStatuses()) != 0 {
-		t.Fatal("old run published a stale low-space result into new run")
-	}
-	m.checkStorage(oldStop)
-	if len(m.StorageStatuses()) != 0 {
+	synctest.Wait() // The probe has released its path.
+	if paths := m.StorageStatuses(); paths[0].Low {
 		t.Fatal("obsolete run published results")
 	}
 	m.checkStorage(m.cleanupStopCh)
@@ -306,6 +294,79 @@ func testBlockedStorageProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Close()
+}
+
+func TestHangingPathDoesNotHoldBackOtherPaths(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := storageTestManager(t, t.TempDir())
+		defer m.Close()
+		cfg := localOnDemandRecorder(t, "share")
+		if err := m.AddRecorder(cfg); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		defer close(release)
+		m.diskSpace = func(p string) (uint64, uint64, error) {
+			if p == cfg.LocalPath {
+				<-release
+			} else {
+				time.Sleep(time.Second) // Probed one after another, the check would take longer.
+			}
+			return 0, 20 << 30, nil
+		}
+		start := time.Now()
+		m.checkStorage(m.cleanupStopCh)
+		paths := m.StorageStatuses()
+		if time.Since(start) != storageProbeTimeout || len(paths) != 2 || paths[0].Path != m.spoolDir || !paths[0].Low || paths[1].Path != cfg.LocalPath || paths[1].Error != "storage does not answer" {
+			t.Fatalf("paths=%+v", paths)
+		}
+	})
+}
+
+func TestStorageAlertsKeepOrderAcrossRestart(t *testing.T) {
+	t.Parallel()
+	m, err := NewManager(t.TempDir(), 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := m.AddRecorder(localOnDemandRecorder(t, "r")); err != nil {
+		t.Fatal(err)
+	}
+	var healthy atomic.Bool
+	m.diskSpace = func(string) (uint64, uint64, error) {
+		if healthy.Load() {
+			return 10 << 30, 20 << 30, nil
+		}
+		return 0, 20 << 30, nil
+	}
+	held, release, alerts := make(chan struct{}), make(chan struct{}), make(chan bool, 2)
+	m.SetStorageChangeCallback(func(paths []types.RecordingStorageStatus) {
+		if paths[0].Low {
+			close(held)
+			<-release
+		}
+		alerts <- paths[0].Low
+	})
+	if err := m.Start(); err != nil {
+		t.Fatal(err)
+	}
+	<-held // The old run delivers its low alert late.
+	healthy.Store(true)
+	if err := errors.Join(m.Stop(), m.Start()); err != nil {
+		t.Fatal(err)
+	}
+	if m.storageAlertMu.TryLock() {
+		t.Fatal("the new run can alert while the old run's alert is pending")
+	}
+	close(release)
+	if first, second := <-alerts, <-alerts; !first || second {
+		t.Fatalf("alerts low=%v then low=%v, want the recovery last", first, second)
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRemovedLowPathClosesIncident(t *testing.T) {
