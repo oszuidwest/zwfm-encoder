@@ -216,7 +216,7 @@ Both endpoints are public (no login) and return JSON.
 | `streams` | Every enabled stream up: a push stream stable, a listener stream encoding (clients are not needed) |
 | `silence` | No silence alarm |
 | `channel_imbalance` | No imbalance alarm |
-| `recorders` | Recording available (the spool opened at startup), and every enabled recorder running without an error, or on-demand and stopped between recordings |
+| `recorders` | Recording spool opened at startup, and every enabled recorder running without an error, or on-demand and stopped between recordings |
 | `uploads` | No upload waiting longer than two hours, no failed or lost recording (a normal pending upload is fine) |
 | `recording_storage` | All required paths checked within the last 3 minutes, none low or unavailable |
 

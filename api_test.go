@@ -204,9 +204,7 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			name:      "stream not stable",
 			component: "streams",
 			mutate: func(in *readyInputs) {
-				status := in.streamStatuses["stream-1"]
-				status.Stable = false
-				in.streamStatuses["stream-1"] = status
+				in.streamStatuses["stream-1"] = types.ProcessStatus{State: types.ProcessRunning}
 			},
 		},
 		{
