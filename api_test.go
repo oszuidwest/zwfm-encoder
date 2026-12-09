@@ -187,47 +187,33 @@ func TestBuildReadyResponseFailures(t *testing.T) {
 			mutate: func(in *readyInputs) { in.recordingStorage = nil },
 		},
 		{
-			name:      "encoder stopped",
-			component: "process",
-			mutate: func(in *readyInputs) {
-				in.encoderStatus.State = types.StateStopped
-			},
+			name: "encoder stopped", component: "process",
+			mutate: func(in *readyInputs) { in.encoderStatus.State = types.StateStopped },
 		},
 		{
-			name:      "input without recent confirmed audio",
-			component: "input",
-			mutate: func(in *readyInputs) {
-				in.encoderStatus.Input = types.InputLost
-			},
+			name: "input without recent confirmed audio", component: "input",
+			mutate: func(in *readyInputs) { in.encoderStatus.Input = types.InputLost },
 		},
 		{
-			name:      "stream not stable",
-			component: "streams",
+			name: "stream not stable", component: "streams",
 			mutate: func(in *readyInputs) {
 				in.streamStatuses["stream-1"] = types.ProcessStatus{State: types.ProcessRunning}
 			},
 		},
 		{
-			name:      "active silence",
-			component: "silence",
-			mutate: func(in *readyInputs) {
-				in.audioLevels.SilenceLevel = audio.SilenceLevelActive
-			},
+			name: "active silence", component: "silence",
+			mutate: func(in *readyInputs) { in.audioLevels.SilenceLevel = audio.SilenceLevelActive },
 		},
 		{
-			name:      "active channel imbalance",
-			component: "channel_imbalance",
-			mutate: func(in *readyInputs) {
-				in.audioLevels.ChannelImbalanceLevel = audio.ImbalanceLevelActive
-			},
+			name: "active channel imbalance", component: "channel_imbalance",
+			mutate: func(in *readyInputs) { in.audioLevels.ChannelImbalanceLevel = audio.ImbalanceLevelActive },
 		},
 		{
 			name: "recording unavailable without recorders", component: "recorders",
 			mutate: func(in *readyInputs) { in.recordingAvailable, in.recorders = false, nil },
 		},
 		{
-			name:      "hourly recorder stopped",
-			component: "recorders",
+			name: "hourly recorder stopped", component: "recorders",
 			mutate: func(in *readyInputs) {
 				in.recorderStatuses["recorder-1"] = types.ProcessStatus{State: types.ProcessStopped}
 			},
