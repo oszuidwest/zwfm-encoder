@@ -114,7 +114,7 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 	if err := recorder.outbox.update(&tk); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := openOutbox(recorder.spoolDir, func(*ticket) {})
+	restarted, err := openRecovered(recorder.spoolDir, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}

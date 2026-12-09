@@ -377,7 +377,7 @@ func TestCloseAbortsMultipartUpload(t *testing.T) {
 	if len(store.multipart) != 0 || len(store.objects) != 0 {
 		t.Errorf("after Close: %d multipart uploads left open, %d objects", len(store.multipart), len(store.objects))
 	}
-	restarted, err := openOutbox(m.spoolDir, func(*ticket) {})
+	restarted, err := openRecovered(m.spoolDir, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,6 +402,7 @@ func TestRecoveredUploadKeepsAgeAndBackoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
+	waitRecovered(m.outbox)
 	if _, due, wait := m.outbox.nextDue(tk.NextAttempt.Add(-time.Minute)); due || wait != time.Minute {
 		t.Fatalf("recovered upload due = %t, wait = %v; want false, 1m", due, wait)
 	}

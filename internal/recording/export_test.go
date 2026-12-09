@@ -97,8 +97,19 @@ func capturedTimers() []manualTimer {
 	return slices.Clone(manualTimers.armed)
 }
 
-// RetryUploadsNow makes every waiting upload due now, as if its backoff ended.
-func RetryUploadsNow(m *Manager) { m.outbox.retryAllNow() }
+// RetryUploadsNow waits for crash recovery, then makes every waiting upload
+// due now, as if its backoff ended.
+func RetryUploadsNow(m *Manager) {
+	waitRecovered(m.outbox)
+	m.outbox.retryAllNow()
+}
+
+// waitRecovered waits until crash recovery has checked every loaded ticket.
+func waitRecovered(o *outbox) {
+	for slices.ContainsFunc(o.snapshot(), func(t ticket) bool { return t.recovering }) {
+		time.Sleep(time.Millisecond)
+	}
+}
 
 // SetUploadClock replaces the clock the uploader judges backoff and overdue
 // uploads by.
@@ -226,7 +237,7 @@ func newTestRecorder(t testing.TB, cfg GenericRecorderConfig) *GenericRecorder {
 		cfg.SpoolDir = t.TempDir()
 	}
 	if cfg.Outbox == nil {
-		ob, err := openOutbox(cfg.SpoolDir, func(*ticket) {})
+		ob, err := openRecovered(cfg.SpoolDir, func(*ticket) {})
 		if err != nil {
 			t.Fatal(err)
 		}

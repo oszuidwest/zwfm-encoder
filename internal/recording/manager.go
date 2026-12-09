@@ -173,6 +173,10 @@ func (m *Manager) UploadBacklog() UploadBacklog {
 			if t.State == ticketReady && now.Sub(t.ReadyAt) >= uploadOverdueAfter {
 				b.Overdue++
 			}
+		case ticketRecording:
+			if t.recovering && t.Dest != "" { // Waits for its check, then for its upload.
+				b.Pending++
+			}
 		case ticketFailed:
 			b.Failed++
 		case ticketLost:

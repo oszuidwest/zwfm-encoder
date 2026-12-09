@@ -59,6 +59,7 @@ type ticket struct {
 	Attempts          int         `json:"attempts,omitempty"`
 	NextAttempt       time.Time   `json:"next_attempt,omitzero"`
 	LastError         string      `json:"last_error,omitempty"`
+	recovering        bool        // Loaded and not checked by crash recovery yet: never delivered.
 }
 
 func (s ticketState) valid() bool {
@@ -96,7 +97,8 @@ const ticketSuffix = ".json"
 
 func (o *outbox) destinationDir() string { return filepath.Join(o.dir, "destinations") }
 
-// openOutbox loads the outbox in spoolDir and applies crash recovery.
+// openOutbox loads the outbox in spoolDir and starts crash recovery, which can
+// hang on a recording share: only the tickets it has not checked yet wait.
 func openOutbox(spoolDir string, logInterrupted func(t *ticket)) (*outbox, error) {
 	o := &outbox{
 		dir:     filepath.Join(spoolDir, "outbox"),
@@ -116,19 +118,22 @@ func openOutbox(spoolDir string, logInterrupted func(t *ticket)) (*outbox, error
 	}
 	referenced := make(map[string]bool)
 	for i := range loaded {
-		t := &loaded[i]
-		if !o.recover(t, logInterrupted) {
-			continue
-		}
-		o.tickets[t.ID] = *t
-		if t.Dest != "" {
-			referenced[t.Dest] = true
-		}
+		loaded[i].recovering = true
+		o.publish(&loaded[i])
+		referenced[loaded[i].Dest] = true
 	}
 	if o.unreadable == 0 {
 		// An unreadable ticket may need any destination: keep them all.
 		o.removeUnreferencedDestinations(referenced)
 	}
+	go func() {
+		for i := range loaded {
+			if t := &loaded[i]; o.recover(t, logInterrupted) {
+				t.recovering = false
+				o.publish(t)
+			}
+		}
+	}()
 	return o, nil
 }
 
@@ -223,11 +228,7 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	if t.State == ticketReady {
 		return true // The uploader verifies a missing file against S3.
 	}
-	return o.recoverInterrupted(t, logInterrupted)
-}
-
-// recoverInterrupted checks an interrupted or previously lost recording.
-func (o *outbox) recoverInterrupted(t *ticket, logInterrupted func(*ticket)) bool {
+	// An interrupted or previously lost recording.
 	info, err := os.Lstat(t.Path)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && t.Dest != "":
@@ -278,7 +279,7 @@ func (o *outbox) persistRecovered(t *ticket, state ticketState, reason string) {
 // dropRecovered removes a ticket during recovery and reports whether it went;
 // one that cannot be removed is kept for the next start.
 func (o *outbox) dropRecovered(t *ticket) bool {
-	if err := o.removeFiles(t); err != nil {
+	if err := o.remove(t); err != nil {
 		slog.Warn("cannot remove recovered ticket", "id", t.ID, "error", err)
 		return false
 	}
@@ -319,16 +320,6 @@ func (o *outbox) fail(t *ticket, cause error) {
 
 // remove deletes a ticket the caller owns, all its generations included.
 func (o *outbox) remove(t *ticket) error {
-	if err := o.removeFiles(t); err != nil {
-		return err
-	}
-	o.mu.Lock()
-	delete(o.tickets, t.ID)
-	o.mu.Unlock()
-	return nil
-}
-
-func (o *outbox) removeFiles(t *ticket) error {
 	// Older generations go first and the newest last, so a failed removal
 	// leaves the newest state in place instead of an older one that a restart
 	// would bring back.
@@ -371,6 +362,9 @@ func (o *outbox) removeFiles(t *ticket) error {
 	if err := os.Remove(t.Path + failedMarkerSuffix); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- The marker of a recorder-reserved output.
 		slog.Warn("cannot remove failed-recording marker", "path", t.Path, "error", err)
 	}
+	o.mu.Lock()
+	delete(o.tickets, t.ID)
+	o.mu.Unlock()
 	return nil
 }
 
@@ -461,7 +455,7 @@ func (o *outbox) nextDue(now time.Time) (t ticket, due bool, wait time.Duration)
 	wait = time.Hour
 	for id := range o.tickets {
 		c := o.tickets[id]
-		if c.State != ticketReady && c.State != ticketDelivered {
+		if c.recovering || c.State != ticketReady && c.State != ticketDelivered {
 			continue
 		}
 		if !c.NextAttempt.After(now) {

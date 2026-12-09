@@ -9,8 +9,18 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+// openRecovered opens the outbox in spool and waits for its crash recovery.
+func openRecovered(spool string, logInterrupted func(*ticket)) (*outbox, error) {
+	ob, err := openOutbox(spool, logInterrupted)
+	if err == nil {
+		waitRecovered(ob)
+	}
+	return ob, err
+}
 
 // ticketFor returns the ticket that owns path.
 func ticketFor(ob *outbox, path string) (ticket, bool) {
@@ -41,7 +51,7 @@ func assertRecordingQuarantined(t *testing.T, r *GenericRecorder, file string) {
 	if tk, ok := ticketFor(r.outbox, file); !ok || tk.State != ticketFailed {
 		t.Fatalf("recording %s is not quarantined: %+v, %t", file, tk, ok)
 	}
-	reloaded, err := openOutbox(r.spoolDir, func(*ticket) {})
+	reloaded, err := openRecovered(r.spoolDir, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +77,7 @@ func deliverDue(t *testing.T, r *GenericRecorder) {
 func TestOutboxLoadsNewestValidGeneration(t *testing.T) {
 	t.Parallel()
 	spool := t.TempDir()
-	ob, err := openOutbox(spool, func(*ticket) {})
+	ob, err := openRecovered(spool, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +101,7 @@ func TestOutboxLoadsNewestValidGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reloaded, err := openOutbox(spool, func(*ticket) {})
+	reloaded, err := openRecovered(spool, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +116,7 @@ func TestOutboxLoadsNewestValidGeneration(t *testing.T) {
 	if err := reloaded.remove(&got); err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := openOutbox(spool, func(*ticket) {}); len(again.snapshot()) != 0 {
+	if again, _ := openRecovered(spool, func(*ticket) {}); len(again.snapshot()) != 0 {
 		t.Fatal("a removed ticket came back")
 	}
 }
@@ -114,7 +124,7 @@ func TestOutboxLoadsNewestValidGeneration(t *testing.T) {
 // Generation files left ahead of a ticket must not swallow an update.
 func TestOutboxUpdateSkipsTakenGenerations(t *testing.T) {
 	t.Parallel()
-	ob, err := openOutbox(t.TempDir(), func(*ticket) {})
+	ob, err := openRecovered(t.TempDir(), func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +176,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			spool := t.TempDir()
-			ob, err := openOutbox(spool, func(*ticket) {})
+			ob, err := openRecovered(spool, func(*ticket) {})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,7 +203,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 			}
 
 			interrupted := 0
-			reloaded, err := openOutbox(spool, func(*ticket) { interrupted++ })
+			reloaded, err := openRecovered(spool, func(*ticket) { interrupted++ })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -215,7 +225,7 @@ func ptr(s string) *string { return &s }
 // durable; until then the next start tries again.
 func TestRecoveryKeepsRecordingWhoseAudioCannotBeSynced(t *testing.T) {
 	spool := t.TempDir()
-	ob, err := openOutbox(spool, func(*ticket) {})
+	ob, err := openRecovered(spool, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,17 +244,115 @@ func TestRecoveryKeepsRecordingWhoseAudioCannotBeSynced(t *testing.T) {
 		}
 		return original(f)
 	}
-	reloaded, err := openOutbox(spool, func(*ticket) {})
+	reloaded, err := openRecovered(spool, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertTicketState(t, reloaded, tk.Path, ticketRecording)
 }
 
+// A start does not wait for crash recovery, which can hang on a recording
+// share. The recording waits for its check, counted as pending, while new
+// recordings are delivered.
+func TestStartDoesNotWaitForRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		spool := t.TempDir()
+		ob, err := openRecovered(spool, func(*ticket) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		interrupted := ticket{Path: filepath.Join(spool, "rec.mp3"), Dest: "d"}
+		local := ticket{Path: filepath.Join(spool, "local.mp3")} // Not an upload.
+		for _, tk := range []*ticket{&interrupted, &local} {
+			if err := os.WriteFile(tk.Path, []byte("partial"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := ob.newTicket(tk); err != nil {
+				t.Fatal(err)
+			}
+		}
+		release := make(chan struct{})
+		original := fsync
+		t.Cleanup(func() { fsync = original })
+		fsync = func(f *os.File) error {
+			if f.Name() == interrupted.Path || f.Name() == local.Path {
+				<-release
+			}
+			return original(f)
+		}
+
+		m, err := NewManager(spool, 60, nil) // Deadlocks if it waits for recovery.
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.StartUploads()
+		defer m.Close()
+		// Without credentials, any upload attempt counts as one.
+		fresh := ticket{Path: filepath.Join(spool, "fresh.mp3"), Dest: "d"}
+		if err := m.outbox.newTicket(&fresh); err != nil {
+			t.Fatal(err)
+		}
+		fresh.State = ticketReady
+		if err := m.outbox.update(&fresh); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if !m.outbox.hasPath(interrupted.Path) || m.UploadBacklog().Pending != 2 {
+			t.Fatalf("during recovery: path kept %t, backlog %+v; want kept, 2 pending", m.outbox.hasPath(interrupted.Path), m.UploadBacklog())
+		}
+		if tk, _ := ticketFor(m.outbox, fresh.Path); tk.Attempts == 0 {
+			t.Fatal("a new recording waited for the recovery of another")
+		}
+		close(release)
+		synctest.Wait()
+		if tk, _ := ticketFor(m.outbox, interrupted.Path); tk.State != ticketReady || tk.Attempts == 0 {
+			t.Fatalf("after recovery: %+v; want ready and an upload attempt", tk)
+		}
+	})
+}
+
+// A loaded ticket is never delivered before its own check: a failure marker
+// may turn it into a failed recording.
+func TestUncheckedTicketIsNotDue(t *testing.T) {
+	ob, err := openRecovered(t.TempDir(), func(*ticket) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := ticket{Path: "ready.mp3", Dest: "d"}
+	if err := ob.newTicket(&tk); err != nil {
+		t.Fatal(err)
+	}
+	tk.State, tk.recovering = ticketReady, true
+	if err := ob.update(&tk); err != nil {
+		t.Fatal(err)
+	}
+	if _, due, _ := ob.nextDue(time.Now()); due {
+		t.Fatal("a ticket was due before its recovery")
+	}
+}
+
+// Two tickets can name one path after a failed ticket write: removing one
+// keeps the path reserved for the other, also while that one is not checked.
+func TestPathStaysReservedForRemainingTicket(t *testing.T) {
+	ob, err := openRecovered(t.TempDir(), func(*ticket) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivered, unchecked := ticket{Path: "rec.mp3", Dest: "d"}, ticket{Path: "rec.mp3", Dest: "d", recovering: true}
+	for _, tk := range []*ticket{&unchecked, &delivered} {
+		if err := ob.newTicket(tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ob.remove(&delivered); err != nil || !ob.hasPath("rec.mp3") {
+		t.Fatalf("remove = %v, path reserved %t; want the path kept", err, ob.hasPath("rec.mp3"))
+	}
+}
+
 // I3: removing a ticket takes its newest generation last, after a barrier, so
 // a failure or power cut never brings back an older state.
 func TestTicketRemovalKeepsNewestGenerationUntilBarrier(t *testing.T) {
-	ob, err := openOutbox(t.TempDir(), func(*ticket) {})
+	ob, err := openRecovered(t.TempDir(), func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +363,7 @@ func TestTicketRemovalKeepsNewestGenerationUntilBarrier(t *testing.T) {
 	original := syncDir
 	t.Cleanup(func() { syncDir = original })
 	syncDir = func(string) error { return errors.New("sync failed") }
-	if err := ob.removeFiles(&tk); err == nil {
+	if err := ob.remove(&tk); err == nil {
 		t.Fatal("a failed barrier was ignored")
 	}
 	if _, err := os.Stat(filepath.Join(ob.dir, tk.ID+"."+strconv.FormatUint(tk.Seq, 10)+ticketSuffix)); err != nil {
@@ -279,7 +387,7 @@ func TestOutboxKeepsTicketItCannotRead(t *testing.T) {
 	}
 	spool, cfg := t.TempDir(), localOnDemandRecorder(t, "Studio")
 	cfg.RetentionDays = 1
-	ob, err := openOutbox(spool, func(*ticket) {})
+	ob, err := openRecovered(spool, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +403,7 @@ func TestOutboxKeepsTicketItCannotRead(t *testing.T) {
 	if err := os.Chmod(name, 0); err != nil {
 		t.Fatal(err)
 	}
-	reloaded, err := openOutbox(spool, func(*ticket) {})
+	reloaded, err := openRecovered(spool, func(*ticket) {})
 	if err != nil {
 		t.Fatal(err)
 	}
