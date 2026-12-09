@@ -47,8 +47,8 @@ jobs:
 
         On Raspberry Pi 4/5 with HiFiBerry card:
         ```bash
-        BASE=https://raw.githubusercontent.com/oszuidwest/zwfm-encoder/main
-        curl -fsSL "$BASE/deploy/install.sh" | sudo /bin/bash
+        sudo su
+        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/oszuidwest/zwfm-encoder/main/deploy/install.sh)"
         ```
 
         Binary downloads are available below as release assets.
