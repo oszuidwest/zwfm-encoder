@@ -42,8 +42,7 @@ On macOS the recording spool is `~/Library/Application Support/encoder/recording
 3. Run the installer as root:
 
 ```bash
-sudo su
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/oszuidwest/zwfm-encoder/main/deploy/install.sh)"
+curl -fsSLO https://raw.githubusercontent.com/oszuidwest/zwfm-encoder/main/deploy/install.sh && sudo bash install.sh
 ```
 
 The installer asks for the station name, admin username (default `admin`) and password, web port (default 8080) and whether to allow access from the LAN. The web interface is then available at `http://<raspberry-pi-ip>:8080`. See [Admin security](#admin-security) before connecting the device to a shared network.
