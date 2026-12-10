@@ -104,7 +104,7 @@ confirmed remote output.
 
 - **Severity:** `success`
 - **UI Label:** Connected
-- **Triggered:** When a caller stream has been running successfully for the stability threshold (default: 10 seconds). Local SRT listeners do not emit this event.
+- **Triggered:** When a caller stream's SRT dial has succeeded and the run is at least 10 seconds old. Local SRT listeners do not emit this event.
 
 ```json
 {
@@ -857,7 +857,7 @@ severity `info`, without a duration chip or an audio dump.
 | Event Type | Category | Severity | Reason | UI Label | Trigger |
 |------------|----------|----------|--------|----------|---------|
 | `stream_started` | stream | info | lifecycle | Started | Stream begins connecting or listener fan-out starts |
-| `stream_stable` | stream | success | recovery | Connected | Caller stream stable for 10s |
+| `stream_stable` | stream | success | recovery | Connected | Caller stream connected, run at least 10s old |
 | `stream_error` | stream | error | problem | Error | Stream encounters error |
 | `stream_retry` | stream | warning | problem | Retry | Caller stream or listener encoder retrying after failure |
 | `stream_stopped` | stream | info | lifecycle | Stopped | Stream stopped, updated, or deleted |
