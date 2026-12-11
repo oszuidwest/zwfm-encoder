@@ -253,13 +253,11 @@ func testBlockedStorageProbe(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("blocked probe blocked capture/status/stop/restart")
 	}
-	select {
-	case pcm := <-captured:
-		if len(pcm) != 2 {
-			t.Fatalf("unexpected captured PCM: %v", pcm)
-		}
-	case <-time.After(time.Second):
+	if len(captured) == 0 {
 		t.Fatal("capture was not delivered while the probe was blocked")
+	}
+	if pcm := <-captured; len(pcm) != 2 {
+		t.Fatalf("unexpected captured PCM: %v", pcm)
 	}
 	// A new run reports the hanging path at once, without another OS probe.
 	synctest.Wait()
