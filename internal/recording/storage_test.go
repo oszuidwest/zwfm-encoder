@@ -27,11 +27,7 @@ func storageTestManager(t *testing.T, spool string) *Manager {
 
 func TestStorageWarningsThresholdsDedupAndRecovery(t *testing.T) {
 	t.Parallel()
-	m := storageTestManager(t, t.TempDir())
-	cfg := localOnDemandRecorder(t, "local")
-	if err := m.AddRecorder(cfg); err != nil {
-		t.Fatal(err)
-	}
+	m, cfg, logPath := localStorageManager(t)
 	other := *cfg
 	other.ID, other.Name = "shared", "shared"
 	if err := m.AddRecorder(&other); err != nil {
@@ -42,13 +38,6 @@ func TestStorageWarningsThresholdsDedupAndRecovery(t *testing.T) {
 	if err := m.AddRecorder(&disabled); err != nil {
 		t.Fatal(err)
 	}
-	logPath := filepath.Join(t.TempDir(), "events.jsonl")
-	logger, err := eventlog.NewLogger(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = logger.Close() }()
-	m.eventLogger = logger
 	var callbacks int
 	m.SetStorageChangeCallback(func(paths []types.RecordingStorageStatus) {
 		callbacks++
