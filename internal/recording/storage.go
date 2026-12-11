@@ -104,15 +104,15 @@ func (m *Manager) probeStorage(ordered []string) []types.RecordingStorageStatus 
 		err              error
 	}
 	unavailable := reading{err: errors.New("storage does not answer")}
-	probes := make(map[string]chan reading, len(ordered))
-	for _, path := range ordered {
+	answers := make([]chan reading, len(ordered))
+	for i, path := range ordered {
+		answer := make(chan reading, 1)
+		answers[i] = answer
 		if _, busy := m.probing.LoadOrStore(path, struct{}{}); busy {
+			answer <- unavailable
 			continue
 		}
-		answer := make(chan reading, 1)
-		probes[path] = answer
-		// Exactly one side delivers the result. A timed-out syscall keeps its path
-		// until it returns, so future checks report it without starting another.
+		// Exactly one side delivers the result.
 		timeout := time.AfterFunc(storageProbeTimeout, func() { answer <- unavailable })
 		go func() {
 			available, total, err := m.diskSpace(path)
@@ -123,11 +123,8 @@ func (m *Manager) probeStorage(ordered []string) []types.RecordingStorageStatus 
 		}()
 	}
 	observations := make([]types.RecordingStorageStatus, 0, len(ordered))
-	for _, path := range ordered {
-		r := unavailable
-		if answer := probes[path]; answer != nil {
-			r = <-answer
-		}
+	for i, path := range ordered {
+		r := <-answers[i]
 		available, total, err := r.available, r.total, r.err
 		threshold := max(1<<30, total/20)
 		status := types.RecordingStorageStatus{

@@ -708,10 +708,9 @@ Recorder events track the lifecycle of audio recording, file uploads, and cleanu
 Recording storage warnings have category `recorder`, severity `warning`, reason `problem`;
 recovery has severity `success`, reason `recovery`. Incidents are grouped by path, independently
 of recorder names and upload incidents. Checks run on manager start and every minute, outside
-capture/status locks. Warnings fire below 1 GiB or 5% available, or when a probe fails or
-does not answer within 10 seconds, such as on a hung share; a path whose earlier probe is still
-in flight is reported at once, and the other paths are still checked.
-Only transitions produce alerts. A path that switches between low and unavailable logs another
+capture/status locks. All paths are checked at once. Warnings fire below 1 GiB or 5% available,
+or when a probe fails or takes over 10 seconds; a path whose earlier probe still hangs is
+reported unavailable without a new probe. Only transitions produce alerts. A path that switches between low and unavailable logs another
 `recording_storage_low` in the same incident and notifies email and webhook again, since freeing
 space and fixing a mount are different jobs; Zabbix keeps its open problem. A low or unavailable path recovers only once it has the threshold plus
 max(1 GiB, 2.5%) available, also across a restart; on volumes under 3 GiB the margin is capped at
