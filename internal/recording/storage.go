@@ -14,8 +14,7 @@ import (
 
 const (
 	storageCheckInterval = time.Minute
-	// storageProbeTimeout is how long a check waits for a path's disk space.
-	storageProbeTimeout = 10 * time.Second
+	storageProbeTimeout  = 10 * time.Second
 )
 
 // SetStorageChangeCallback installs an alert handler before Start. The handler

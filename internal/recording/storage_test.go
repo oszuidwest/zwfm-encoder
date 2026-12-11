@@ -299,17 +299,11 @@ func testBlockedStorageProbe(t *testing.T) {
 func TestHangingPathDoesNotHoldBackOtherPaths(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		m := storageTestManager(t, t.TempDir())
+		m, cfg, _ := localStorageManager(t)
 		defer m.Close()
-		cfg := localOnDemandRecorder(t, "share")
-		if err := m.AddRecorder(cfg); err != nil {
-			t.Fatal(err)
-		}
-		release := make(chan struct{})
-		defer close(release)
 		m.diskSpace = func(p string) (uint64, uint64, error) {
 			if p == cfg.LocalPath {
-				<-release
+				<-t.Context().Done()
 			} else {
 				time.Sleep(time.Second) // Probed one after another, the check would take longer.
 			}
@@ -334,12 +328,9 @@ func TestStorageAlertsKeepOrderAcrossRestart(t *testing.T) {
 	if err := m.AddRecorder(localOnDemandRecorder(t, "r")); err != nil {
 		t.Fatal(err)
 	}
-	var healthy atomic.Bool
+	var available atomic.Uint64
 	m.diskSpace = func(string) (uint64, uint64, error) {
-		if healthy.Load() {
-			return 10 << 30, 20 << 30, nil
-		}
-		return 0, 20 << 30, nil
+		return available.Load(), 20 << 30, nil
 	}
 	held, release, alerts := make(chan struct{}), make(chan struct{}), make(chan bool, 2)
 	m.SetStorageChangeCallback(func(paths []types.RecordingStorageStatus) {
@@ -353,7 +344,7 @@ func TestStorageAlertsKeepOrderAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-held // The old run delivers its low alert late.
-	healthy.Store(true)
+	available.Store(10 << 30)
 	if err := errors.Join(m.Stop(), m.Start()); err != nil {
 		t.Fatal(err)
 	}
