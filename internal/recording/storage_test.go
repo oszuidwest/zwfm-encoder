@@ -1,9 +1,9 @@
 package recording
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -228,23 +228,20 @@ func testBlockedStorageProbe(t *testing.T) {
 	recorder.audioCh = make(chan []byte, 1)
 	captured := recorder.audioCh
 	recorder.recording.Store(true)
-	entered, release := make(chan struct{}), make(chan struct{})
-	releaseProbe := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(releaseProbe)
+	ctx, releaseProbe := context.WithCancel(t.Context())
+	defer releaseProbe()
 	var probes atomic.Int32
 	m.diskSpace = func(string) (uint64, uint64, error) {
 		if probes.Add(1) == 1 {
-			close(entered)
-			<-release
+			<-ctx.Done()
 		}
 		return 0, 10 << 30, nil
 	}
 	if err := m.Start(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-entered:
-	case <-time.After(time.Second):
+	synctest.Wait()
+	if probes.Load() != 1 {
 		t.Fatal("probe did not start")
 	}
 	done := make(chan error, 1)
@@ -265,7 +262,6 @@ func testBlockedStorageProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(time.Second):
-		releaseProbe()
 		t.Fatal("blocked probe blocked capture/status/stop/restart")
 	}
 	select {
@@ -302,10 +298,9 @@ func TestHangingPathDoesNotHoldBackOtherPaths(t *testing.T) {
 		m, cfg, _ := localStorageManager(t)
 		defer m.Close()
 		m.diskSpace = func(p string) (uint64, uint64, error) {
+			time.Sleep(time.Second) // Serial probes would take 11 seconds.
 			if p == cfg.LocalPath {
 				<-t.Context().Done()
-			} else {
-				time.Sleep(time.Second) // Probed one after another, the check would take longer.
 			}
 			return 0, 20 << 30, nil
 		}
