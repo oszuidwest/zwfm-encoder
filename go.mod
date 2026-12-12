@@ -1,6 +1,6 @@
 module github.com/oszuidwest/zwfm-encoder
 
-go 1.27.4
+go 1.27.5
 
 require (
 	fyne.io/systray v1.12.2
@@ -12,7 +12,7 @@ require (
 	github.com/datarhei/gosrt v0.13.0
 	github.com/oszuidwest/zw-graphmail v0.0.3
 	golang.org/x/mod v0.43.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 )
 
