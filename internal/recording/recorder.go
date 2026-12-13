@@ -107,11 +107,6 @@ func (r *GenericRecorder) loop() {
 			f()
 			r.publishStatus()
 		case <-r.quit:
-			// close gave up waiting: release other waiters of the stop too,
-			// while the helpers finish on their own.
-			if r.run.state == types.ProcessStopping {
-				close(r.run.stopped)
-			}
 			return
 		}
 	}
