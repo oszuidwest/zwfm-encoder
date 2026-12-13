@@ -5,7 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -62,14 +65,14 @@ func TestStreamAndRecorderMutationsRollBackAfterSaveFailure(t *testing.T) {
 				err = cfg.AddStream(&types.Stream{Host: "new-host", Port: 9010, Codec: types.CodecMP3})
 			case "update stream":
 				stream.Host = "new-host"
-				err = cfg.UpdateStream(&stream)
+				err = cfg.UpdateStream(&stream, false)
 			case "remove stream":
 				err = cfg.RemoveStream(stream.ID)
 			case "add recorder":
 				err = cfg.AddRecorder(newNamedRecorder(t, "Three"))
 			case "update recorder":
 				recorder.Name = "Changed"
-				err = cfg.UpdateRecorder(&recorder)
+				err = cfg.UpdateRecorder(&recorder, false)
 			case "remove recorder":
 				err = cfg.RemoveRecorder(recorder.ID)
 			}
@@ -105,7 +108,102 @@ func TestFailedSettingsSavesKeepMemoryUnchanged(t *testing.T) {
 	if errs := update.Validate(); len(errs) > 0 {
 		t.Fatalf("invalid test settings: %v", errs)
 	}
-	if err := cfg.ApplySettings(update); err == nil || !reflect.DeepEqual(cfg.Snapshot(), settings) {
+	if _, err := cfg.ApplySettings(update, true); err == nil || !reflect.DeepEqual(cfg.Snapshot(), settings) {
 		t.Fatalf("ApplySettings = %v; want failure keeping the previous configuration", err)
+	}
+}
+
+// holdDirSync makes the next save wait in its directory sync until release.
+// Tests that use it must not run in parallel: the sync hook is package-wide.
+func holdDirSync(t *testing.T) (syncing <-chan struct{}, release func()) {
+	t.Helper()
+	started, released := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	syncConfigDir = func(string) error {
+		once.Do(func() { close(started); <-released })
+		return nil
+	}
+	release = sync.OnceFunc(func() { close(released) })
+	t.Cleanup(func() {
+		release()
+		syncConfigDir = syncDirPath
+	})
+	return started, release
+}
+
+func TestReadersDoNotWaitForStorage(t *testing.T) {
+	cfg, _ := newLoadedConfig(t)
+	before := cfg.DetectorSettings()
+	syncing, release := holdDirSync(t)
+
+	update := minimalValidUpdate()
+	update.SilenceThreshold = before.SilenceThreshold - 10
+	beforeInput := cfg.AudioInput()
+	update.AudioInput = beforeInput + "-changed"
+	saved := make(chan error, 1)
+	go func() {
+		_, err := cfg.ApplySettings(update, true)
+		saved <- err
+	}()
+	select {
+	case <-syncing:
+	case err := <-saved:
+		t.Fatalf("ApplySettings() = %v before the directory sync", err)
+	}
+
+	type reading struct {
+		detector             DetectorSettingsSnapshot
+		snapshotInput, input string
+	}
+	read := make(chan reading, 1)
+	go func() {
+		read <- reading{cfg.DetectorSettings(), cfg.Snapshot().AudioInput, cfg.AudioInput()}
+	}()
+	select {
+	case got := <-read:
+		if got.detector != before || got.snapshotInput != beforeInput || got.input != beforeInput {
+			t.Errorf("readers during save = %+v, want the committed %+v and input %q", got, before, beforeInput)
+		}
+	case <-time.After(time.Second):
+		t.Error("config readers waited for storage to confirm a save")
+	}
+	release()
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.DetectorSettings().SilenceThreshold; got != update.SilenceThreshold {
+		t.Fatalf("SilenceThreshold after save = %v, want %v", got, update.SilenceThreshold)
+	}
+	if snap, input := cfg.Snapshot().AudioInput, cfg.AudioInput(); snap != update.AudioInput || input != update.AudioInput {
+		t.Fatalf("audio input after save: Snapshot %q, AudioInput %q; want %q", snap, input, update.AudioInput)
+	}
+}
+
+func TestConcurrentChangesAreAllKept(t *testing.T) {
+	t.Parallel()
+	cfg, path := newLoadedConfig(t)
+	const streams = 8
+	var wg sync.WaitGroup
+	for i := range streams {
+		wg.Go(func() {
+			if err := cfg.AddStream(&types.Stream{Host: "localhost", Port: 9000 + i, Codec: types.CodecMP3}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	reloaded := New(path)
+	mustLoad(t, reloaded)
+	saved, live := reloaded.ConfiguredStreams(), cfg.ConfiguredStreams()
+	if !reflect.DeepEqual(saved, live) {
+		t.Fatalf("saved streams %+v differ from live streams %+v", saved, live)
+	}
+	if len(saved) != streams {
+		t.Fatalf("saved %d streams, want %d", len(saved), streams)
+	}
+	for i := range streams {
+		if !slices.ContainsFunc(saved, func(s types.Stream) bool { return s.Port == 9000+i }) {
+			t.Errorf("stream on port %d was lost", 9000+i)
+		}
 	}
 }

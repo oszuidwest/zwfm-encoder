@@ -42,8 +42,7 @@ On macOS the recording spool is `~/Library/Application Support/encoder/recording
 3. Run the installer as root:
 
 ```bash
-sudo su
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/oszuidwest/zwfm-encoder/main/deploy/install.sh)"
+d=$(mktemp -d) && curl -fsSL -o "$d/install.sh" https://raw.githubusercontent.com/oszuidwest/zwfm-encoder/main/deploy/install.sh && sudo bash "$d/install.sh"
 ```
 
 The installer asks for the station name, admin username (default `admin`) and password, web port (default 8080) and whether to allow access from the LAN. The web interface is then available at `http://<raspberry-pi-ip>:8080`. See [Admin security](#admin-security) before connecting the device to a shared network.
@@ -216,7 +215,7 @@ Both endpoints are public (no login) and return JSON.
 | `streams` | Every enabled stream up: a push stream stable, a listener stream encoding (clients are not needed) |
 | `silence` | No silence alarm |
 | `channel_imbalance` | No imbalance alarm |
-| `recorders` | Every enabled recorder running without an error, or on-demand and stopped between recordings |
+| `recorders` | Recording spool opened at startup, and every enabled recorder running without an error, or on-demand and stopped between recordings |
 | `uploads` | No upload waiting longer than two hours, no failed or lost recording (a normal pending upload is fine) |
 | `recording_storage` | All required paths checked within the last 3 minutes, none low or unavailable |
 

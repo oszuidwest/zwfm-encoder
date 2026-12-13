@@ -221,7 +221,7 @@ func TestStreamMutationRollsBackDuplicateListenerBind(t *testing.T) {
 			name:     "update",
 			existing: []types.Stream{listenerStream("listener-1", 9000), listenerStream("listener-2", 9001)},
 			mutate: func(cfg *Config) error {
-				return cfg.UpdateStream(&types.Stream{ID: "listener-2", Enabled: true, Mode: types.StreamModeListener, Host: types.DefaultListenerBindHost, Port: 9000, Codec: types.CodecMP3})
+				return cfg.UpdateStream(&types.Stream{ID: "listener-2", Enabled: true, Mode: types.StreamModeListener, Host: types.DefaultListenerBindHost, Port: 9000, Codec: types.CodecMP3}, false)
 			},
 		},
 	}
@@ -406,12 +406,12 @@ func TestApplySettingsValidatesInput(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	cfg := New(configPath)
 	before := cfg.Snapshot()
-	err := cfg.ApplySettings(&SettingsUpdate{
+	_, err := cfg.ApplySettings(&SettingsUpdate{
 		AudioInput:        "test-device",
 		SilenceThreshold:  0,
 		SilenceDurationMs: 15000,
 		SilenceRecoveryMs: 5000,
-	})
+	}, true)
 	if err == nil {
 		t.Fatal("ApplySettings() error = nil, want validation error")
 	}
@@ -557,7 +557,7 @@ func minimalValidUpdate() *SettingsUpdate {
 
 func TestApplySettingsPersists(t *testing.T) {
 	cfg, configPath := newLoadedConfig(t)
-	if err := cfg.ApplySettings(minimalValidUpdate()); err != nil {
+	if _, err := cfg.ApplySettings(minimalValidUpdate(), true); err != nil {
 		t.Fatalf("ApplySettings() error = %v", err)
 	}
 	reloaded := New(configPath)

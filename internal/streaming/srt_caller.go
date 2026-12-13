@@ -51,9 +51,10 @@ type srtCaller struct {
 	failed context.Context
 	fail   context.CancelCauseFunc
 
-	dialing sync.WaitGroup
-	done    chan struct{}
-	err     error
+	dialing   sync.WaitGroup
+	connected chan struct{} // closed once the SRT connection is up
+	done      chan struct{}
+	err       error
 }
 
 // dialFunc must return once ctx is canceled, so the run can end.
@@ -76,7 +77,7 @@ func startSRTCaller(
 		return nil, err
 	}
 	failed, fail := context.WithCancelCause(ctx)
-	c := &srtCaller{Process: enc, ctx: ctx, cancel: cancel, failed: failed, fail: fail, done: make(chan struct{})}
+	c := &srtCaller{Process: enc, ctx: ctx, cancel: cancel, failed: failed, fail: fail, connected: make(chan struct{}), done: make(chan struct{})}
 	endpoint := stream.Endpoint()
 	sinks := make(chan io.Writer, 1)
 	c.dialing.Go(func() { c.connect(endpoint, dial, sinks) })
@@ -100,6 +101,7 @@ func (c *srtCaller) connect(endpoint string, dial dialFunc, sinks chan<- io.Writ
 		return
 	}
 	defer func() { _ = conn.Close() }()
+	close(c.connected)
 	sinks <- srtfanout.PayloadSink{Conn: conn}
 	// Read only detects the end of the connection; anything the peer sends is ignored.
 	go func() {

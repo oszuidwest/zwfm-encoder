@@ -104,6 +104,8 @@ type Encoder struct {
 	backoff             *util.Backoff
 	streamStops         map[string]uint64                 // StopStream calls per stream ID; protected by mu
 	inputLostAt         time.Time                         // start of the open outage; zero when no input_lost awaits its input_restored
+	recorderEdits       sync.Map                          // recorder ID -> *sync.Mutex; see lockRecorder
+	settingsEffectsMu   sync.Mutex                        // serializes ApplySettingsEffects
 	audioMu             sync.Mutex                        // guards audioRunID, steadyAudioSince, lastAudioAt and audioEnded
 	audioRunID          uint64                            // source run the audio times belong to
 	steadyAudioSince    time.Time                         // start of audioRunID's PCM without pauses over inputAudioGap
@@ -722,9 +724,13 @@ func (e *Encoder) RestartStream(streamID string) {
 // Detectors are not reset: they read their settings every metering window, and
 // a reset would open a second incident without ending the one in progress.
 func (e *Encoder) ApplySettingsEffects() {
-	e.UpdateSilenceDumpConfig()
-	e.UpdateRecordingMaxDuration()
-	e.InvalidateGraphSecretExpiryCache()
+	// Each step reads config, then applies it; overlapping saves must not
+	// leave an older read applied last.
+	e.settingsEffectsMu.Lock()
+	defer e.settingsEffectsMu.Unlock()
+	e.updateSilenceDumpConfig()
+	e.updateRecordingMaxDuration()
+	e.invalidateGraphSecretExpiryCache()
 }
 
 // startStream uses runID zero for manual starts and otherwise requires that run.
@@ -781,16 +787,14 @@ func (e *Encoder) GraphSecretExpiry() types.SecretExpiryInfo {
 	return e.secretExpiryChecker.Info()
 }
 
-// InvalidateGraphSecretExpiryCache clears the cached secret expiry info.
-func (e *Encoder) InvalidateGraphSecretExpiryCache() {
+func (e *Encoder) invalidateGraphSecretExpiryCache() {
 	if e.secretExpiryChecker != nil {
 		graphCfg := e.config.GraphConfig()
 		e.secretExpiryChecker.UpdateConfig(&graphCfg)
 	}
 }
 
-// UpdateRecordingMaxDuration applies the current max duration setting to the recording manager.
-func (e *Encoder) UpdateRecordingMaxDuration() {
+func (e *Encoder) updateRecordingMaxDuration() {
 	if e.recordingManager == nil {
 		return
 	}
@@ -798,8 +802,7 @@ func (e *Encoder) UpdateRecordingMaxDuration() {
 	e.recordingManager.SetMaxDurationMinutes(snap.RecordingMaxDurationMinutes)
 }
 
-// UpdateSilenceDumpConfig applies the current silence dump configuration.
-func (e *Encoder) UpdateSilenceDumpConfig() {
+func (e *Encoder) updateSilenceDumpConfig() {
 	if e.silenceDumpManager != nil {
 		snap := e.config.Snapshot()
 		e.silenceDumpManager.SetEnabled(snap.SilenceDumpEnabled)
@@ -1253,18 +1256,39 @@ func (e *Encoder) resetAudioLevels() {
 	e.audioLevels.Store(&levels)
 }
 
+// lockRecorder serializes the saves of one recorder with their manager calls,
+// so the manager applies every committed save in commit order. Unlocking drops
+// the lock of a recorder that is not in the config: IDs never return, so a call
+// still waiting on it can only fail on the config.
+func (e *Encoder) lockRecorder(id string) (unlock func()) {
+	v, _ := e.recorderEdits.LoadOrStore(id, new(sync.Mutex))
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return func() {
+		if e.config.Recorder(id) == nil {
+			e.recorderEdits.Delete(id)
+		}
+		mu.Unlock()
+	}
+}
+
 // AddRecorder creates a new recorder.
 func (e *Encoder) AddRecorder(cfg *types.Recorder) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
+	id := config.NewRecorderID()
+	cfg.ID = id
+	// Taken before the save, so an edit of the new recorder reaches the manager
+	// only after the recorder does.
+	defer e.lockRecorder(id)()
 	// A change in the file but not confirmed by storage is still a change.
 	err := e.config.AddRecorder(cfg)
 	if !config.Committed(err) {
 		return err
 	}
 	if addErr := e.recordingManager.AddRecorder(cfg); addErr != nil {
-		return errors.Join(err, fmt.Errorf("%w: create recorder %s: %w", config.ErrSaveCommitted, cfg.ID, addErr))
+		return errors.Join(err, fmt.Errorf("%w: create recorder %s: %w", config.ErrSaveCommitted, id, addErr))
 	}
 	return err
 }
@@ -1274,6 +1298,7 @@ func (e *Encoder) RemoveRecorder(id string) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
+	defer e.lockRecorder(id)()
 	// A deletion in the file but not confirmed by storage is still a deletion:
 	// the recorder must stop, or it keeps recording with no way to reach it.
 	err := e.config.RemoveRecorder(id)
@@ -1287,12 +1312,14 @@ func (e *Encoder) RemoveRecorder(id string) error {
 	return err
 }
 
-// UpdateRecorder modifies a recorder configuration.
-func (e *Encoder) UpdateRecorder(cfg *types.Recorder) error {
+// UpdateRecorder saves a recorder edit like [config.Config.UpdateRecorder] and
+// applies the saved recorder to the recording manager.
+func (e *Encoder) UpdateRecorder(cfg *types.Recorder, clearS3Secret bool) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
-	err := e.config.UpdateRecorder(cfg)
+	defer e.lockRecorder(cfg.ID)()
+	err := e.config.UpdateRecorder(cfg, clearS3Secret)
 	if !config.Committed(err) {
 		return err
 	}

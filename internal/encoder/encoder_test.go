@@ -23,8 +23,14 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// Recorders in these tests must not wait for the host clock to synchronize.
-func init() { recording.ClockSynced = func() bool { return true } }
+// clockSynced is the clock state recorders in these tests see: they must not
+// wait for the host clock. See startRecordingWithoutClock.
+var clockSynced atomic.Bool
+
+func init() {
+	clockSynced.Store(true)
+	recording.ClockSynced = clockSynced.Load
+}
 
 const testStreamRestartDelay = 200 * time.Millisecond
 
@@ -128,7 +134,7 @@ func (r *readSignalingSource) Read(p []byte) (int, error) {
 
 func TestStartRejectsStateStopping(t *testing.T) {
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	if err := cfg.ApplySettings(&config.SettingsUpdate{
+	if _, err := cfg.ApplySettings(&config.SettingsUpdate{
 		AudioInput:                  "test-device",
 		SilenceThreshold:            config.DefaultSilenceThreshold,
 		SilenceDurationMs:           config.DefaultSilenceDurationMs,
@@ -138,7 +144,7 @@ func TestStartRejectsStateStopping(t *testing.T) {
 		ChannelImbalanceDurationMs:  config.DefaultChannelImbalanceDurationMs,
 		ChannelImbalanceRecoveryMs:  config.DefaultChannelImbalanceRecoveryMs,
 		RecordingMaxDurationMinutes: config.DefaultRecordingMaxDurationMinutes,
-	}); err != nil {
+	}, true); err != nil {
 		t.Fatalf("ApplySettings: %v", err)
 	}
 	e := &Encoder{
@@ -386,12 +392,19 @@ func TestApplySettingsEffectsKeepsOpenIncidents(t *testing.T) {
 
 func newSourceLifecycleTestEncoder(t *testing.T) *Encoder {
 	t.Helper()
-	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
+	return newTestEncoderAt(t, filepath.Join(t.TempDir(), "config.json"), t.TempDir())
+}
+
+// newTestEncoderAt is newSourceLifecycleTestEncoder with its config file at
+// configPath and the recording manager's spool directory at spool.
+func newTestEncoderAt(t *testing.T, configPath, spool string) *Encoder {
+	t.Helper()
+	cfg := config.New(configPath)
 	cfg.Audio.Input = "test-device"
 	cfg.Streaming.Streams = []types.Stream{}
 	cfg.Recording.Recorders = []types.Recorder{}
 	cfg.Recording.MaxDurationMinutes = config.DefaultRecordingMaxDurationMinutes
-	recordingManager, err := recording.NewManager(t.TempDir(), config.DefaultRecordingMaxDurationMinutes, nil)
+	recordingManager, err := recording.NewManager(spool, config.DefaultRecordingMaxDurationMinutes, nil)
 	if err != nil {
 		t.Fatalf("recording.NewManager() error = %v", err)
 	}

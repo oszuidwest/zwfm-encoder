@@ -130,7 +130,7 @@ pkill() { return 1; }
 			t.Fatal(err)
 		}
 		cmd := exec.CommandContext(t.Context(), "bash", "-c", stubs+"CURRENT_VERSION="+version+"\n"+fragment) //nolint:gosec // G204: the installer script under test
-		cmd.Env = append(os.Environ(), "INSTALL_DIR="+dir, "SERVICE_PATH="+filepath.Join(dir, "unit"), "NEW_ENCODER="+tc.newEncoder, "UNIT="+tc.unit, "ENCODER_BINARY_URL=", "ENCODER_SERVICE_URL=", "BOLD=", "RED=", "BLUE=", "YELLOW=", "NC=")
+		cmd.Env = append(os.Environ(), "INSTALL_DIR="+dir, "SERVICE_PATH="+filepath.Join(dir, "unit"), "NEW_ENCODER="+tc.newEncoder, "UNIT="+tc.unit, "ENCODER_BINARY_URL=", "GITHUB_REPO=", "LATEST_RELEASE=", "BOLD=", "RED=", "BLUE=", "YELLOW=", "NC=")
 		out, runErr := cmd.CombinedOutput()
 		data, _ := os.ReadFile(bin)                          //nolint:gosec // G304: isolated fixture under t.TempDir.
 		calls, _ := os.ReadFile(filepath.Join(dir, "calls")) //nolint:gosec // G304: isolated fixture under t.TempDir.
