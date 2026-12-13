@@ -19,7 +19,6 @@ type Receiver struct {
 	controlConn net.Conn
 	cancel      context.CancelFunc
 	done        chan struct{}
-	terminal    error
 	flowHandle  [6]byte
 	bits        uint16
 }
@@ -150,7 +149,6 @@ func selectLocalAddress(interfaceID string, interfaces []net.Interface, transmit
 
 func (r *Receiver) run(ctx context.Context) {
 	context.AfterFunc(ctx, func() { _ = r.mediaConn.Close() })
-	// capture.Queue needs chunks of 10 ms or more to hold a second.
 	bufferedOutput := bufio.NewWriterSize(queueWriter{r.queue}, outputBatchSize)
 	err := receiveMedia(
 		ctx,
@@ -169,7 +167,6 @@ func (r *Receiver) run(ctx context.Context) {
 	_, _ = exchangeControl(context.WithoutCancel(ctx), r.controlConn, buildStopRequest(r.flowHandle), time.Second)
 	_ = r.controlConn.Close()
 
-	r.terminal = err
 	close(r.done)
 	r.cancel()
 }
@@ -182,7 +179,7 @@ func (r *Receiver) Read(p []byte) (int, error) {
 // Wait blocks until reception and flow shutdown have completed.
 func (r *Receiver) Wait() error {
 	<-r.done
-	return r.terminal
+	return r.queue.Wait()
 }
 
 // Close stops reception. It is safe to call repeatedly and concurrently.
