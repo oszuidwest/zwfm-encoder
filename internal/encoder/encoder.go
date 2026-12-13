@@ -1272,16 +1272,13 @@ func (e *Encoder) AddRecorder(cfg *types.Recorder) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
-	id, err := config.NewRecorderID()
-	if err != nil {
-		return err
-	}
+	id := config.NewRecorderID()
 	cfg.ID = id
 	// Taken before the save, so an edit of the new recorder reaches the manager
 	// only after the recorder does.
 	defer e.lockRecorder(id)()
 	// A change in the file but not confirmed by storage is still a change.
-	err = e.config.AddRecorder(cfg)
+	err := e.config.AddRecorder(cfg)
 	if !config.Committed(err) {
 		e.recorderEdits.Delete(id)
 		return err

@@ -854,11 +854,7 @@ func (c *Config) AddStream(stream *types.Stream) error {
 
 	return c.update(func(next *Config) error {
 		// Generate unique ID
-		shortID, err := generateShortID()
-		if err != nil {
-			return fmt.Errorf("failed to generate ID: %w", err)
-		}
-		stream.ID = fmt.Sprintf("stream-%s", shortID)
+		stream.ID = "stream-" + generateShortID(4)
 
 		// New streams are enabled by default
 		stream.Enabled = true
@@ -898,9 +894,6 @@ func (c *Config) UpdateStream(stream *types.Stream, clearPassword bool) error {
 		resolved.CreatedAt = saved.CreatedAt
 		if !clearPassword {
 			resolved.Password = cmp.Or(resolved.Password, saved.Password)
-		}
-		if err := resolved.Validate(); err != nil {
-			return err
 		}
 		next.Streaming.Streams[i] = resolved
 		if err := next.validateStreams(); err != nil {
@@ -943,11 +936,7 @@ func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	}
 
 	if recorder.ID == "" {
-		id, err := NewRecorderID()
-		if err != nil {
-			return err
-		}
-		recorder.ID = id
+		recorder.ID = NewRecorderID()
 	}
 
 	return c.update(func(next *Config) error {
@@ -969,13 +958,7 @@ func (c *Config) AddRecorder(recorder *types.Recorder) error {
 }
 
 // NewRecorderID returns a random recorder ID.
-func NewRecorderID() (string, error) {
-	idBytes := make([]byte, 16)
-	if _, err := rand.Read(idBytes); err != nil {
-		return "", fmt.Errorf("failed to generate ID: %w", err)
-	}
-	return "recorder-" + hex.EncodeToString(idBytes), nil
-}
+func NewRecorderID() string { return "recorder-" + generateShortID(16) }
 
 // RemoveRecorder removes a recorder from the configuration and persists the change.
 func (c *Config) RemoveRecorder(id string) error {
@@ -1004,9 +987,6 @@ func (c *Config) UpdateRecorder(recorder *types.Recorder, clearS3Secret bool) er
 		resolved.FilePrefix, resolved.CreatedAt = saved.FilePrefix, saved.CreatedAt
 		if !clearS3Secret {
 			resolved.S3SecretAccessKey = cmp.Or(resolved.S3SecretAccessKey, saved.S3SecretAccessKey)
-		}
-		if err := resolved.Validate(); err != nil {
-			return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
 		}
 		next.Recording.Recorders[i] = resolved
 		if err := next.validateRecorders(); err != nil {
@@ -1466,10 +1446,8 @@ func GenerateAPIKey() string {
 	return rand.Text()
 }
 
-func generateShortID() (string, error) {
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+func generateShortID(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // Never fails; see crypto/rand.Read.
+	return hex.EncodeToString(b)
 }

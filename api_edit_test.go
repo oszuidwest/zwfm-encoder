@@ -2,11 +2,9 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -47,6 +45,9 @@ func TestOverlappingStreamEditKeepsNewerPassword(t *testing.T) {
 		assertStatus(t, rec, http.StatusOK)
 	case <-time.After(5 * time.Second):
 		t.Fatal("an edit waited for another request's body")
+	}
+	if got := s.config.Stream(id).Password; got != "rotated-password" {
+		t.Fatalf("password = %q after the newer edit, want %q", got, "rotated-password")
 	}
 
 	if _, err := sendBody.Write([]byte(olderBody[1:])); err != nil {
@@ -111,55 +112,4 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(data)
-}
-
-func TestStreamEditsKeepingThePasswordNeverRestoreAnOlderOne(t *testing.T) {
-	t.Parallel()
-	fixture := seededSensitiveServer(t)
-	s, id := fixture.server, fixture.streamID
-	s.encoder = &encoder.Encoder{}
-	const rotations = 30
-	password := func(n int) string { return fmt.Sprintf("rotated-%02d", n) }
-
-	rotated := make(chan struct{})
-	go func() {
-		defer close(rotated)
-		for n := range rotations {
-			assertStatus(t, putStream(t, s, id, streamUpdateBody(t, password(n), false)), http.StatusOK)
-		}
-	}()
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for {
-			select {
-			case <-rotated:
-				return
-			default:
-				assertStatus(t, putStream(t, s, id, streamUpdateBody(t, "", false)), http.StatusOK)
-			}
-		}
-	})
-	wg.Go(func() {
-		last := ""
-		for {
-			select {
-			case <-rotated:
-				return
-			default:
-			}
-			got := s.config.Stream(id).Password
-			if got == fixture.streamPassword && last == "" {
-				continue
-			}
-			if got < last || !strings.HasPrefix(got, "rotated-") {
-				t.Errorf("password went back from %q to %q", last, got)
-				return
-			}
-			last = got
-		}
-	})
-	wg.Wait()
-	if got := s.config.Stream(id).Password; got != password(rotations-1) {
-		t.Fatalf("password = %q, want the last rotation %q", got, password(rotations-1))
-	}
 }

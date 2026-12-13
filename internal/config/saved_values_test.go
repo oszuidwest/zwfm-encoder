@@ -2,7 +2,9 @@ package config
 
 import (
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -94,5 +96,43 @@ func TestUpdatesKeepSavedSecrets(t *testing.T) {
 				t.Fatal("the updated stream or recorder does not match what was saved")
 			}
 		})
+	}
+}
+
+func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
+	// Keep this test serial: the injected directory sync is package-wide.
+	cfg, _ := newLoadedConfig(t)
+	stream := &types.Stream{Host: "localhost", Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
+	if err := cfg.AddStream(stream); err != nil {
+		t.Fatal(err)
+	}
+	syncing, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	syncConfigDir = func(string) error {
+		once.Do(func() { close(syncing); <-release })
+		return nil
+	}
+	t.Cleanup(func() { syncConfigDir = syncDirPath })
+
+	edit := func(password string) <-chan error {
+		done := make(chan error, 1)
+		edited := *stream
+		edited.Password = password
+		go func() { done <- cfg.UpdateStream(&edited, false) }()
+		return done
+	}
+	rotated := edit("rotated-secret")
+	<-syncing
+	// Starts while the rotation is saved but not yet in effect.
+	kept := edit("")
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	for _, done := range []<-chan error{rotated, kept} {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := cfg.Stream(stream.ID).Password; got != "rotated-secret" {
+		t.Fatalf("password = %q, want the rotation saved before the edit that kept it", got)
 	}
 }
