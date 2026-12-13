@@ -2,6 +2,9 @@ package encoder
 
 import (
 	"errors"
+	"io"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -248,31 +251,72 @@ func TestRecorderSyncAppliesTheLatestSave(t *testing.T) {
 	unlock := holdRecorderSync(e, recorder.ID)
 	defer unlock()
 
-	disabled := *recorder
-	disabled.Enabled = false
+	renamed := *recorder
+	renamed.Name = "Renamed"
 	done := make(chan error, 1)
-	go func() { done <- e.UpdateRecorder(&disabled, false) }()
-	waitForCondition(t, 5*time.Second, "the disabling save", func() bool {
-		return !e.config.Recorder(recorder.ID).Enabled
+	go func() { done <- e.UpdateRecorder(&renamed, false) }()
+	waitForCondition(t, 5*time.Second, "the rename", func() bool {
+		return e.config.Recorder(recorder.ID).Name == "Renamed"
 	})
-	// A later save whose own sync has not run yet.
-	enabled := *recorder
-	if err := e.config.UpdateRecorder(&enabled, false); err != nil {
+	// A newer save whose own sync has not run yet.
+	disabled := *e.config.Recorder(recorder.ID)
+	disabled.Enabled = false
+	if err := e.config.UpdateRecorder(&disabled, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case err := <-done:
 		t.Fatalf("the sync did not wait for its lock: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	if e.recordingManager.Statuses()[recorder.ID].State == types.ProcessDisabled {
-		t.Fatal("the manager changed before the sync took its lock")
+	default:
 	}
 	unlock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if e.recordingManager.Statuses()[recorder.ID].State == types.ProcessDisabled {
-		t.Fatal("the sync applied the save it followed, not the latest one")
+	if state := e.recordingManager.Statuses()[recorder.ID].State; state != types.ProcessDisabled {
+		t.Fatalf("recorder state = %v after the sync, want %v from the latest save", state, types.ProcessDisabled)
+	}
+}
+
+func TestRecorderSyncHoldsItsLockThroughTheManagerCall(t *testing.T) {
+	// Keep this test serial: it swaps the package-wide default logger.
+	e, recorder, _ := newRecorderConfigTest(t, "Rec")
+	previous := slog.Default()
+	previousOutput, previousFlags := log.Writer(), log.Flags()
+	entered, blocked := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(blocked) })
+	slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "recorder added", entered: entered, blocked: blocked}))
+	var addErr error
+	added := make(chan struct{})
+	go func() {
+		defer close(added)
+		addErr = e.AddRecorder(recorder)
+	}()
+	t.Cleanup(func() {
+		release()
+		<-added
+		slog.SetDefault(previous)
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+	})
+
+	select {
+	case <-entered:
+	case <-added:
+		t.Fatalf("AddRecorder() = %v without reaching the manager", addErr)
+	}
+	// Paused inside the manager's AddRecorder.
+	v, ok := e.recorderSyncs.Load(recorder.ID)
+	if !ok {
+		t.Fatal("the manager call ran without the recorder's lock")
+	}
+	if mu := v.(*sync.Mutex); mu.TryLock() {
+		mu.Unlock()
+		t.Fatal("the recorder's lock was free during the manager call")
+	}
+	release()
+	<-added
+	if addErr != nil {
+		t.Fatal(addErr)
 	}
 }
