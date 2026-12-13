@@ -892,13 +892,12 @@ func (c *Config) UpdateStream(stream *types.Stream, clearPassword bool) error {
 		}
 		saved := next.Streaming.Streams[i]
 		resolved.CreatedAt = saved.CreatedAt
-		if !clearPassword {
-			resolved.Password = cmp.Or(resolved.Password, saved.Password)
-		}
+		resolved.Password = keptSecret(resolved.Password, saved.Password, clearPassword)
 		next.Streaming.Streams[i] = resolved
 		if err := next.validateStreams(); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidStreamConfig, err)
 		}
+		resolved = next.Streaming.Streams[i]
 		return nil
 	})
 	if Committed(err) {
@@ -957,6 +956,15 @@ func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	})
 }
 
+// keptSecret returns the submitted value, or the saved one when none was
+// submitted and clearing was not asked for.
+func keptSecret(submitted, saved string, clearSaved bool) string {
+	if submitted == "" && !clearSaved {
+		return saved
+	}
+	return submitted
+}
+
 // NewRecorderID returns a random recorder ID.
 func NewRecorderID() string { return "recorder-" + generateShortID(16) }
 
@@ -985,13 +993,12 @@ func (c *Config) UpdateRecorder(recorder *types.Recorder, clearS3Secret bool) er
 		}
 		saved := next.Recording.Recorders[i]
 		resolved.FilePrefix, resolved.CreatedAt = saved.FilePrefix, saved.CreatedAt
-		if !clearS3Secret {
-			resolved.S3SecretAccessKey = cmp.Or(resolved.S3SecretAccessKey, saved.S3SecretAccessKey)
-		}
+		resolved.S3SecretAccessKey = keptSecret(resolved.S3SecretAccessKey, saved.S3SecretAccessKey, clearS3Secret)
 		next.Recording.Recorders[i] = resolved
 		if err := next.validateRecorders(); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
 		}
+		resolved = next.Recording.Recorders[i]
 		return nil
 	})
 	if Committed(err) {
@@ -1407,11 +1414,7 @@ func (c *Config) ApplySettings(s *SettingsUpdate, inputChecked bool) (inputChang
 		next.SilenceDump.RetentionDays = s.SilenceDumpRetentionDays
 
 		// Notifications
-		if s.ClearWebhookURL {
-			next.Notifications.Webhook.URL = ""
-		} else {
-			next.Notifications.Webhook.URL = cmp.Or(s.WebhookURL, next.Notifications.Webhook.URL)
-		}
+		next.Notifications.Webhook.URL = keptSecret(s.WebhookURL, next.Notifications.Webhook.URL, s.ClearWebhookURL)
 		next.Notifications.Webhook.Events = s.WebhookEvents
 		next.Notifications.Email.Events = s.EmailEvents
 		next.Notifications.Zabbix.Events = s.ZabbixEvents
@@ -1423,11 +1426,7 @@ func (c *Config) ApplySettings(s *SettingsUpdate, inputChecked bool) (inputChang
 		next.Notifications.Zabbix.UploadKey = s.ZabbixUploadKey
 		next.Notifications.Email.TenantID = s.GraphTenantID
 		next.Notifications.Email.ClientID = s.GraphClientID
-		if s.ClearGraphClientSecret {
-			next.Notifications.Email.ClientSecret = ""
-		} else {
-			next.Notifications.Email.ClientSecret = cmp.Or(s.GraphClientSecret, next.Notifications.Email.ClientSecret)
-		}
+		next.Notifications.Email.ClientSecret = keptSecret(s.GraphClientSecret, next.Notifications.Email.ClientSecret, s.ClearGraphClientSecret)
 		next.Notifications.Email.FromAddress = s.GraphFromAddress
 		next.Notifications.Email.Recipients = s.GraphRecipients
 

@@ -136,3 +136,20 @@ func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
 		t.Fatalf("password = %q, want the rotation saved before the edit that kept it", got)
 	}
 }
+
+func TestUpdateStreamReturnsTheSavedStream(t *testing.T) {
+	t.Parallel()
+	cfg, _ := newLoadedConfig(t)
+	stream := &types.Stream{Mode: types.StreamModeListener, Port: 9000, Codec: types.CodecMP3}
+	if err := cfg.AddStream(stream); err != nil {
+		t.Fatal(err)
+	}
+	edited := *stream
+	edited.Host = ""
+	if err := cfg.UpdateStream(&edited, false); err != nil {
+		t.Fatal(err)
+	}
+	if saved := cfg.Stream(stream.ID); edited != *saved {
+		t.Fatalf("UpdateStream left %+v, saved %+v", edited, *saved)
+	}
+}

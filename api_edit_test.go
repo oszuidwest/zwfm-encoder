@@ -13,13 +13,18 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/encoder"
+	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
 func TestOverlappingStreamEditKeepsNewerPassword(t *testing.T) {
 	t.Parallel()
-	fixture := seededSensitiveServer(t)
-	s, id := fixture.server, fixture.streamID
+	s := freshServer(t)
 	s.encoder = &encoder.Encoder{}
+	stream := &types.Stream{Host: "stream.example.com", Port: 9000, Password: "saved-password", Codec: types.CodecMP3}
+	if err := s.config.AddStream(stream); err != nil {
+		t.Fatal(err)
+	}
+	id := stream.ID
 
 	// The rest of the body is withheld, so the password rotates before this
 	// edit resolves its empty password.
