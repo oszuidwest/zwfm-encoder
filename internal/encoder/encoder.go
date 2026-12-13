@@ -104,7 +104,7 @@ type Encoder struct {
 	backoff             *util.Backoff
 	streamStops         map[string]uint64                 // StopStream calls per stream ID; protected by mu
 	inputLostAt         time.Time                         // start of the open outage; zero when no input_lost awaits its input_restored
-	recorderSyncs       sync.Map                          // recorder ID -> *sync.Mutex; see syncRecorder
+	recorderEdits       sync.Map                          // recorder ID -> *sync.Mutex; see lockRecorder
 	settingsEffectsMu   sync.Mutex                        // serializes ApplySettingsEffects
 	audioMu             sync.Mutex                        // guards audioRunID, steadyAudioSince, lastAudioAt and audioEnded
 	audioRunID          uint64                            // source run the audio times belong to
@@ -1256,37 +1256,20 @@ func (e *Encoder) resetAudioLevels() {
 	e.audioLevels.Store(&levels)
 }
 
-// syncRecorder reads the latest saved recorder under its per-ID lock so an
-// older edit cannot overwrite a newer one.
-func (e *Encoder) syncRecorder(id string) error {
-	v, _ := e.recorderSyncs.LoadOrStore(id, new(sync.Mutex))
+// lockRecorder serializes the saves of one recorder with their manager calls,
+// so the manager applies every committed save in commit order. Unlocking drops
+// the lock of a recorder that is not in the config: IDs never return, so a call
+// still waiting on it can only fail on the config.
+func (e *Encoder) lockRecorder(id string) (unlock func()) {
+	v, _ := e.recorderEdits.LoadOrStore(id, new(sync.Mutex))
 	mu := v.(*sync.Mutex)
 	mu.Lock()
-	defer mu.Unlock()
-
-	cfg := e.config.Recorder(id)
-	if cfg == nil {
-		// IDs never return, so a sync still waiting on this lock can only
-		// repeat the removal.
-		e.recorderSyncs.Delete(id)
-		// A recorder removed from the file must stop, or it keeps recording
-		// with no way to reach it.
-		if err := e.recordingManager.RemoveRecorder(id); err != nil && !errors.Is(err, recording.ErrRecorderNotFound) {
-			slog.Warn("error removing recorder from manager", "id", id, "error", err)
+	return func() {
+		if e.config.Recorder(id) == nil {
+			e.recorderEdits.Delete(id)
 		}
-		return nil
+		mu.Unlock()
 	}
-	err := e.recordingManager.UpdateRecorder(cfg)
-	if errors.Is(err, recording.ErrRecorderNotFound) {
-		if err = e.recordingManager.AddRecorder(cfg); err != nil {
-			return fmt.Errorf("%w: create recorder %s: %w", config.ErrSaveCommitted, id, err)
-		}
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("%w: update recorder %s: %w", config.ErrSaveCommitted, id, err)
-	}
-	return nil
 }
 
 // AddRecorder creates a new recorder.
@@ -1294,9 +1277,18 @@ func (e *Encoder) AddRecorder(cfg *types.Recorder) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
+	id := config.NewRecorderID()
+	cfg.ID = id
+	// Taken before the save, so an edit of the new recorder reaches the manager
+	// only after the recorder does.
+	defer e.lockRecorder(id)()
+	// A change in the file but not confirmed by storage is still a change.
 	err := e.config.AddRecorder(cfg)
-	if config.Committed(err) {
-		err = errors.Join(err, e.syncRecorder(cfg.ID))
+	if !config.Committed(err) {
+		return err
+	}
+	if addErr := e.recordingManager.AddRecorder(cfg); addErr != nil {
+		return errors.Join(err, fmt.Errorf("%w: create recorder %s: %w", config.ErrSaveCommitted, id, addErr))
 	}
 	return err
 }
@@ -1306,9 +1298,16 @@ func (e *Encoder) RemoveRecorder(id string) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
+	defer e.lockRecorder(id)()
+	// A deletion in the file but not confirmed by storage is still a deletion:
+	// the recorder must stop, or it keeps recording with no way to reach it.
 	err := e.config.RemoveRecorder(id)
-	if config.Committed(err) {
-		err = errors.Join(err, e.syncRecorder(id))
+	if !config.Committed(err) {
+		return err
+	}
+	// Only fails for a recorder the runtime never had, which is the wanted state.
+	if rmErr := e.recordingManager.RemoveRecorder(id); rmErr != nil {
+		slog.Warn("error removing recorder from manager", "id", id, "error", rmErr)
 	}
 	return err
 }
@@ -1319,9 +1318,13 @@ func (e *Encoder) UpdateRecorder(cfg *types.Recorder, clearS3Secret bool) error 
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
+	defer e.lockRecorder(cfg.ID)()
 	err := e.config.UpdateRecorder(cfg, clearS3Secret)
-	if config.Committed(err) {
-		err = errors.Join(err, e.syncRecorder(cfg.ID))
+	if !config.Committed(err) {
+		return err
+	}
+	if updateErr := e.recordingManager.UpdateRecorder(cfg); updateErr != nil {
+		return errors.Join(err, fmt.Errorf("%w: update recorder %s: %w", config.ErrSaveCommitted, cfg.ID, updateErr))
 	}
 	return err
 }

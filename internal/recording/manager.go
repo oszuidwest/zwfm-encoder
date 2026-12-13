@@ -267,7 +267,7 @@ func (m *Manager) RemoveRecorder(id string) error {
 	m.mu.Unlock()
 
 	if !exists {
-		return fmt.Errorf("%w: %s", ErrRecorderNotFound, id)
+		return fmt.Errorf("recorder not found: %s", id)
 	}
 
 	// Delete before teardown so WriteAudio stops seeing this recorder.
@@ -290,7 +290,7 @@ func (m *Manager) UpdateRecorder(cfg *types.Recorder) error {
 	recorder, exists := m.recorders[cfg.ID]
 	m.mu.RUnlock()
 	if !exists {
-		return fmt.Errorf("%w: %s", ErrRecorderNotFound, cfg.ID)
+		return fmt.Errorf("recorder not found: %s", cfg.ID)
 	}
 	stopped, err := recorder.update(cfg)
 	if err != nil {
@@ -313,7 +313,7 @@ func (m *Manager) StartRecorder(id string) error {
 	recorder, exists := m.recorders[id]
 	m.mu.RUnlock()
 	if !exists {
-		return fmt.Errorf("%w: %s", ErrRecorderNotFound, id)
+		return fmt.Errorf("recorder not found: %s", id)
 	}
 	return recorder.startOnDemand()
 }
@@ -324,7 +324,7 @@ func (m *Manager) StopRecorder(id string) error {
 	recorder, exists := m.recorders[id]
 	m.mu.RUnlock()
 	if !exists {
-		return fmt.Errorf("%w: %s", ErrRecorderNotFound, id)
+		return fmt.Errorf("recorder not found: %s", id)
 	}
 	return recorder.stopOnDemand()
 }
