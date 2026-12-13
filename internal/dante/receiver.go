@@ -2,18 +2,19 @@ package dante
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"time"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 )
 
 // Receiver is a receive-only stereo PCM stream.
 type Receiver struct {
-	reader      *io.PipeReader
-	writer      *io.PipeWriter
+	queue       *capture.Queue
 	mediaConn   net.PacketConn
 	controlConn net.Conn
 	cancel      context.CancelFunc
@@ -87,11 +88,9 @@ func Open(ctx context.Context, input string) (_ *Receiver, err error) {
 		return nil, fmt.Errorf("request flow response body is %d bytes; need 6", len(body))
 	}
 
-	reader, writer := io.Pipe()
 	receiveCtx, cancelReceive := context.WithCancel(ctx)
 	receiver := &Receiver{
-		reader:      reader,
-		writer:      writer,
+		queue:       capture.NewQueue(),
 		mediaConn:   mediaConn,
 		controlConn: controlConn,
 		cancel:      cancelReceive,
@@ -150,8 +149,9 @@ func selectLocalAddress(interfaceID string, interfaces []net.Interface, transmit
 }
 
 func (r *Receiver) run(ctx context.Context) {
-	stopInterrupt := context.AfterFunc(ctx, r.interrupt)
-	bufferedOutput := bufio.NewWriterSize(r.writer, outputBatchSize)
+	context.AfterFunc(ctx, func() { _ = r.mediaConn.Close() })
+	// capture.Queue needs chunks of 10 ms or more to hold a second.
+	bufferedOutput := bufio.NewWriterSize(queueWriter{r.queue}, outputBatchSize)
 	err := receiveMedia(
 		ctx,
 		r.mediaConn,
@@ -161,12 +161,10 @@ func (r *Receiver) run(ctx context.Context) {
 	)
 	if ctx.Err() != nil {
 		err = nil
-	} else {
-		_ = bufferedOutput.Flush()
 	}
-	stopInterrupt()
+	_ = bufferedOutput.Flush()
 	_ = r.mediaConn.Close()
-	_ = r.writer.CloseWithError(err)
+	r.queue.End(err)
 
 	_, _ = exchangeControl(context.WithoutCancel(ctx), r.controlConn, buildStopRequest(r.flowHandle), time.Second)
 	_ = r.controlConn.Close()
@@ -176,14 +174,9 @@ func (r *Receiver) run(ctx context.Context) {
 	r.cancel()
 }
 
-func (r *Receiver) interrupt() {
-	_ = r.mediaConn.Close()
-	_ = r.writer.Close()
-}
-
 // Read reads interleaved signed 16-bit little-endian stereo PCM samples.
 func (r *Receiver) Read(p []byte) (int, error) {
-	return r.reader.Read(p)
+	return r.queue.Read(p)
 }
 
 // Wait blocks until reception and flow shutdown have completed.
@@ -197,4 +190,13 @@ func (r *Receiver) Close() error {
 	r.cancel()
 	<-r.done
 	return nil
+}
+
+// queueWriter lets reception run ahead of a stalled reader: the queue drops
+// the oldest audio instead of blocking the socket reads.
+type queueWriter struct{ queue *capture.Queue }
+
+func (w queueWriter) Write(p []byte) (int, error) {
+	w.queue.Push(bytes.Clone(p))
+	return len(p), nil
 }

@@ -254,8 +254,6 @@ func receiveMedia(
 // Other send errors come back as transient: the transmitter tolerates missed
 // keepalives, and the media timeout covers lasting failures.
 func sendKeepalive(conn net.PacketConn, target *net.UDPAddr) (transient, err error) {
-	// Not the loop's earlier now: flushing PCM to a slow reader can take longer
-	// than the interval, which would leave an already expired deadline.
 	if err := conn.SetWriteDeadline(time.Now().Add(keepaliveInterval)); err != nil {
 		return nil, fmt.Errorf("set keepalive deadline: %w", err)
 	}

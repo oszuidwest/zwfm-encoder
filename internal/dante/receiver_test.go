@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 )
 
 func TestReceiverCloseSemantics(t *testing.T) {
@@ -102,10 +104,8 @@ func newTestReceiver(
 		_, _ = controlServer.WriteToUDP(controlResponse(sequence, opcode, 1, nil), peer)
 	}()
 
-	reader, writer := io.Pipe()
 	receiver = &Receiver{
-		reader:      reader,
-		writer:      writer,
+		queue:       capture.NewQueue(),
 		mediaConn:   mediaConn,
 		controlConn: controlConn,
 		cancel:      cancel,
