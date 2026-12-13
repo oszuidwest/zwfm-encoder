@@ -787,7 +787,6 @@ func (e *Encoder) GraphSecretExpiry() types.SecretExpiryInfo {
 	return e.secretExpiryChecker.Info()
 }
 
-// invalidateGraphSecretExpiryCache clears the cached secret expiry info.
 func (e *Encoder) invalidateGraphSecretExpiryCache() {
 	if e.secretExpiryChecker != nil {
 		graphCfg := e.config.GraphConfig()
@@ -795,7 +794,6 @@ func (e *Encoder) invalidateGraphSecretExpiryCache() {
 	}
 }
 
-// updateRecordingMaxDuration applies the current max duration setting to the recording manager.
 func (e *Encoder) updateRecordingMaxDuration() {
 	if e.recordingManager == nil {
 		return
@@ -804,7 +802,6 @@ func (e *Encoder) updateRecordingMaxDuration() {
 	e.recordingManager.SetMaxDurationMinutes(snap.RecordingMaxDurationMinutes)
 }
 
-// updateSilenceDumpConfig applies the current silence dump configuration.
 func (e *Encoder) updateSilenceDumpConfig() {
 	if e.silenceDumpManager != nil {
 		snap := e.config.Snapshot()
@@ -1259,10 +1256,8 @@ func (e *Encoder) resetAudioLevels() {
 	e.audioLevels.Store(&levels)
 }
 
-// syncRecorder makes the recording manager follow the saved config of recorder
-// id. Each committed save calls it, also one storage did not confirm. Syncs of
-// one recorder run one at a time and read the config once they run, so the
-// last one applies the latest save; the save itself never waits for them.
+// syncRecorder reads the latest saved recorder under its per-ID lock so an
+// older edit cannot overwrite a newer one.
 func (e *Encoder) syncRecorder(id string) error {
 	v, _ := e.recorderSyncs.LoadOrStore(id, new(sync.Mutex))
 	mu := v.(*sync.Mutex)
@@ -1271,7 +1266,8 @@ func (e *Encoder) syncRecorder(id string) error {
 
 	cfg := e.config.Recorder(id)
 	if cfg == nil {
-		// IDs are random and never return, so no later sync needs this lock.
+		// IDs never return, so a sync still waiting on this lock can only
+		// repeat the removal.
 		e.recorderSyncs.Delete(id)
 		// A recorder removed from the file must stop, or it keeps recording
 		// with no way to reach it.

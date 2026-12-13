@@ -239,9 +239,8 @@ func (s *Server) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		}
 
 		audioInputChanged, err = s.config.ApplySettings(&req, checkInput)
-		// The input was compared outside any lock, so a save in between can
-		// turn an unchanged input into a change, which ApplySettings refuses
-		// unchecked: then check it and try once more.
+		// Another save may have changed the input since the first read; retry
+		// with a device check.
 		if checkInput || !errors.Is(err, config.ErrAudioInputUnchecked) {
 			break
 		}
