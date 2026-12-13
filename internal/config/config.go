@@ -216,7 +216,7 @@ type Config struct {
 	ConfigData
 
 	mu       sync.RWMutex
-	writeMu  sync.Mutex // serializes Load and update, so no change is lost
+	writeMu  sync.Mutex // held by every write of ConfigData (Load and update), so no change is lost
 	filePath string
 }
 
@@ -793,12 +793,11 @@ func (c *Config) update(change func(next *Config) error) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
-	c.mu.RLock()
+	// Every writer holds writeMu, so this read needs no mu.
 	next := &Config{ConfigData: c.ConfigData, filePath: c.filePath}
 	// Updates change these slices in place.
 	next.Streaming.Streams = slices.Clone(next.Streaming.Streams)
 	next.Recording.Recorders = slices.Clone(next.Recording.Recorders)
-	c.mu.RUnlock()
 
 	if err := change(next); err != nil {
 		return err
@@ -1427,9 +1426,8 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// keptSecret returns submitted, or saved when submitted is empty and
-// clearSaved is false: the API never sends secrets back, so an empty one means
-// unchanged.
+// keptSecret keeps a redacted field that an edit left empty without asking to
+// clear it.
 func keptSecret(submitted, saved string, clearSaved bool) string {
 	if submitted == "" && !clearSaved {
 		return saved
