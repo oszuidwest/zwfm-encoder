@@ -136,7 +136,7 @@ func TestMediaProcessorOutput(t *testing.T) {
 			want: slices.Concat(sampleOutput(1), sampleOutput(2), sampleOutput(3)),
 		},
 		{
-			name: "gap longer than an output batch is filled with silence after the wait",
+			name: "gap is filled with silence after the wait",
 			steps: []step{
 				{0, samplePacket(0, 1)},
 				{0, samplePacket(2401, 3)},

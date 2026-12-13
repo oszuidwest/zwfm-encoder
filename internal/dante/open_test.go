@@ -144,6 +144,7 @@ func TestOpenCloseUnblocksAlreadyPendingRead(t *testing.T) {
 func TestOpenMediaTimeoutStopsFlow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newFakeTransmitter()
+		h.interfaces[0].Flags |= net.FlagBroadcast | net.FlagRunning
 		defer h.close(t)
 		h.start(t)
 		r, err := Open(t.Context(), testInput)
