@@ -1,8 +1,9 @@
 package recording
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -22,25 +23,22 @@ func TestSetMaxDurationMinutesPropagatesToExistingRecorders(t *testing.T) {
 	}
 }
 
-// An add that waits for the spool does not hold up Statuses.
-func TestAddRecorderWaitingForSpoolDoesNotBlockStatuses(t *testing.T) {
-	m := storageTestManager(t, t.TempDir())
-	m.outbox.destMu.Lock()
-	added, listed := make(chan struct{}), make(chan struct{})
-	go func() { defer close(added); _ = m.AddRecorder(localOnDemandRecorder(t, "local")) }()
-	go func() {
-		for len(m.Statuses()) == 0 {
-			time.Sleep(time.Millisecond)
+// A hung spool write must not hold up Stop and Statuses.
+func TestAddRecorderStoresDestinationOutsideManagerLock(t *testing.T) {
+	m, _ := newTestManager(t, localOnDemandRecorder(t, "local"))
+	unlocked := false
+	original := fsync
+	t.Cleanup(func() { fsync = original })
+	fsync = func(f *os.File) error {
+		if filepath.Dir(f.Name()) == m.outbox.destinationDir() && m.mu.TryLock() {
+			m.mu.Unlock()
+			unlocked = true
 		}
-		close(listed)
-	}()
-	select {
-	case <-listed:
-	case <-time.After(5 * time.Second):
-		t.Error("Statuses waits for the destination write")
+		return original(f)
 	}
-	m.outbox.destMu.Unlock()
-	<-added
+	if err := m.AddRecorder(testS3Recorder()); err != nil || !unlocked {
+		t.Fatalf("add recorder: %v, manager lock free during the destination write: %t", err, unlocked)
+	}
 }
 
 func TestRecorderCodecMetadata(t *testing.T) {
