@@ -68,8 +68,8 @@ func TestSendDumpReadyEmailAttachesRecording(t *testing.T) {
 				!strings.HasPrefix(m.Body, "Audio dump ready at") || m.HTML {
 				t.Fatalf("message = %+v", m)
 			}
-			if len(m.Attachments) != tt.want {
-				t.Fatalf("attachments = %d, want %d", len(m.Attachments), tt.want)
+			if len(m.Attachments) != tt.want || strings.Contains(m.Body, "Audio recording attached") != (tt.want == 1) {
+				t.Fatalf("attachments = %d, want %d; body = %q", len(m.Attachments), tt.want, m.Body)
 			}
 			if tt.want == 1 {
 				a := m.Attachments[0]

@@ -23,11 +23,11 @@ const (
 
 // ValidationIssues reports stored-Zabbix-config validation issues.
 //
-// Stored config only enforces port range: port=0 is accepted (means "use
-// default at send time"); non-zero must be 1..65535. Completeness
+// Stored config only enforces port range: port=0 is accepted (the config
+// snapshot then uses port 10051); non-zero must be 1..65535. Completeness
 // (server/host/key) is intentionally not enforced at storage time to preserve
 // historical behavior; the test-send handler uses ValidateZabbixConfigured for
-// that, and runtime senders use ValidateZabbixTarget.
+// that, and SendZabbixTest uses ValidateZabbixTarget.
 func (c *ZabbixConfig) ValidationIssues() validation.Issues {
 	var issues validation.Issues
 	if c.Port != 0 && !validation.ValidPort(c.Port) {
