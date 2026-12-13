@@ -239,6 +239,7 @@ func (e *Encoder) InitRecording() error {
 		e.eventLogger,
 	)
 	if err != nil {
+		e.alertOrchestrator.HandleRecordingStorage(recording.SpoolUnavailable(recording.DefaultSpoolDir(), err, e.eventLogger))
 		return fmt.Errorf("create recording manager: %w", err)
 	}
 

@@ -467,3 +467,24 @@ func TestRestartClosesStorageIncidentLeftOpen(t *testing.T) {
 		})
 	}
 }
+
+// A spool that cannot be opened is logged as an incident the next start restores.
+func TestSpoolUnavailableLogsAnIncidentTheNextStartRestores(t *testing.T) {
+	logger, err := eventlog.NewLogger(filepath.Join(t.TempDir(), "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = logger.Close() }()
+	spool, cause := t.TempDir(), errors.New("permission denied")
+	want := types.RecordingStorageStatus{Path: spool, Error: cause.Error()}
+	alert := SpoolUnavailable(spool, cause, logger)[0]
+	alert.CheckedAt = time.Time{}
+	m, err := NewManager(spool, 60, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if restored := m.StorageStatuses(); alert != want || len(restored) != 1 || restored[0] != want {
+		t.Fatalf("alert %+v, restored %+v; want both to be %+v", alert, restored, want)
+	}
+}
