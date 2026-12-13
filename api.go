@@ -125,11 +125,13 @@ func redactRecorder(recorder *types.Recorder) types.RecorderResponse {
 	}
 }
 
+// validateRecorderLocalPath rejects a local path with "..", which config
+// allows; config checks that a needed path is present. The folder itself is
+// checked when recording, so a share that hangs does not hold up the save.
 func validateRecorderLocalPath(recorder *types.Recorder) error {
-	if recorder.StorageMode == types.StorageS3 {
+	if recorder.StorageMode == types.StorageS3 || recorder.LocalPath == "" {
 		return nil
 	}
-	// The recorder checks the folder when it records: a share that hangs must not hold the save.
 	return util.ValidatePath("local_path", recorder.LocalPath)
 }
 
@@ -216,16 +218,13 @@ func (s *Server) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	errs := req.Validate()
 	// ALSA runs a command for a device like file:"|cmd", so a new input must be
 	// a listed device; an unchanged one (Dante, set in config.json) stays valid.
-	// The list is read outside any lock, so a save in between can turn an
-	// unchanged input into a change; ApplySettings refuses it unchecked.
-	checkInput := req.AudioInput != s.config.AudioInput()
 	var audioInputChanged bool
 	var err error
-	for {
+	for checkInput := req.AudioInput != s.config.AudioInput(); ; checkInput = true {
 		if checkInput {
-			devices, err := listAudioDevices()
-			if err != nil {
-				s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
+			devices, listErr := listAudioDevices()
+			if listErr != nil {
+				s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": listErr.Error()})
 				return
 			}
 			if !slices.ContainsFunc(devices, func(d audio.Device) bool { return d.ID == req.AudioInput }) {
@@ -240,10 +239,11 @@ func (s *Server) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		}
 
 		audioInputChanged, err = s.config.ApplySettings(&req, checkInput)
+		// Another save may have changed the input since the first read; retry
+		// with a device check.
 		if checkInput || !errors.Is(err, config.ErrAudioInputUnchecked) {
 			break
 		}
-		checkInput = true
 	}
 	if config.Committed(err) {
 		s.encoder.ApplySettingsEffects()
@@ -318,8 +318,8 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := checkSecretClear(req.Password, req.ClearPassword, "clear_password", "password"); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.Password, req.ClearPassword, "password", "clear_password"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	mode, codec, host := streamRequestDefaults(&req)
@@ -369,8 +369,8 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := checkSecretClear(req.Password, req.ClearPassword, "clear_password", "password"); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.Password, req.ClearPassword, "password", "clear_password"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	mode, codec, host := streamRequestDefaults(&req)
@@ -484,8 +484,8 @@ func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := checkSecretClear(req.S3SecretAccessKey, req.ClearS3Secret, "clear_s3_secret", "s3_secret_access_key"); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.S3SecretAccessKey, req.ClearS3Secret, "s3_secret_access_key", "clear_s3_secret"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -514,7 +514,6 @@ func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Persistence/manager failures are server errors
 	if err := s.encoder.AddRecorder(recorder); err != nil {
 		s.writeConfigError(w, err)
 		return
@@ -536,8 +535,8 @@ func (s *Server) handleUpdateRecorder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := checkSecretClear(req.S3SecretAccessKey, req.ClearS3Secret, "clear_s3_secret", "s3_secret_access_key"); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.S3SecretAccessKey, req.ClearS3Secret, "s3_secret_access_key", "clear_s3_secret"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -557,16 +556,12 @@ func (s *Server) handleUpdateRecorder(w http.ResponseWriter, r *http.Request) {
 		RetentionDays:     req.RetentionDays,
 	}
 
-	// Config validates the rest once the saved secret is filled in, including
-	// whether the storage mode needs a path.
-	if updated.LocalPath != "" {
-		if err := validateRecorderLocalPath(updated); err != nil {
-			s.writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
+	// Config validates the rest once the saved secret is filled in.
+	if err := validateRecorderLocalPath(updated); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
-	// Persistence/manager failures are server errors (not-found can happen on concurrent delete)
 	if err := s.encoder.UpdateRecorder(updated, req.ClearS3Secret); err != nil {
 		s.writeConfigError(w, err)
 		return
@@ -726,15 +721,6 @@ func deref[T any](p *T, fallback T) T {
 		return *p
 	}
 	return fallback
-}
-
-// checkSecretClear rejects a clear flag combined with a new secret as
-// ambiguous. Config keeps the saved secret when the submitted one is empty.
-func checkSecretClear(value string, clearRequested bool, clearField, valueField string) error {
-	if clearRequested && value != "" {
-		return fmt.Errorf("%s: conflicts with non-empty %s", clearField, valueField)
-	}
-	return nil
 }
 
 // handleAPITestWebhook tests webhook notification connectivity.

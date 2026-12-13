@@ -113,17 +113,28 @@ func TestFailedSettingsSavesKeepMemoryUnchanged(t *testing.T) {
 	}
 }
 
-func TestReadersDoNotWaitForStorage(t *testing.T) {
-	// Keep this test serial: the injected directory sync is package-wide.
-	cfg, _ := newLoadedConfig(t)
-	before := cfg.DetectorSettings()
-	syncing, release := make(chan struct{}), make(chan struct{})
+// holdDirSync makes the next save wait in its directory sync until release.
+// Tests that use it must not run in parallel: the sync hook is package-wide.
+func holdDirSync(t *testing.T) (syncing <-chan struct{}, release func()) {
+	t.Helper()
+	started, released := make(chan struct{}), make(chan struct{})
+	var once sync.Once
 	syncConfigDir = func(string) error {
-		close(syncing)
-		<-release
+		once.Do(func() { close(started); <-released })
 		return nil
 	}
-	t.Cleanup(func() { syncConfigDir = syncDirPath })
+	release = sync.OnceFunc(func() { close(released) })
+	t.Cleanup(func() {
+		release()
+		syncConfigDir = syncDirPath
+	})
+	return started, release
+}
+
+func TestReadersDoNotWaitForStorage(t *testing.T) {
+	cfg, _ := newLoadedConfig(t)
+	before := cfg.DetectorSettings()
+	syncing, release := holdDirSync(t)
 
 	update := minimalValidUpdate()
 	update.SilenceThreshold = before.SilenceThreshold - 10
@@ -156,15 +167,15 @@ func TestReadersDoNotWaitForStorage(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Error("config readers waited for storage to confirm a save")
 	}
-	close(release)
+	release()
 	if err := <-saved; err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.DetectorSettings().SilenceThreshold; got != update.SilenceThreshold {
 		t.Fatalf("SilenceThreshold after save = %v, want %v", got, update.SilenceThreshold)
 	}
-	if got := cfg.Snapshot().AudioInput; got != update.AudioInput || cfg.AudioInput() != update.AudioInput {
-		t.Fatalf("audio input after save = %q, want %q", got, update.AudioInput)
+	if snap, input := cfg.Snapshot().AudioInput, cfg.AudioInput(); snap != update.AudioInput || input != update.AudioInput {
+		t.Fatalf("audio input after save: Snapshot %q, AudioInput %q; want %q", snap, input, update.AudioInput)
 	}
 }
 

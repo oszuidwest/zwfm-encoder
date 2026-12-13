@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -60,22 +59,23 @@ func TestUpdatesKeepSavedSecrets(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			cfg, _ := newLoadedConfig(t)
-			stream := &types.Stream{Host: "localhost", Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
+			// The listener's empty host is saved as the default, which the
+			// caller's stream must then show.
+			stream := &types.Stream{Mode: types.StreamModeListener, Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
 			if err := cfg.AddStream(stream); err != nil {
 				t.Fatal(err)
 			}
 			recorder := newNamedRecorder(t, "Studio")
-			recorder.StorageMode = types.StorageBoth
 			recorder.S3Bucket, recorder.S3AccessKeyID, recorder.S3SecretAccessKey = "bucket", "key", "saved-secret-1"
-			if tt.clear {
-				recorder.StorageMode = types.StorageLocal // S3 needs a secret.
+			if !tt.clear {
+				recorder.StorageMode = types.StorageBoth // S3 needs a secret, so clearing it needs local storage.
 			}
 			if err := cfg.AddRecorder(recorder); err != nil {
 				t.Fatal(err)
 			}
 
 			editedStream := *stream
-			editedStream.Password, editedStream.CreatedAt = tt.secret, 0
+			editedStream.Password, editedStream.Host, editedStream.CreatedAt = tt.secret, "", 0
 			if err := cfg.UpdateStream(&editedStream, tt.clear); err != nil {
 				t.Fatal(err)
 			}
@@ -99,61 +99,64 @@ func TestUpdatesKeepSavedSecrets(t *testing.T) {
 	}
 }
 
+// saveRotationThenKeep saves rotated and, while that save waits for its
+// directory sync, starts a save that leaves the value empty to keep it. Use it
+// only in serial tests: it replaces the package-wide directory sync hook.
+func saveRotationThenKeep(t *testing.T, rotated string, save func(value string) error) {
+	t.Helper()
+	syncing, release := holdDirSync(t)
+	start := func(value string) <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- save(value) }()
+		return done
+	}
+	rotation := start(rotated)
+	select {
+	case <-syncing:
+	case err := <-rotation:
+		t.Fatalf("rotation = %v before the directory sync", err)
+	}
+	// Starts while the rotation is saved but not yet in effect.
+	kept := start("")
+	time.Sleep(50 * time.Millisecond)
+	release()
+	for _, done := range []<-chan error{rotation, kept} {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
-	// Keep this test serial: the injected directory sync is package-wide.
 	cfg, _ := newLoadedConfig(t)
 	stream := &types.Stream{Host: "localhost", Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
 	if err := cfg.AddStream(stream); err != nil {
 		t.Fatal(err)
 	}
-	syncing, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	syncConfigDir = func(string) error {
-		once.Do(func() { close(syncing); <-release })
-		return nil
-	}
-	t.Cleanup(func() { syncConfigDir = syncDirPath })
-
-	edit := func(password string) <-chan error {
-		done := make(chan error, 1)
+	saveRotationThenKeep(t, "rotated-secret", func(password string) error {
 		edited := *stream
 		edited.Password = password
-		go func() { done <- cfg.UpdateStream(&edited, false) }()
-		return done
-	}
-	rotated := edit("rotated-secret")
-	select {
-	case <-syncing:
-	case err := <-rotated:
-		t.Fatalf("UpdateStream() = %v before the directory sync", err)
-	}
-	// Starts while the rotation is saved but not yet in effect.
-	kept := edit("")
-	time.Sleep(50 * time.Millisecond)
-	close(release)
-	for _, done := range []<-chan error{rotated, kept} {
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-	}
+		return cfg.UpdateStream(&edited, false)
+	})
 	if got := cfg.Stream(stream.ID).Password; got != "rotated-secret" {
 		t.Fatalf("password = %q, want the rotation saved before the edit that kept it", got)
 	}
 }
 
-func TestUpdateStreamReturnsTheSavedStream(t *testing.T) {
-	t.Parallel()
+func TestKeptWebhookIsTheOneSavedLast(t *testing.T) {
 	cfg, _ := newLoadedConfig(t)
-	stream := &types.Stream{Mode: types.StreamModeListener, Port: 9000, Codec: types.CodecMP3}
-	if err := cfg.AddStream(stream); err != nil {
+	save := func(webhookURL string) error {
+		update := minimalValidUpdate()
+		update.WebhookURL = webhookURL
+		_, err := cfg.ApplySettings(update, false)
+		return err
+	}
+	if err := save("https://hooks.example.com/old-token"); err != nil {
 		t.Fatal(err)
 	}
-	edited := *stream
-	edited.Host = ""
-	if err := cfg.UpdateStream(&edited, false); err != nil {
-		t.Fatal(err)
-	}
-	if saved := cfg.Stream(stream.ID); edited != *saved {
-		t.Fatalf("UpdateStream left %+v, saved %+v", edited, *saved)
+	const rotated = "https://hooks.example.com/rotated-token"
+	saveRotationThenKeep(t, rotated, save)
+	if got := cfg.Snapshot().WebhookURL; got != rotated {
+		t.Fatalf("webhook URL = %q, want the rotation saved before the save that kept it", got)
 	}
 }

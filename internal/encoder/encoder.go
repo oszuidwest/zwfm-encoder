@@ -104,7 +104,7 @@ type Encoder struct {
 	backoff             *util.Backoff
 	streamStops         map[string]uint64                 // StopStream calls per stream ID; protected by mu
 	inputLostAt         time.Time                         // start of the open outage; zero when no input_lost awaits its input_restored
-	recorderEdits       sync.Map                          // recorder ID -> *sync.Mutex
+	recorderEdits       sync.Map                          // recorder ID -> *sync.Mutex; see lockRecorder
 	settingsEffectsMu   sync.Mutex                        // serializes ApplySettingsEffects
 	audioMu             sync.Mutex                        // guards audioRunID, steadyAudioSince, lastAudioAt and audioEnded
 	audioRunID          uint64                            // source run the audio times belong to
@@ -728,9 +728,9 @@ func (e *Encoder) ApplySettingsEffects() {
 	// leave an older read applied last.
 	e.settingsEffectsMu.Lock()
 	defer e.settingsEffectsMu.Unlock()
-	e.UpdateSilenceDumpConfig()
-	e.UpdateRecordingMaxDuration()
-	e.InvalidateGraphSecretExpiryCache()
+	e.updateSilenceDumpConfig()
+	e.updateRecordingMaxDuration()
+	e.invalidateGraphSecretExpiryCache()
 }
 
 // startStream uses runID zero for manual starts and otherwise requires that run.
@@ -787,16 +787,14 @@ func (e *Encoder) GraphSecretExpiry() types.SecretExpiryInfo {
 	return e.secretExpiryChecker.Info()
 }
 
-// InvalidateGraphSecretExpiryCache clears the cached secret expiry info.
-func (e *Encoder) InvalidateGraphSecretExpiryCache() {
+func (e *Encoder) invalidateGraphSecretExpiryCache() {
 	if e.secretExpiryChecker != nil {
 		graphCfg := e.config.GraphConfig()
 		e.secretExpiryChecker.UpdateConfig(&graphCfg)
 	}
 }
 
-// UpdateRecordingMaxDuration applies the current max duration setting to the recording manager.
-func (e *Encoder) UpdateRecordingMaxDuration() {
+func (e *Encoder) updateRecordingMaxDuration() {
 	if e.recordingManager == nil {
 		return
 	}
@@ -804,8 +802,7 @@ func (e *Encoder) UpdateRecordingMaxDuration() {
 	e.recordingManager.SetMaxDurationMinutes(snap.RecordingMaxDurationMinutes)
 }
 
-// UpdateSilenceDumpConfig applies the current silence dump configuration.
-func (e *Encoder) UpdateSilenceDumpConfig() {
+func (e *Encoder) updateSilenceDumpConfig() {
 	if e.silenceDumpManager != nil {
 		snap := e.config.Snapshot()
 		e.silenceDumpManager.SetEnabled(snap.SilenceDumpEnabled)
@@ -1259,12 +1256,20 @@ func (e *Encoder) resetAudioLevels() {
 	e.audioLevels.Store(&levels)
 }
 
-// lockRecorder serializes the config change and runtime update of one
-// recorder without holding up other recorders.
+// lockRecorder serializes the saves of one recorder with their manager calls,
+// so the manager applies every committed save in commit order. Unlocking drops
+// the lock of a recorder that is not in the config: IDs never return, so a call
+// still waiting on it can only fail on the config.
 func (e *Encoder) lockRecorder(id string) (unlock func()) {
-	mu, _ := e.recorderEdits.LoadOrStore(id, new(sync.Mutex))
-	mu.(*sync.Mutex).Lock()
-	return mu.(*sync.Mutex).Unlock
+	v, _ := e.recorderEdits.LoadOrStore(id, new(sync.Mutex))
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return func() {
+		if e.config.Recorder(id) == nil {
+			e.recorderEdits.Delete(id)
+		}
+		mu.Unlock()
+	}
 }
 
 // AddRecorder creates a new recorder.
@@ -1280,7 +1285,6 @@ func (e *Encoder) AddRecorder(cfg *types.Recorder) error {
 	// A change in the file but not confirmed by storage is still a change.
 	err := e.config.AddRecorder(cfg)
 	if !config.Committed(err) {
-		e.recorderEdits.Delete(id)
 		return err
 	}
 	if addErr := e.recordingManager.AddRecorder(cfg); addErr != nil {
@@ -1301,9 +1305,6 @@ func (e *Encoder) RemoveRecorder(id string) error {
 	if !config.Committed(err) {
 		return err
 	}
-	// Later edits of id fail on the config before they reach the manager, so
-	// they need no lock; one waiting on this lock is harmless.
-	e.recorderEdits.Delete(id)
 	// Only fails for a recorder the runtime never had, which is the wanted state.
 	if rmErr := e.recordingManager.RemoveRecorder(id); rmErr != nil {
 		slog.Warn("error removing recorder from manager", "id", id, "error", rmErr)

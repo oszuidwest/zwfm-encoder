@@ -11,18 +11,21 @@ import (
 	"net"
 	"os"
 	"time"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 )
 
 const (
-	sampleRate         = 48000
-	mediaChannels      = 2
-	mediaHeaderSize    = 9
-	outputFrameSize    = 4
-	outputBatchSize    = 1920
+	sampleRate      = capture.SampleRate
+	mediaChannels   = capture.Channels
+	mediaHeaderSize = 9
+	outputFrameSize = capture.Channels * 2 // s16le
+	// 10 ms: the smallest chunk with which capture.Queue holds a second.
+	outputBatchSize    = capture.SampleRate / 100 * outputFrameSize
 	gapWait            = 4 * time.Millisecond
 	mediaTimeout       = 5 * time.Second
 	keepaliveInterval  = 200 * time.Millisecond
-	maximumGapInFrames = 48000
+	maximumGapInFrames = sampleRate // One second.
 )
 
 type mediaPacket struct {
