@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -176,13 +177,12 @@ func TestConcurrentChangesAreAllKept(t *testing.T) {
 	if !reflect.DeepEqual(saved, live) {
 		t.Fatalf("saved streams %+v differ from live streams %+v", saved, live)
 	}
-	ports := make(map[int]int)
-	for _, stream := range saved {
-		ports[stream.Port]++
+	if len(saved) != streams {
+		t.Fatalf("saved %d streams, want %d", len(saved), streams)
 	}
 	for i := range streams {
-		if ports[9000+i] != 1 {
-			t.Errorf("stream on port %d saved %d times, want once", 9000+i, ports[9000+i])
+		if !slices.ContainsFunc(saved, func(s types.Stream) bool { return s.Port == 9000+i }) {
+			t.Errorf("stream on port %d was lost", 9000+i)
 		}
 	}
 }

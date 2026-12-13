@@ -780,11 +780,11 @@ func (c *Config) save() (retErr error) {
 
 // cloneDataLocked returns the persisted fields with copies of the stream and
 // recorder slices, which updates change in place.
-func (c *Config) cloneDataLocked() *ConfigData {
+func (c *Config) cloneDataLocked() ConfigData {
 	data := c.ConfigData
 	data.Streaming.Streams = slices.Clone(data.Streaming.Streams)
 	data.Recording.Recorders = slices.Clone(data.Recording.Recorders)
-	return &data
+	return data
 }
 
 // Committed reports whether a save reached the file, also when storage did not
@@ -799,7 +799,7 @@ func (c *Config) update(change func(next *Config) error) error {
 	defer c.writeMu.Unlock()
 
 	c.mu.RLock()
-	next := &Config{ConfigData: *c.cloneDataLocked(), filePath: c.filePath}
+	next := &Config{ConfigData: c.cloneDataLocked(), filePath: c.filePath}
 	c.mu.RUnlock()
 
 	if err := change(next); err != nil {
