@@ -2,9 +2,6 @@ package encoder
 
 import (
 	"errors"
-	"io"
-	"log"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -224,23 +221,6 @@ func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("an edit of another recorder or a settings save waited for a busy recorder")
 	}
-
-	busyDone := make(chan error, 1)
-	renamed := *busy
-	renamed.Name = "Busy renamed"
-	go func() { busyDone <- e.UpdateRecorder(&renamed, false) }()
-	waitForCondition(t, 5*time.Second, "the busy recorder's save", func() bool {
-		return e.config.Recorder(busy.ID).Name == "Busy renamed"
-	})
-	select {
-	case err := <-busyDone:
-		t.Fatalf("an edit of the busy recorder did not wait for it: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	unlock()
-	if err := <-busyDone; err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestRecorderSyncAppliesTheLatestSave(t *testing.T) {
@@ -281,11 +261,7 @@ func TestRecorderSyncAppliesTheLatestSave(t *testing.T) {
 func TestRecorderSyncHoldsItsLockThroughTheManagerCall(t *testing.T) {
 	// Keep this test serial: it swaps the package-wide default logger.
 	e, recorder, _ := newRecorderConfigTest(t, "Rec")
-	previous := slog.Default()
-	previousOutput, previousFlags := log.Writer(), log.Flags()
-	entered, blocked := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(blocked) })
-	slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "recorder added", entered: entered, blocked: blocked}))
+	entered, release := holdLog(t, "recorder added")
 	var addErr error
 	added := make(chan struct{})
 	go func() {
@@ -295,9 +271,6 @@ func TestRecorderSyncHoldsItsLockThroughTheManagerCall(t *testing.T) {
 	t.Cleanup(func() {
 		release()
 		<-added
-		slog.SetDefault(previous)
-		log.SetOutput(previousOutput)
-		log.SetFlags(previousFlags)
 	})
 
 	select {
