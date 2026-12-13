@@ -25,7 +25,7 @@ const (
 	gapWait            = 4 * time.Millisecond
 	mediaTimeout       = 5 * time.Second
 	keepaliveInterval  = 200 * time.Millisecond
-	maximumGapInFrames = 48000
+	maximumGapInFrames = sampleRate // One second.
 )
 
 type mediaPacket struct {

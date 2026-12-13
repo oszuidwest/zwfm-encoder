@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// A reader stall must cost audio, not reception or latency.
+// Once the queue fills, reception must keep sending keepalives and keep the
+// newest second.
 func TestReceiverStaysLiveAfterReaderStall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newFakeTransmitter()
@@ -81,7 +82,6 @@ func TestReceiverStaysLiveAfterReaderStall(t *testing.T) {
 		if sent := len(h.media.packets); sent < int(stall/keepaliveInterval)-1 {
 			t.Fatalf("%d keepalives during the stall; want one every %s", sent, keepaliveInterval)
 		}
-		// Only the queue's second of the newest audio is left over.
 		if first, _ := read(true); age(first) < 900*time.Millisecond || age(first) > 1100*time.Millisecond {
 			t.Fatalf("first audio after the stall is %s old; want the newest second", age(first))
 		}
