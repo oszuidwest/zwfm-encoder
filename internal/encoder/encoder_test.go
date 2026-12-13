@@ -128,7 +128,7 @@ func (r *readSignalingSource) Read(p []byte) (int, error) {
 
 func TestStartRejectsStateStopping(t *testing.T) {
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	if err := cfg.ApplySettings(&config.SettingsUpdate{
+	if _, err := cfg.ApplySettings(&config.SettingsUpdate{
 		AudioInput:                  "test-device",
 		SilenceThreshold:            config.DefaultSilenceThreshold,
 		SilenceDurationMs:           config.DefaultSilenceDurationMs,
@@ -138,7 +138,7 @@ func TestStartRejectsStateStopping(t *testing.T) {
 		ChannelImbalanceDurationMs:  config.DefaultChannelImbalanceDurationMs,
 		ChannelImbalanceRecoveryMs:  config.DefaultChannelImbalanceRecoveryMs,
 		RecordingMaxDurationMinutes: config.DefaultRecordingMaxDurationMinutes,
-	}); err != nil {
+	}, true); err != nil {
 		t.Fatalf("ApplySettings: %v", err)
 	}
 	e := &Encoder{

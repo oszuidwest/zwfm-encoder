@@ -41,6 +41,10 @@ var (
 	// not confirm the write or the runtime could not apply it. The change must
 	// not be rolled back in memory.
 	ErrSaveCommitted = errors.New("configuration was saved, but the change was not fully applied")
+
+	// ErrAudioInputUnchecked is returned when settings would switch to an
+	// audio input the caller did not check.
+	ErrAudioInputUnchecked = errors.New("audio input changed since it was checked")
 )
 
 // Variable so persistence tests can exercise a failure after the atomic rename.
@@ -880,23 +884,34 @@ func (c *Config) RemoveStream(id string) error {
 	})
 }
 
-// UpdateStream updates a stream in the configuration and persists the change.
-func (c *Config) UpdateStream(stream *types.Stream) error {
-	if err := stream.Validate(); err != nil {
-		return err
-	}
-
-	return c.update(func(next *Config) error {
-		i := next.findStreamIndex(stream.ID)
+// UpdateStream replaces a stream in the configuration and persists the change.
+// It keeps the saved CreatedAt, and the saved password when stream has none
+// and clearPassword is false. Once saved, stream is updated to match.
+func (c *Config) UpdateStream(stream *types.Stream, clearPassword bool) error {
+	resolved := *stream
+	err := c.update(func(next *Config) error {
+		i := next.findStreamIndex(resolved.ID)
 		if i == -1 {
-			return fmt.Errorf("%w: %s", ErrStreamNotFound, stream.ID)
+			return fmt.Errorf("%w: %s", ErrStreamNotFound, resolved.ID)
 		}
-		next.Streaming.Streams[i] = *stream
+		saved := next.Streaming.Streams[i]
+		resolved.CreatedAt = saved.CreatedAt
+		if !clearPassword {
+			resolved.Password = cmp.Or(resolved.Password, saved.Password)
+		}
+		if err := resolved.Validate(); err != nil {
+			return err
+		}
+		next.Streaming.Streams[i] = resolved
 		if err := next.validateStreams(); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidStreamConfig, err)
 		}
 		return nil
 	})
+	if Committed(err) {
+		*stream = resolved
+	}
+	return err
 }
 
 // Recorder management.
@@ -961,24 +976,35 @@ func (c *Config) RemoveRecorder(id string) error {
 	})
 }
 
-// UpdateRecorder updates a recorder in the configuration and persists the change.
-func (c *Config) UpdateRecorder(recorder *types.Recorder) error {
-	if err := recorder.Validate(); err != nil {
-		return err
-	}
-
-	return c.update(func(next *Config) error {
-		i := next.findRecorderIndex(recorder.ID)
+// UpdateRecorder replaces a recorder in the configuration and persists the
+// change. It keeps the saved FilePrefix and CreatedAt, and the saved S3 secret
+// when recorder has none and clearS3Secret is false. Once saved, recorder is
+// updated to match.
+func (c *Config) UpdateRecorder(recorder *types.Recorder, clearS3Secret bool) error {
+	resolved := *recorder
+	err := c.update(func(next *Config) error {
+		i := next.findRecorderIndex(resolved.ID)
 		if i == -1 {
-			return fmt.Errorf("%w: %s", ErrRecorderNotFound, recorder.ID)
+			return fmt.Errorf("%w: %s", ErrRecorderNotFound, resolved.ID)
 		}
-		recorder.FilePrefix = next.Recording.Recorders[i].FilePrefix
-		next.Recording.Recorders[i] = *recorder
+		saved := next.Recording.Recorders[i]
+		resolved.FilePrefix, resolved.CreatedAt = saved.FilePrefix, saved.CreatedAt
+		if !clearS3Secret {
+			resolved.S3SecretAccessKey = cmp.Or(resolved.S3SecretAccessKey, saved.S3SecretAccessKey)
+		}
+		if err := resolved.Validate(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
+		}
+		next.Recording.Recorders[i] = resolved
 		if err := next.validateRecorders(); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
 		}
 		return nil
 	})
+	if Committed(err) {
+		*recorder = resolved
+	}
+	return err
 }
 
 // Getters for individual settings.
@@ -1355,14 +1381,22 @@ func (s *SettingsUpdate) Validate() []string {
 	return errs
 }
 
-// ApplySettings validates and updates all settings atomically with a single file write.
-func (c *Config) ApplySettings(s *SettingsUpdate) error {
+// ApplySettings validates and updates all settings atomically with a single
+// file write, and reports whether it changed the audio input. An empty webhook
+// URL or Graph client secret keeps the saved one unless its clear flag is set.
+// Switching the audio input fails with ErrAudioInputUnchecked unless
+// inputChecked reports that the caller checked s.AudioInput.
+func (c *Config) ApplySettings(s *SettingsUpdate, inputChecked bool) (inputChanged bool, err error) {
 	if errs := s.Validate(); len(errs) > 0 {
-		return fmt.Errorf("invalid settings: %s", strings.Join(errs, "; "))
+		return false, fmt.Errorf("invalid settings: %s", strings.Join(errs, "; "))
 	}
 
-	return c.update(func(next *Config) error {
+	err = c.update(func(next *Config) error {
 		// Audio
+		inputChanged = s.AudioInput != next.Audio.Input
+		if inputChanged && !inputChecked {
+			return ErrAudioInputUnchecked
+		}
 		next.Audio.Input = s.AudioInput
 
 		// Silence detection
@@ -1383,7 +1417,7 @@ func (c *Config) ApplySettings(s *SettingsUpdate) error {
 		if s.ClearWebhookURL {
 			next.Notifications.Webhook.URL = ""
 		} else {
-			next.Notifications.Webhook.URL = s.WebhookURL
+			next.Notifications.Webhook.URL = cmp.Or(s.WebhookURL, next.Notifications.Webhook.URL)
 		}
 		next.Notifications.Webhook.Events = s.WebhookEvents
 		next.Notifications.Email.Events = s.EmailEvents
@@ -1399,7 +1433,7 @@ func (c *Config) ApplySettings(s *SettingsUpdate) error {
 		if s.ClearGraphClientSecret {
 			next.Notifications.Email.ClientSecret = ""
 		} else {
-			next.Notifications.Email.ClientSecret = s.GraphClientSecret
+			next.Notifications.Email.ClientSecret = cmp.Or(s.GraphClientSecret, next.Notifications.Email.ClientSecret)
 		}
 		next.Notifications.Email.FromAddress = s.GraphFromAddress
 		next.Notifications.Email.Recipients = s.GraphRecipients
@@ -1409,6 +1443,7 @@ func (c *Config) ApplySettings(s *SettingsUpdate) error {
 
 		return nil
 	})
+	return inputChanged && Committed(err), err
 }
 
 // Utility functions.

@@ -65,14 +65,14 @@ func TestStreamAndRecorderMutationsRollBackAfterSaveFailure(t *testing.T) {
 				err = cfg.AddStream(&types.Stream{Host: "new-host", Port: 9010, Codec: types.CodecMP3})
 			case "update stream":
 				stream.Host = "new-host"
-				err = cfg.UpdateStream(&stream)
+				err = cfg.UpdateStream(&stream, false)
 			case "remove stream":
 				err = cfg.RemoveStream(stream.ID)
 			case "add recorder":
 				err = cfg.AddRecorder(newNamedRecorder(t, "Three"))
 			case "update recorder":
 				recorder.Name = "Changed"
-				err = cfg.UpdateRecorder(&recorder)
+				err = cfg.UpdateRecorder(&recorder, false)
 			case "remove recorder":
 				err = cfg.RemoveRecorder(recorder.ID)
 			}
@@ -108,7 +108,7 @@ func TestFailedSettingsSavesKeepMemoryUnchanged(t *testing.T) {
 	if errs := update.Validate(); len(errs) > 0 {
 		t.Fatalf("invalid test settings: %v", errs)
 	}
-	if err := cfg.ApplySettings(update); err == nil || !reflect.DeepEqual(cfg.Snapshot(), settings) {
+	if _, err := cfg.ApplySettings(update, true); err == nil || !reflect.DeepEqual(cfg.Snapshot(), settings) {
 		t.Fatalf("ApplySettings = %v; want failure keeping the previous configuration", err)
 	}
 }
@@ -130,7 +130,10 @@ func TestReadersDoNotWaitForStorage(t *testing.T) {
 	beforeInput := cfg.AudioInput()
 	update.AudioInput = beforeInput + "-changed"
 	saved := make(chan error, 1)
-	go func() { saved <- cfg.ApplySettings(update) }()
+	go func() {
+		_, err := cfg.ApplySettings(update, true)
+		saved <- err
+	}()
 	select {
 	case <-syncing:
 	case err := <-saved:

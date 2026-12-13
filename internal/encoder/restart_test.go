@@ -274,7 +274,7 @@ func TestRestartOfDisabledStreamLogsNoFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		stream.Enabled = false
-		if err := e.config.UpdateStream(&stream); err != nil {
+		if err := e.config.UpdateStream(&stream, false); err != nil {
 			t.Fatal(err)
 		}
 		e.RestartStream(stream.ID)
