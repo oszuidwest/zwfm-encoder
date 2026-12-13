@@ -127,6 +127,8 @@ func TestReadersDoNotWaitForStorage(t *testing.T) {
 
 	update := minimalValidUpdate()
 	update.SilenceThreshold = before.SilenceThreshold - 10
+	beforeInput := cfg.AudioInput()
+	update.AudioInput = beforeInput + "-changed"
 	saved := make(chan error, 1)
 	go func() { saved <- cfg.ApplySettings(update) }()
 	select {
@@ -135,16 +137,18 @@ func TestReadersDoNotWaitForStorage(t *testing.T) {
 		t.Fatalf("ApplySettings() = %v before the directory sync", err)
 	}
 
-	read := make(chan DetectorSettingsSnapshot, 1)
+	type reading struct {
+		detector             DetectorSettingsSnapshot
+		snapshotInput, input string
+	}
+	read := make(chan reading, 1)
 	go func() {
-		_ = cfg.Snapshot()
-		_ = cfg.AudioInput()
-		read <- cfg.DetectorSettings()
+		read <- reading{cfg.DetectorSettings(), cfg.Snapshot().AudioInput, cfg.AudioInput()}
 	}()
 	select {
 	case got := <-read:
-		if got != before {
-			t.Errorf("DetectorSettings() during save = %+v, want the committed %+v", got, before)
+		if got.detector != before || got.snapshotInput != beforeInput || got.input != beforeInput {
+			t.Errorf("readers during save = %+v, want the committed %+v and input %q", got, before, beforeInput)
 		}
 	case <-time.After(time.Second):
 		t.Error("config readers waited for storage to confirm a save")
@@ -155,6 +159,9 @@ func TestReadersDoNotWaitForStorage(t *testing.T) {
 	}
 	if got := cfg.DetectorSettings().SilenceThreshold; got != update.SilenceThreshold {
 		t.Fatalf("SilenceThreshold after save = %v, want %v", got, update.SilenceThreshold)
+	}
+	if got := cfg.Snapshot().AudioInput; got != update.AudioInput || cfg.AudioInput() != update.AudioInput {
+		t.Fatalf("audio input after save = %q, want %q", got, update.AudioInput)
 	}
 }
 
