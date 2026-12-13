@@ -87,7 +87,7 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 		{name: "Studio-2000-01-01-00-06.mp3", wantExists: true}, // Not delivered yet: it has a ticket.
 		{name: "Studio-2000-01-01-00-07.mp3"},                   // Listed after the ticket's file.
 		{name: recentFile, wantExists: true},
-		{name: "Studio-B-2000-01-01-00-00.mp3", wantExists: true}, // Its recorder keeps files forever.
+		{name: "Studio-B-2000-01-01-00-00.mp3", wantExists: true},
 	}
 	old := time.Now().AddDate(0, 0, -2)
 	for _, file := range files {
@@ -120,9 +120,9 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keeper := *cfg
-	keeper.ID, keeper.FilePrefix, keeper.RetentionDays = "Studio-B", "Studio-B", 0
-	recorders := map[string]*GenericRecorder{cfg.ID: recorder, keeper.ID: newTestRecorder(t, GenericRecorderConfig{Recorder: &keeper})}
+	keeper := *cfg // Keeps its files forever.
+	keeper.RetentionDays = 0
+	recorders := map[string]*GenericRecorder{"studio": recorder, "keeper": newTestRecorder(t, GenericRecorderConfig{Recorder: &keeper})}
 	(&Manager{outbox: restarted, recorders: recorders}).runCleanup()
 
 	for _, file := range files {
