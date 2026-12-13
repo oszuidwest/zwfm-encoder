@@ -549,7 +549,7 @@ document.addEventListener('alpine:init', () => {
             document.addEventListener('keydown', (e) => this.handleGlobalKeydown(e));
         },
 
-        // Shared refresh for startup, config_changed, form entry and successful saves.
+        // Shared refresh for startup, config_changed, form entry and the return to the dashboard.
         async loadConfig() {
             const request = ++this.configRequests;
             try {
@@ -636,8 +636,7 @@ document.addEventListener('alpine:init', () => {
             });
         },
 
-        // Establishes WebSocket connection with auto-reconnect
-        // Reloads the saved configuration, unless a form holds unsaved edits.
+        // Reloads the saved configuration, unless a form holds unsaved edits; showDashboard() reloads once it closes.
         refreshConfig() {
             if (this.view !== 'settings' && this.view !== 'stream-form' && this.view !== 'recorder-form') {
                 this.loadConfig();
@@ -882,6 +881,7 @@ document.addEventListener('alpine:init', () => {
         showDashboard() {
             this.clearToasts();
             this.view = 'dashboard';
+            this.loadConfig();
             this.settingsDirty = false;
             this.streamFormDirty = false;
             this.recorderFormDirty = false;
@@ -1072,8 +1072,6 @@ document.addEventListener('alpine:init', () => {
             try {
                 await requestJSON(API.SETTINGS, { method: 'POST', body: payload });
 
-                // Reload config in background to sync state
-                this.loadConfig();
                 this.showDashboard();
                 this.showToast('Settings saved', 'success');
             } catch (err) {
@@ -1278,8 +1276,6 @@ document.addEventListener('alpine:init', () => {
                     }
                 }
 
-                // Reload config in background to sync full state
-                this.loadConfig();
                 const toastMsg = this.isEditMode ? 'Stream updated' : 'Stream added';
                 this.showDashboard();
                 this.showToast(toastMsg, 'success');
@@ -1450,8 +1446,6 @@ document.addEventListener('alpine:init', () => {
                     }
                 }
 
-                // Reload config in background to sync full state
-                this.loadConfig();
                 const toastMsg = this.isRecorderEditMode ? 'Recorder updated' : 'Recorder added';
                 this.showDashboard();
                 this.showToast(toastMsg, 'success');
@@ -1960,7 +1954,7 @@ document.addEventListener('alpine:init', () => {
             if (err.committed) {
                 const open = { 'stream-form': this.streamForm, 'recorder-form': this.recorderForm, settings: this.settingsForm }[this.view];
                 if (form && form === open) this.showDashboard();
-                this.loadConfig();
+                else this.loadConfig();
             }
             if (err.errors?.length) {
                 for (const msg of err.errors) {

@@ -83,7 +83,7 @@ test('a slow session check holds back the next one', async () => {
 });
 
 // The server queues config_changed on every connection.
-test('config_changed reloads the configuration, unless a form holds edits', async () => {
+test('config_changed reloads the configuration, or the dashboard does once the form closes', async () => {
     for (const [view, streams] of [['dashboard', [{ id: 'added' }]], ['settings', []]]) {
         const page = dashboard();
         page.respond = async () => ({ status: 200, ok: true, json: async () => ({ streams: [{ id: 'added' }] }) });
@@ -91,6 +91,9 @@ test('config_changed reloads the configuration, unless a form holds edits', asyn
         page.sockets[0].onmessage({ data: '{"type":"config_changed"}' });
         await Bun.sleep(0);
         expect(page.app.streams).toEqual(streams);
+        page.app.showDashboard();
+        await Bun.sleep(0);
+        expect(page.app.streams).toEqual([{ id: 'added' }]);
     }
 });
 
