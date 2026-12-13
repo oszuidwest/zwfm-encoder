@@ -280,7 +280,7 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 
 			// The operator saves the stream, as handleUpdateStream does.
 			stream.Enabled, stream.Bitrate = tc.enabled, 256
-			if err := e.config.UpdateStream(&stream); err != nil {
+			if err := e.config.UpdateStream(&stream, false); err != nil {
 				t.Fatal(err)
 			}
 			publishRun2 := func() {

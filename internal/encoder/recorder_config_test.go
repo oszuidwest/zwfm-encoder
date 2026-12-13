@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -39,7 +41,7 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 			switch operation {
 			case "update":
 				recorder.Name = "After"
-				err = e.UpdateRecorder(recorder)
+				err = e.UpdateRecorder(recorder, false)
 			case "remove":
 				err = e.RemoveRecorder(recorder.ID)
 			}
@@ -118,7 +120,7 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 			if operation == "add" {
 				err = e.AddRecorder(recorder)
 			} else {
-				err = e.UpdateRecorder(recorder)
+				err = e.UpdateRecorder(recorder, false)
 			}
 			if !errors.Is(err, config.ErrSaveCommitted) {
 				t.Fatalf("sync failure = %v, want a committed change", err)
@@ -130,5 +132,50 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 				t.Fatalf("committed update never reached the runtime: %v", err)
 			}
 		})
+	}
+}
+
+func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
+	e, busy, _ := newRecorderConfigTest(t, "Busy")
+	other := &types.Recorder{Name: "Other", Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
+		StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
+	for _, recorder := range []*types.Recorder{busy, other} {
+		if err := e.AddRecorder(recorder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Stands in for an edit waiting on the recorder's finalization.
+	unlock := sync.OnceFunc(e.lockRecorder(busy.ID))
+	defer unlock()
+
+	done := make(chan error, 1)
+	go func() {
+		other.Name = "Other renamed"
+		err := e.UpdateRecorder(other, false)
+		e.ApplySettingsEffects()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an edit of another recorder or a settings save waited for a busy recorder")
+	}
+
+	busyDone := make(chan error, 1)
+	go func() {
+		busy.Name = "Busy renamed"
+		busyDone <- e.UpdateRecorder(busy, false)
+	}()
+	select {
+	case err := <-busyDone:
+		t.Fatalf("an edit of the busy recorder did not wait for it: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	if err := <-busyDone; err != nil {
+		t.Fatal(err)
 	}
 }

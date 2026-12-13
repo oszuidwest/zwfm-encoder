@@ -41,6 +41,10 @@ var (
 	// not confirm the write or the runtime could not apply it. The change must
 	// not be rolled back in memory.
 	ErrSaveCommitted = errors.New("configuration was saved, but the change was not fully applied")
+
+	// ErrAudioInputUnchecked is returned when settings would switch to an
+	// audio input the caller did not check.
+	ErrAudioInputUnchecked = errors.New("audio input changed since it was checked")
 )
 
 // Variable so persistence tests can exercise a failure after the atomic rename.
@@ -850,11 +854,7 @@ func (c *Config) AddStream(stream *types.Stream) error {
 
 	return c.update(func(next *Config) error {
 		// Generate unique ID
-		shortID, err := generateShortID()
-		if err != nil {
-			return fmt.Errorf("failed to generate ID: %w", err)
-		}
-		stream.ID = fmt.Sprintf("stream-%s", shortID)
+		stream.ID = "stream-" + generateShortID(4)
 
 		// New streams are enabled by default
 		stream.Enabled = true
@@ -880,23 +880,30 @@ func (c *Config) RemoveStream(id string) error {
 	})
 }
 
-// UpdateStream updates a stream in the configuration and persists the change.
-func (c *Config) UpdateStream(stream *types.Stream) error {
-	if err := stream.Validate(); err != nil {
-		return err
-	}
-
-	return c.update(func(next *Config) error {
-		i := next.findStreamIndex(stream.ID)
+// UpdateStream replaces a stream in the configuration and persists the change.
+// It keeps the saved CreatedAt, and the saved password when stream has none
+// and clearPassword is false. Once saved, stream is updated to match.
+func (c *Config) UpdateStream(stream *types.Stream, clearPassword bool) error {
+	resolved := *stream
+	err := c.update(func(next *Config) error {
+		i := next.findStreamIndex(resolved.ID)
 		if i == -1 {
-			return fmt.Errorf("%w: %s", ErrStreamNotFound, stream.ID)
+			return fmt.Errorf("%w: %s", ErrStreamNotFound, resolved.ID)
 		}
-		next.Streaming.Streams[i] = *stream
+		saved := next.Streaming.Streams[i]
+		resolved.CreatedAt = saved.CreatedAt
+		resolved.Password = keptSecret(resolved.Password, saved.Password, clearPassword)
+		next.Streaming.Streams[i] = resolved
 		if err := next.validateStreams(); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidStreamConfig, err)
 		}
+		resolved = next.Streaming.Streams[i]
 		return nil
 	})
+	if Committed(err) {
+		*stream = resolved
+	}
+	return err
 }
 
 // Recorder management.
@@ -920,18 +927,18 @@ func (c *Config) findRecorderIndex(id string) int {
 	})
 }
 
-// AddRecorder adds a recorder to the configuration and persists the change.
+// AddRecorder adds a recorder, with a new ID unless it has one, and persists
+// the change.
 func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	if err := recorder.Validate(); err != nil {
 		return err
 	}
 
+	if recorder.ID == "" {
+		recorder.ID = NewRecorderID()
+	}
+
 	return c.update(func(next *Config) error {
-		idBytes := make([]byte, 16)
-		if _, err := rand.Read(idBytes); err != nil {
-			return fmt.Errorf("failed to generate ID: %w", err)
-		}
-		recorder.ID = "recorder-" + hex.EncodeToString(idBytes)
 		recorder.FilePrefix = ""
 
 		// Apply retention days default if not specified
@@ -949,6 +956,18 @@ func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	})
 }
 
+// keptSecret returns the submitted value, or the saved one when none was
+// submitted and clearing was not asked for.
+func keptSecret(submitted, saved string, clearSaved bool) string {
+	if submitted == "" && !clearSaved {
+		return saved
+	}
+	return submitted
+}
+
+// NewRecorderID returns a random recorder ID.
+func NewRecorderID() string { return "recorder-" + generateShortID(16) }
+
 // RemoveRecorder removes a recorder from the configuration and persists the change.
 func (c *Config) RemoveRecorder(id string) error {
 	return c.update(func(next *Config) error {
@@ -961,24 +980,31 @@ func (c *Config) RemoveRecorder(id string) error {
 	})
 }
 
-// UpdateRecorder updates a recorder in the configuration and persists the change.
-func (c *Config) UpdateRecorder(recorder *types.Recorder) error {
-	if err := recorder.Validate(); err != nil {
-		return err
-	}
-
-	return c.update(func(next *Config) error {
-		i := next.findRecorderIndex(recorder.ID)
+// UpdateRecorder replaces a recorder in the configuration and persists the
+// change. It keeps the saved FilePrefix and CreatedAt, and the saved S3 secret
+// when recorder has none and clearS3Secret is false. Once saved, recorder is
+// updated to match.
+func (c *Config) UpdateRecorder(recorder *types.Recorder, clearS3Secret bool) error {
+	resolved := *recorder
+	err := c.update(func(next *Config) error {
+		i := next.findRecorderIndex(resolved.ID)
 		if i == -1 {
-			return fmt.Errorf("%w: %s", ErrRecorderNotFound, recorder.ID)
+			return fmt.Errorf("%w: %s", ErrRecorderNotFound, resolved.ID)
 		}
-		recorder.FilePrefix = next.Recording.Recorders[i].FilePrefix
-		next.Recording.Recorders[i] = *recorder
+		saved := next.Recording.Recorders[i]
+		resolved.FilePrefix, resolved.CreatedAt = saved.FilePrefix, saved.CreatedAt
+		resolved.S3SecretAccessKey = keptSecret(resolved.S3SecretAccessKey, saved.S3SecretAccessKey, clearS3Secret)
+		next.Recording.Recorders[i] = resolved
 		if err := next.validateRecorders(); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
 		}
+		resolved = next.Recording.Recorders[i]
 		return nil
 	})
+	if Committed(err) {
+		*recorder = resolved
+	}
+	return err
 }
 
 // Getters for individual settings.
@@ -1355,14 +1381,22 @@ func (s *SettingsUpdate) Validate() []string {
 	return errs
 }
 
-// ApplySettings validates and updates all settings atomically with a single file write.
-func (c *Config) ApplySettings(s *SettingsUpdate) error {
+// ApplySettings validates and updates all settings atomically with a single
+// file write, and reports whether it changed the audio input. An empty webhook
+// URL or Graph client secret keeps the saved one unless its clear flag is set.
+// Switching the audio input fails with ErrAudioInputUnchecked unless
+// inputChecked reports that the caller checked s.AudioInput.
+func (c *Config) ApplySettings(s *SettingsUpdate, inputChecked bool) (inputChanged bool, err error) {
 	if errs := s.Validate(); len(errs) > 0 {
-		return fmt.Errorf("invalid settings: %s", strings.Join(errs, "; "))
+		return false, fmt.Errorf("invalid settings: %s", strings.Join(errs, "; "))
 	}
 
-	return c.update(func(next *Config) error {
+	err = c.update(func(next *Config) error {
 		// Audio
+		inputChanged = s.AudioInput != next.Audio.Input
+		if inputChanged && !inputChecked {
+			return ErrAudioInputUnchecked
+		}
 		next.Audio.Input = s.AudioInput
 
 		// Silence detection
@@ -1380,11 +1414,7 @@ func (c *Config) ApplySettings(s *SettingsUpdate) error {
 		next.SilenceDump.RetentionDays = s.SilenceDumpRetentionDays
 
 		// Notifications
-		if s.ClearWebhookURL {
-			next.Notifications.Webhook.URL = ""
-		} else {
-			next.Notifications.Webhook.URL = s.WebhookURL
-		}
+		next.Notifications.Webhook.URL = keptSecret(s.WebhookURL, next.Notifications.Webhook.URL, s.ClearWebhookURL)
 		next.Notifications.Webhook.Events = s.WebhookEvents
 		next.Notifications.Email.Events = s.EmailEvents
 		next.Notifications.Zabbix.Events = s.ZabbixEvents
@@ -1396,11 +1426,7 @@ func (c *Config) ApplySettings(s *SettingsUpdate) error {
 		next.Notifications.Zabbix.UploadKey = s.ZabbixUploadKey
 		next.Notifications.Email.TenantID = s.GraphTenantID
 		next.Notifications.Email.ClientID = s.GraphClientID
-		if s.ClearGraphClientSecret {
-			next.Notifications.Email.ClientSecret = ""
-		} else {
-			next.Notifications.Email.ClientSecret = s.GraphClientSecret
-		}
+		next.Notifications.Email.ClientSecret = keptSecret(s.GraphClientSecret, next.Notifications.Email.ClientSecret, s.ClearGraphClientSecret)
 		next.Notifications.Email.FromAddress = s.GraphFromAddress
 		next.Notifications.Email.Recipients = s.GraphRecipients
 
@@ -1409,6 +1435,7 @@ func (c *Config) ApplySettings(s *SettingsUpdate) error {
 
 		return nil
 	})
+	return inputChanged && Committed(err), err
 }
 
 // Utility functions.
@@ -1418,10 +1445,8 @@ func GenerateAPIKey() string {
 	return rand.Text()
 }
 
-func generateShortID() (string, error) {
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+func generateShortID(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // Never fails; see crypto/rand.Read.
+	return hex.EncodeToString(b)
 }

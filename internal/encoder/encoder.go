@@ -104,6 +104,8 @@ type Encoder struct {
 	backoff             *util.Backoff
 	streamStops         map[string]uint64                 // StopStream calls per stream ID; protected by mu
 	inputLostAt         time.Time                         // start of the open outage; zero when no input_lost awaits its input_restored
+	recorderEdits       sync.Map                          // recorder ID -> *sync.Mutex
+	settingsEffectsMu   sync.Mutex                        // serializes ApplySettingsEffects
 	audioMu             sync.Mutex                        // guards audioRunID, steadyAudioSince, lastAudioAt and audioEnded
 	audioRunID          uint64                            // source run the audio times belong to
 	steadyAudioSince    time.Time                         // start of audioRunID's PCM without pauses over inputAudioGap
@@ -722,6 +724,10 @@ func (e *Encoder) RestartStream(streamID string) {
 // Detectors are not reset: they read their settings every metering window, and
 // a reset would open a second incident without ending the one in progress.
 func (e *Encoder) ApplySettingsEffects() {
+	// Each step reads config, then applies it; overlapping saves must not
+	// leave an older read applied last.
+	e.settingsEffectsMu.Lock()
+	defer e.settingsEffectsMu.Unlock()
 	e.UpdateSilenceDumpConfig()
 	e.UpdateRecordingMaxDuration()
 	e.InvalidateGraphSecretExpiryCache()
@@ -1253,18 +1259,32 @@ func (e *Encoder) resetAudioLevels() {
 	e.audioLevels.Store(&levels)
 }
 
+// lockRecorder serializes the config change and runtime update of one
+// recorder without holding up other recorders.
+func (e *Encoder) lockRecorder(id string) (unlock func()) {
+	mu, _ := e.recorderEdits.LoadOrStore(id, new(sync.Mutex))
+	mu.(*sync.Mutex).Lock()
+	return mu.(*sync.Mutex).Unlock
+}
+
 // AddRecorder creates a new recorder.
 func (e *Encoder) AddRecorder(cfg *types.Recorder) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
+	id := config.NewRecorderID()
+	cfg.ID = id
+	// Taken before the save, so an edit of the new recorder reaches the manager
+	// only after the recorder does.
+	defer e.lockRecorder(id)()
 	// A change in the file but not confirmed by storage is still a change.
 	err := e.config.AddRecorder(cfg)
 	if !config.Committed(err) {
+		e.recorderEdits.Delete(id)
 		return err
 	}
 	if addErr := e.recordingManager.AddRecorder(cfg); addErr != nil {
-		return errors.Join(err, fmt.Errorf("%w: create recorder %s: %w", config.ErrSaveCommitted, cfg.ID, addErr))
+		return errors.Join(err, fmt.Errorf("%w: create recorder %s: %w", config.ErrSaveCommitted, id, addErr))
 	}
 	return err
 }
@@ -1274,12 +1294,16 @@ func (e *Encoder) RemoveRecorder(id string) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
+	defer e.lockRecorder(id)()
 	// A deletion in the file but not confirmed by storage is still a deletion:
 	// the recorder must stop, or it keeps recording with no way to reach it.
 	err := e.config.RemoveRecorder(id)
 	if !config.Committed(err) {
 		return err
 	}
+	// Later edits of id fail on the config before they reach the manager, so
+	// they need no lock; one waiting on this lock is harmless.
+	e.recorderEdits.Delete(id)
 	// Only fails for a recorder the runtime never had, which is the wanted state.
 	if rmErr := e.recordingManager.RemoveRecorder(id); rmErr != nil {
 		slog.Warn("error removing recorder from manager", "id", id, "error", rmErr)
@@ -1287,12 +1311,14 @@ func (e *Encoder) RemoveRecorder(id string) error {
 	return err
 }
 
-// UpdateRecorder modifies a recorder configuration.
-func (e *Encoder) UpdateRecorder(cfg *types.Recorder) error {
+// UpdateRecorder saves a recorder edit like [config.Config.UpdateRecorder] and
+// applies the saved recorder to the recording manager.
+func (e *Encoder) UpdateRecorder(cfg *types.Recorder, clearS3Secret bool) error {
 	if e.recordingManager == nil {
 		return ErrRecordingNotAvailable
 	}
-	err := e.config.UpdateRecorder(cfg)
+	defer e.lockRecorder(cfg.ID)()
+	err := e.config.UpdateRecorder(cfg, clearS3Secret)
 	if !config.Committed(err) {
 		return err
 	}

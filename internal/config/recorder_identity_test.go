@@ -22,7 +22,7 @@ func TestRecorderFilePrefixPersistsThroughRenameAndReload(t *testing.T) {
 	}
 	updated := *cfg.Recorder("recorder-1")
 	updated.Name, updated.FilePrefix = "After", "Other"
-	if err := cfg.UpdateRecorder(&updated); err != nil {
+	if err := cfg.UpdateRecorder(&updated, false); err != nil {
 		t.Fatal(err)
 	}
 	if updated.FilePrefix != "Archive" {
