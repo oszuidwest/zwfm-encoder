@@ -1625,8 +1625,8 @@ document.addEventListener('alpine:init', () => {
                 }
             }
 
-            // Compute error visibility
-            const showError = !isDeleting && status.state === 'error' && status.error;
+            // A running listener reports an error while it restarts its encoder.
+            const showError = !isDeleting && (status.state === 'error' || status.state === 'running') && status.error;
 
             return {
                 stateClass,
