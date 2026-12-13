@@ -36,6 +36,8 @@ func TestOverlappingStreamEditKeepsNewerPassword(t *testing.T) {
 	olderDone := make(chan struct{})
 	go func() {
 		defer close(olderDone)
+		// Fails the writes below if the handler returns without reading.
+		defer func() { _ = body.Close() }()
 		s.handleUpdateStream(olderRec, older)
 	}()
 	olderBody := streamUpdateBody(t, "", false)
