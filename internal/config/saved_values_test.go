@@ -122,7 +122,11 @@ func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
 		return done
 	}
 	rotated := edit("rotated-secret")
-	<-syncing
+	select {
+	case <-syncing:
+	case err := <-rotated:
+		t.Fatalf("UpdateStream() = %v before the directory sync", err)
+	}
 	// Starts while the rotation is saved but not yet in effect.
 	kept := edit("")
 	time.Sleep(50 * time.Millisecond)

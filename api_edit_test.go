@@ -88,15 +88,21 @@ func TestOverlappingSettingsSaveKeepsNewerWebhook(t *testing.T) {
 	older.AudioInput = "default:CARD=listed"
 	older.WebhookURL = ""
 	olderDone := make(chan *httptest.ResponseRecorder, 1)
-	go func() { olderDone <- postSettingsBody(t, s, mustJSON(t, older)) }()
-	<-listing
+	olderBody := mustJSON(t, older)
+	go func() { olderDone <- postSettingsBody(t, s, olderBody) }()
+	select {
+	case <-listing:
+	case rec := <-olderDone:
+		t.Fatalf("older save answered %d without listing devices", rec.Code)
+	}
 
 	// The device list holds no lock, so the newer save completes meanwhile.
 	newer := validBaselineSettings(s.config)
 	newer.AudioInput = older.AudioInput
 	newer.WebhookURL = "https://hooks.example.com/new-token"
 	newerDone := make(chan *httptest.ResponseRecorder, 1)
-	go func() { newerDone <- postSettingsBody(t, s, mustJSON(t, newer)) }()
+	newerBody := mustJSON(t, newer)
+	go func() { newerDone <- postSettingsBody(t, s, newerBody) }()
 	select {
 	case rec := <-newerDone:
 		assertStatus(t, rec, http.StatusNoContent)
