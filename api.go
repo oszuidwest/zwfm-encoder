@@ -319,8 +319,8 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := checkSecretClear(req.Password, req.ClearPassword, "clear_password", "password"); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.Password, req.ClearPassword, "password", "clear_password"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	mode, codec, host := streamRequestDefaults(&req)
@@ -370,8 +370,8 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := checkSecretClear(req.Password, req.ClearPassword, "clear_password", "password"); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.Password, req.ClearPassword, "password", "clear_password"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	mode, codec, host := streamRequestDefaults(&req)
@@ -485,8 +485,8 @@ func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := checkSecretClear(req.S3SecretAccessKey, req.ClearS3Secret, "clear_s3_secret", "s3_secret_access_key"); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.S3SecretAccessKey, req.ClearS3Secret, "s3_secret_access_key", "clear_s3_secret"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -536,8 +536,8 @@ func (s *Server) handleUpdateRecorder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := checkSecretClear(req.S3SecretAccessKey, req.ClearS3Secret, "clear_s3_secret", "s3_secret_access_key"); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.S3SecretAccessKey, req.ClearS3Secret, "s3_secret_access_key", "clear_s3_secret"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -722,15 +722,6 @@ func deref[T any](p *T, fallback T) T {
 		return *p
 	}
 	return fallback
-}
-
-// checkSecretClear rejects a clear flag combined with a new secret as
-// ambiguous. Config keeps the saved secret when the submitted one is empty.
-func checkSecretClear(value string, clearRequested bool, clearField, valueField string) error {
-	if clearRequested && value != "" {
-		return fmt.Errorf("%s: conflicts with non-empty %s", clearField, valueField)
-	}
-	return nil
 }
 
 // handleAPITestWebhook tests webhook notification connectivity.

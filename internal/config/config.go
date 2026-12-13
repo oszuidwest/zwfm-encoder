@@ -44,7 +44,7 @@ var (
 
 	// ErrAudioInputUnchecked is returned when settings would switch to an
 	// audio input the caller did not check.
-	ErrAudioInputUnchecked = errors.New("audio input changed since it was checked")
+	ErrAudioInputUnchecked = errors.New("audio input change was not checked")
 )
 
 // Variable so persistence tests can exercise a failure after the atomic rename.
@@ -782,15 +782,6 @@ func (c *Config) save() (retErr error) {
 	return nil
 }
 
-// cloneDataLocked returns the persisted fields with copies of the stream and
-// recorder slices, which updates change in place.
-func (c *Config) cloneDataLocked() ConfigData {
-	data := c.ConfigData
-	data.Streaming.Streams = slices.Clone(data.Streaming.Streams)
-	data.Recording.Recorders = slices.Clone(data.Recording.Recorders)
-	return data
-}
-
 // Committed reports whether a save reached the file, also when storage did not
 // confirm it: the change is then in effect and the runtime must follow it.
 func Committed(err error) bool { return err == nil || errors.Is(err, ErrSaveCommitted) }
@@ -803,7 +794,10 @@ func (c *Config) update(change func(next *Config) error) error {
 	defer c.writeMu.Unlock()
 
 	c.mu.RLock()
-	next := &Config{ConfigData: c.cloneDataLocked(), filePath: c.filePath}
+	next := &Config{ConfigData: c.ConfigData, filePath: c.filePath}
+	// Updates change these slices in place.
+	next.Streaming.Streams = slices.Clone(next.Streaming.Streams)
+	next.Recording.Recorders = slices.Clone(next.Recording.Recorders)
 	c.mu.RUnlock()
 
 	if err := change(next); err != nil {
@@ -853,8 +847,7 @@ func (c *Config) AddStream(stream *types.Stream) error {
 	}
 
 	return c.update(func(next *Config) error {
-		// Generate unique ID
-		stream.ID = "stream-" + generateShortID(4)
+		stream.ID = "stream-" + randomHex(4)
 
 		// New streams are enabled by default
 		stream.Enabled = true
@@ -934,10 +927,9 @@ func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	}
 
 	return c.update(func(next *Config) error {
-		recorder.ID = "recorder-" + generateShortID(16)
+		recorder.ID = "recorder-" + randomHex(16)
 		recorder.FilePrefix = ""
 
-		// Apply retention days default if not specified
 		recorder.RetentionDays = cmp.Or(recorder.RetentionDays, types.DefaultRetentionDays)
 		// New recorders are enabled by default
 		recorder.Enabled = true
@@ -950,15 +942,6 @@ func (c *Config) AddRecorder(recorder *types.Recorder) error {
 		recorder.FilePrefix = next.Recording.Recorders[len(next.Recording.Recorders)-1].FilePrefix
 		return nil
 	})
-}
-
-// keptSecret returns the submitted value, or the saved one when none was
-// submitted and clearing was not asked for.
-func keptSecret(submitted, saved string, clearSaved bool) string {
-	if submitted == "" && !clearSaved {
-		return saved
-	}
-	return submitted
 }
 
 // RemoveRecorder removes a recorder from the configuration and persists the change.
@@ -1361,14 +1344,14 @@ func (s *SettingsUpdate) Validate() []string {
 	for _, issue := range (&types.ZabbixConfig{Port: s.ZabbixPort}).ValidationIssues() {
 		errs = append(errs, formatZabbixIssue("zabbix_"+issue.Field, issue))
 	}
-	if s.ClearGraphClientSecret && s.GraphClientSecret != "" {
-		errs = append(errs, "clear_graph_client_secret: conflicts with non-empty graph_client_secret")
+	if msg := SecretClearConflict(s.GraphClientSecret, s.ClearGraphClientSecret, "graph_client_secret", "clear_graph_client_secret"); msg != "" {
+		errs = append(errs, msg)
 	}
 	if msg := validateMaxDurationMinutes("recording_max_duration_minutes", s.RecordingMaxDurationMinutes); msg != "" {
 		errs = append(errs, msg)
 	}
-	if s.ClearWebhookURL && s.WebhookURL != "" {
-		errs = append(errs, "clear_webhook_url: conflicts with non-empty webhook_url")
+	if msg := SecretClearConflict(s.WebhookURL, s.ClearWebhookURL, "webhook_url", "clear_webhook_url"); msg != "" {
+		errs = append(errs, msg)
 	}
 
 	return errs
@@ -1438,8 +1421,27 @@ func GenerateAPIKey() string {
 	return rand.Text()
 }
 
-func generateShortID(n int) string {
+func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b) // Never fails; see crypto/rand.Read.
 	return hex.EncodeToString(b)
+}
+
+// keptSecret returns submitted, or saved when submitted is empty and
+// clearSaved is false: the API never sends secrets back, so an empty one means
+// unchanged.
+func keptSecret(submitted, saved string, clearSaved bool) string {
+	if submitted == "" && !clearSaved {
+		return saved
+	}
+	return submitted
+}
+
+// SecretClearConflict returns a validation message for a request that both
+// clears and sets a secret, which is ambiguous, or "" if it does not.
+func SecretClearConflict(submitted string, clearSaved bool, field, clearField string) string {
+	if clearSaved && submitted != "" {
+		return clearField + ": conflicts with non-empty " + field
+	}
+	return ""
 }
