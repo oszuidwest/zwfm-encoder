@@ -202,15 +202,13 @@ func sendDumpReadyEmailWithClient(
 	var attachments []graphmail.Attachment
 	if data.Result != nil && data.Result.Error == nil && data.Result.FilePath != "" {
 		fileData, err := os.ReadFile(data.Result.FilePath)
-		if err == nil {
-			if len(fileData) > 0 { // An empty file is not attached.
-				attachments = []graphmail.Attachment{{Name: data.Result.Filename, ContentType: "audio/mpeg", Data: fileData}}
-				body += fmt.Sprintf("\n\nAudio recording attached (15s before and after the %s).", incidentNoun(data.Trigger))
-			}
-		} else {
+		if err != nil {
 			slog.Warn("audio dump file unreadable, sending email without attachment",
 				"path", data.Result.FilePath, "error", err)
 			body += fmt.Sprintf("\n\nAudio recording unavailable (file could not be read: %s).", err)
+		} else if len(fileData) > 0 {
+			attachments = []graphmail.Attachment{{Name: data.Result.Filename, ContentType: "audio/mpeg", Data: fileData}}
+			body += fmt.Sprintf("\n\nAudio recording attached (15s before and after the %s).", incidentNoun(data.Trigger))
 		}
 	}
 
