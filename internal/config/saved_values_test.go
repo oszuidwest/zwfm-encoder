@@ -132,6 +132,46 @@ func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
 	}
 }
 
+func TestKeptWebhookIsTheOneSavedLast(t *testing.T) {
+	cfg, _ := newLoadedConfig(t)
+	seed := minimalValidUpdate()
+	seed.WebhookURL = "https://hooks.example.com/old-token"
+	if _, err := cfg.ApplySettings(seed, true); err != nil {
+		t.Fatal(err)
+	}
+	syncing, release := holdDirSync(t)
+
+	save := func(webhookURL string) <-chan error {
+		done := make(chan error, 1)
+		update := minimalValidUpdate()
+		update.AudioInput = seed.AudioInput
+		update.WebhookURL = webhookURL
+		go func() {
+			_, err := cfg.ApplySettings(update, false)
+			done <- err
+		}()
+		return done
+	}
+	rotated := save("https://hooks.example.com/rotated-token")
+	select {
+	case <-syncing:
+	case err := <-rotated:
+		t.Fatalf("ApplySettings() = %v before the directory sync", err)
+	}
+	// Starts while the rotation is saved but not yet in effect.
+	kept := save("")
+	time.Sleep(50 * time.Millisecond)
+	release()
+	for _, done := range []<-chan error{rotated, kept} {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := cfg.Snapshot().WebhookURL; got != "https://hooks.example.com/rotated-token" {
+		t.Fatalf("webhook URL = %q, want the rotation saved before the save that kept it", got)
+	}
+}
+
 func TestUpdateStreamReturnsTheSavedStream(t *testing.T) {
 	t.Parallel()
 	cfg, _ := newLoadedConfig(t)
