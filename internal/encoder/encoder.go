@@ -728,9 +728,9 @@ func (e *Encoder) ApplySettingsEffects() {
 	// leave an older read applied last.
 	e.settingsEffectsMu.Lock()
 	defer e.settingsEffectsMu.Unlock()
-	e.UpdateSilenceDumpConfig()
-	e.UpdateRecordingMaxDuration()
-	e.InvalidateGraphSecretExpiryCache()
+	e.updateSilenceDumpConfig()
+	e.updateRecordingMaxDuration()
+	e.invalidateGraphSecretExpiryCache()
 }
 
 // startStream uses runID zero for manual starts and otherwise requires that run.
@@ -787,16 +787,16 @@ func (e *Encoder) GraphSecretExpiry() types.SecretExpiryInfo {
 	return e.secretExpiryChecker.Info()
 }
 
-// InvalidateGraphSecretExpiryCache clears the cached secret expiry info.
-func (e *Encoder) InvalidateGraphSecretExpiryCache() {
+// invalidateGraphSecretExpiryCache clears the cached secret expiry info.
+func (e *Encoder) invalidateGraphSecretExpiryCache() {
 	if e.secretExpiryChecker != nil {
 		graphCfg := e.config.GraphConfig()
 		e.secretExpiryChecker.UpdateConfig(&graphCfg)
 	}
 }
 
-// UpdateRecordingMaxDuration applies the current max duration setting to the recording manager.
-func (e *Encoder) UpdateRecordingMaxDuration() {
+// updateRecordingMaxDuration applies the current max duration setting to the recording manager.
+func (e *Encoder) updateRecordingMaxDuration() {
 	if e.recordingManager == nil {
 		return
 	}
@@ -804,8 +804,8 @@ func (e *Encoder) UpdateRecordingMaxDuration() {
 	e.recordingManager.SetMaxDurationMinutes(snap.RecordingMaxDurationMinutes)
 }
 
-// UpdateSilenceDumpConfig applies the current silence dump configuration.
-func (e *Encoder) UpdateSilenceDumpConfig() {
+// updateSilenceDumpConfig applies the current silence dump configuration.
+func (e *Encoder) updateSilenceDumpConfig() {
 	if e.silenceDumpManager != nil {
 		snap := e.config.Snapshot()
 		e.silenceDumpManager.SetEnabled(snap.SilenceDumpEnabled)
