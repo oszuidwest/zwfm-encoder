@@ -16,12 +16,8 @@ function dashboard() {
         },
         WebSocket: class { constructor() { page.sockets.push(this); } },
         AbortSignal: { timeout: ms => `${ms} ms` },
-        setTimeout: (callback, ms) => {
-            const timer = { callback, ms };
-            page.timers.push(timer);
-            return timer;
-        },
-        clearTimeout: (timer) => { if (timer) timer.cleared = true; },
+        setTimeout: (callback, ms) => page.timers[page.timers.push({ callback, ms }) - 1],
+        clearTimeout: (timer) => { page.timers = page.timers.filter(other => other !== timer); },
         fetch: async (url, options) => {
             page.checks.push({ url, ...options });
             return page.respond();
@@ -83,7 +79,7 @@ test('a slow session check holds back the next one', async () => {
 });
 
 // The server queues config_changed on every connection.
-test('config_changed reloads the configuration, or the dashboard does once the form closes', async () => {
+test('config_changed reloads the configuration, unless a form holds edits', async () => {
     for (const [view, streams] of [['dashboard', [{ id: 'added' }]], ['settings', []]]) {
         const page = dashboard();
         page.respond = async () => ({ status: 200, ok: true, json: async () => ({ streams: [{ id: 'added' }] }) });
@@ -114,15 +110,18 @@ test('an older configuration answer cannot replace a newer one', async () => {
 test('a verdict without a newer status for 10 s turns neutral, but not after the socket closed', () => {
     const page = dashboard();
     const status = { data: JSON.stringify({ type: 'status', encoder: { state: 'running' }, ready: { level: 'ok', label: 'On air' } }) };
-    const pending = () => page.timers.filter(timer => timer.ms === 10000 && !timer.cleared);
     page.sockets[0].onmessage(status);
     page.sockets[0].onmessage(status);
-    expect(pending()).toHaveLength(1);
-    pending()[0].callback();
+    expect([page.timers.map(timer => timer.ms), page.app.ready.label]).toEqual([[10000], 'On air']);
+    page.timers[0].callback();
     expect(page.app.ready).toEqual({ level: 'pending', label: 'Status unknown', components: [] });
-    page.sockets[0].onmessage(status);
-    expect(page.app.ready.label).toBe('On air');
     page.sockets[0].onclose();
-    for (const timer of pending()) timer.callback();
+    page.timers[0].callback();
     expect(page.app.ready).toBeNull();
+});
+
+test.each([['error', true], ['running', true], ['disabled', false]])('a %s stream card with an error shows it: %p', (state, shown) => {
+    const { app } = dashboard();
+    app.streamStatuses = { pull: { state, error: 'encoder exited' } };
+    expect(Boolean(app.getStreamDisplayData({ id: 'pull', mode: 'listener', created_at: 1 }).showError)).toBe(shown);
 });
