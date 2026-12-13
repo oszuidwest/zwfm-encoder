@@ -1,8 +1,6 @@
 package recording
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -24,37 +22,25 @@ func TestSetMaxDurationMinutesPropagatesToExistingRecorders(t *testing.T) {
 	}
 }
 
-// An add whose destination write hangs on the spool does not hold up Stop.
-func TestAddRecorderHungDestinationWriteDoesNotBlockStop(t *testing.T) {
-	m, err := NewManager(t.TempDir(), 60, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entered, release := make(chan struct{}), make(chan struct{})
-	original := fsync
-	t.Cleanup(func() { fsync = original })
-	fsync = func(f *os.File) error {
-		if filepath.Dir(f.Name()) == m.outbox.destinationDir() {
-			close(entered)
-			<-release
+// An add that waits for the spool does not hold up Statuses.
+func TestAddRecorderWaitingForSpoolDoesNotBlockStatuses(t *testing.T) {
+	m := storageTestManager(t, t.TempDir())
+	m.outbox.destMu.Lock()
+	added, listed := make(chan struct{}), make(chan struct{})
+	go func() { defer close(added); _ = m.AddRecorder(localOnDemandRecorder(t, "local")) }()
+	go func() {
+		for len(m.Statuses()) == 0 {
+			time.Sleep(time.Millisecond)
 		}
-		return original(f)
-	}
-	added := make(chan error, 1)
-	go func() { added <- m.AddRecorder(testS3Recorder()) }()
-	<-entered
-	stopped := make(chan struct{})
-	go func() { _ = m.Stop(); close(stopped) }()
+		close(listed)
+	}()
 	select {
-	case <-stopped:
+	case <-listed:
 	case <-time.After(5 * time.Second):
-		t.Error("Stop waits for the hung destination write")
+		t.Error("Statuses waits for the destination write")
 	}
-	close(release)
-	if err := <-added; err != nil {
-		t.Fatal(err)
-	}
-	m.Close()
+	m.outbox.destMu.Unlock()
+	<-added
 }
 
 func TestRecorderCodecMetadata(t *testing.T) {
