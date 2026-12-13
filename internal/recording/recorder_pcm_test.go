@@ -393,22 +393,26 @@ func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
 
 // startHeldPCM starts a PCM recording through a manager and holds its first
 // write until unhold.
-func startHeldPCM(t *testing.T, id string) (m *Manager, r *GenericRecorder, cfg *types.Recorder, unhold func()) {
+func startHeldPCM(t *testing.T) (*Manager, *GenericRecorder, func()) {
 	t.Helper()
 	entered, release := make(chan struct{}), make(chan struct{})
 	replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
-	cfg = localOnDemandRecorder(t, id)
+	cfg := localOnDemandRecorder(t, "held")
 	cfg.Codec = types.CodecPCM
-	m, r = startedTestManager(t, cfg)
-	unhold = sync.OnceFunc(func() { close(release) })
+	m, r := startedTestManager(t, cfg)
+	unhold := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unhold)
 	if err := m.StartRecorder(cfg.ID); err != nil {
 		t.Fatal(err)
 	}
 	waitForRecorderState(t, r, types.ProcessRunning)
 	r.WriteAudio(testPCM(pcmts.BlockFrames, 1))
-	<-entered
-	return m, r, cfg, unhold
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("write did not start")
+	}
+	return m, r, unhold
 }
 
 // A stop that a stuck write keeps from finishing returns after
@@ -424,12 +428,12 @@ func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				m, r, cfg, unhold := startHeldPCM(t, "held")
+				m, r, unhold := startHeldPCM(t)
 				file := r.currentFile()
 				r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2)) // Keeps the writer stuck.
 				start := time.Now()
 				defer time.AfterFunc(recorderCloseTimeout+time.Second, unhold).Stop()
-				if err := tc.stop(m, *cfg); !errors.Is(err, tc.wantErr) || time.Since(start) != recorderCloseTimeout {
+				if err := tc.stop(m, r.Config()); !errors.Is(err, tc.wantErr) || time.Since(start) != recorderCloseTimeout {
 					t.Fatalf("stop returned %v at %v", err, time.Since(start))
 				}
 				unhold()
@@ -444,13 +448,13 @@ func TestStopWaitIsBoundedByHeldWrite(t *testing.T) {
 // removal giving up on a held write does not report that stop as done.
 func TestStopAfterRemovalKeepsItsOwnDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m, _, cfg, unhold := startHeldPCM(t, "removed")
+		m, r, unhold := startHeldPCM(t)
 		wait := m.BeginStop()
-		go func() { _ = m.RemoveRecorder(cfg.ID) }()
+		go func() { _ = m.RemoveRecorder(r.id) }()
 		time.Sleep(time.Second)
 		start := time.Now()
 		if err := wait(); !errors.Is(err, errStillFinalizing) || time.Since(start) != recorderCloseTimeout {
-			t.Fatalf("stop returned %v at %v", err, time.Since(start))
+			t.Errorf("stop returned %v at %v", err, time.Since(start))
 		}
 		unhold()
 		synctest.Wait() // The helper finishes the file before the test dirs go.
