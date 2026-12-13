@@ -170,34 +170,28 @@ func TestWriteDoesNotBlockOnFullSubscriberQueue(t *testing.T) {
 }
 func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	t.Parallel()
-	server := newQueueTestServer(t)
-	conn := newFakeConn()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		server.handleSubscribe(conn)
-	}()
-	eventually(t, func() bool {
-		return server.ClientCount() == 1
-	}, "subscriber count to reach 1")
-	server.Shutdown()
-	if server.addSubscriber(&subscriber{conn: newFakeConn()}) {
-		t.Fatal("accepted a subscriber after Shutdown")
-	}
-	if err := server.Wait(); err != nil {
-		t.Fatalf("Wait() error = %v", err)
-	}
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("handleSubscribe did not return after Shutdown")
-	}
-	if !conn.isClosed() {
-		t.Fatal("subscriber connection was not closed")
-	}
-	if got := server.ClientCount(); got != 0 {
-		t.Fatalf("ClientCount() = %d, want 0", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		server := newQueueTestServer(t)
+		conn := newFakeConn()
+		go server.handleSubscribe(conn)
+		synctest.Wait()
+		if got := server.ClientCount(); got != 1 {
+			t.Fatalf("ClientCount() = %d, want 1", got)
+		}
+		server.Shutdown()
+		if server.addSubscriber(&subscriber{conn: newFakeConn()}) {
+			t.Fatal("accepted a subscriber after Shutdown")
+		}
+		if err := server.Wait(); err != nil {
+			t.Fatalf("Wait() error = %v", err)
+		}
+		if !conn.isClosed() {
+			t.Fatal("subscriber connection was not closed")
+		}
+		if got := server.ClientCount(); got != 0 {
+			t.Fatalf("ClientCount() = %d, want 0", got)
+		}
+	})
 }
 func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 	t.Parallel()

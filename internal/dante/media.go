@@ -11,18 +11,21 @@ import (
 	"net"
 	"os"
 	"time"
+
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 )
 
 const (
-	sampleRate         = 48000
-	mediaChannels      = 2
-	mediaHeaderSize    = 9
-	outputFrameSize    = 4
-	outputBatchSize    = 1920
+	sampleRate      = capture.SampleRate
+	mediaChannels   = capture.Channels
+	mediaHeaderSize = 9
+	outputFrameSize = capture.Channels * 2 // s16le
+	// 10 ms: the smallest chunk with which capture.Queue holds a second.
+	outputBatchSize    = capture.SampleRate / 100 * outputFrameSize
 	gapWait            = 4 * time.Millisecond
 	mediaTimeout       = 5 * time.Second
 	keepaliveInterval  = 200 * time.Millisecond
-	maximumGapInFrames = 48000
+	maximumGapInFrames = sampleRate // One second.
 )
 
 type mediaPacket struct {
@@ -254,8 +257,6 @@ func receiveMedia(
 // Other send errors come back as transient: the transmitter tolerates missed
 // keepalives, and the media timeout covers lasting failures.
 func sendKeepalive(conn net.PacketConn, target *net.UDPAddr) (transient, err error) {
-	// Not the loop's earlier now: flushing PCM to a slow reader can take longer
-	// than the interval, which would leave an already expired deadline.
 	if err := conn.SetWriteDeadline(time.Now().Add(keepaliveInterval)); err != nil {
 		return nil, fmt.Errorf("set keepalive deadline: %w", err)
 	}

@@ -118,7 +118,7 @@ func TestOpenCloseUnblocksAlreadyPendingRead(t *testing.T) {
 				defer func() { _ = r.Close() }()
 				readDone := make(chan error, 1)
 				go func() { _, err := r.Read(make([]byte, 4)); readDone <- err }()
-				synctest.Wait() // Read is durably blocked on the actual PCM pipe before Close.
+				synctest.Wait() // Read is durably blocked on the PCM queue before Close.
 				select {
 				case err := <-readDone:
 					t.Fatalf("Read returned before Close: %v", err)

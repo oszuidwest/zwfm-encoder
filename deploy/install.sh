@@ -4,7 +4,6 @@ export -n WEB_PASSWORD # A password from the environment is not passed on to the
 
 # Configuration
 GITHUB_REPO="oszuidwest/zwfm-encoder"
-ENCODER_SERVICE_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/main/deploy/encoder.service"
 INSTALL_DIR="/usr/local/bin"
 CONFIG_DIR="/etc/encoder"
 CONFIG_FILE="${CONFIG_DIR}/config.json"
@@ -151,10 +150,10 @@ if [ "$KEEP_CONFIG" != "y" ]; then
   # The encoder refuses to start with an unparseable heartbeat URL.
   while [ "$ENABLE_HEARTBEAT" == "y" ]; do
     prompt_user "HEARTBEAT_URL" "" "Enter the heartbeat URL to ping every minute" "str"
-    if [[ "$HEARTBEAT_URL" =~ ^https?://[^[:space:]\\]+$ ]]; then
+    if [[ "$HEARTBEAT_URL" =~ ^https?://[^/:?#[:space:]\\][^[:space:]\\]*$ ]]; then
       break
     fi
-    echo -e "${RED}Invalid heartbeat URL. It must start with http:// or https:// and contain no spaces or backslashes.${NC}"
+    echo -e "${RED}Invalid heartbeat URL. It must start with http:// or https:// followed by a host, and contain no spaces or backslashes.${NC}"
     HEARTBEAT_URL=""
   done
 else
@@ -217,8 +216,8 @@ if [ "$DO_UPDATES" == "y" ]; then
 fi
 
 # Install dependencies; alsa-utils provides alsamixer and restores mixer settings at boot
-echo -e "${BLUE}►► Installing libmp3lame, alsa-utils, and jq...${NC}"
-apt_install --silent libmp3lame0 alsa-utils jq
+echo -e "${BLUE}►► Installing alsa-utils and jq...${NC}"
+apt_install --silent alsa-utils jq
 
 # Create dedicated service user
 if ! id -u encoder &>/dev/null; then
@@ -266,6 +265,14 @@ if [ -z "$LATEST_RELEASE" ]; then
 fi
 echo -e "${GREEN}✓ Version: ${LATEST_RELEASE}${NC}"
 
+# Install what the chosen release needs: v1 encodes MP3 with FFmpeg, v2 with libmp3lame.
+MP3_PACKAGE="libmp3lame0"
+if [[ "$LATEST_RELEASE" == v1.* ]]; then
+  MP3_PACKAGE="ffmpeg"
+fi
+echo -e "${BLUE}►► Installing ${MP3_PACKAGE}...${NC}"
+apt_install --silent "$MP3_PACKAGE"
+
 # Download encoder binary
 ENCODER_ASSET_INFO=$(printf '%s' "$RELEASE_JSON" | jq -r \
   --arg versioned "encoder-${LATEST_RELEASE}-linux-arm64" '
@@ -291,7 +298,7 @@ if ! "${INSTALL_DIR}/encoder.new" -version > /dev/null 2>&1; then
   echo -e "${RED}Error: the downloaded encoder does not run; the installed one is unchanged.${NC}" >&2
   exit 1
 fi
-file_download "$ENCODER_SERVICE_URL" "$SERVICE_PATH" "systemd service" --backup
+file_download "https://raw.githubusercontent.com/${GITHUB_REPO}/${LATEST_RELEASE}/deploy/encoder.service" "$SERVICE_PATH" "systemd service" --backup
 mv "${INSTALL_DIR}/encoder.new" "${INSTALL_DIR}/encoder"
 
 # Stop existing service if running

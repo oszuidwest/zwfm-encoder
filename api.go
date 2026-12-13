@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,11 +125,13 @@ func redactRecorder(recorder *types.Recorder) types.RecorderResponse {
 	}
 }
 
+// validateRecorderLocalPath rejects a local path with "..", which config
+// allows; config checks that a needed path is present. The folder itself is
+// checked when recording, so a share that hangs does not hold up the save.
 func validateRecorderLocalPath(recorder *types.Recorder) error {
-	if recorder.StorageMode == types.StorageS3 {
+	if recorder.StorageMode == types.StorageS3 || recorder.LocalPath == "" {
 		return nil
 	}
-	// The recorder checks the folder when it records: a share that hangs must not hold the save.
 	return util.ValidatePath("local_path", recorder.LocalPath)
 }
 
@@ -214,33 +215,36 @@ func (s *Server) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := s.config.Snapshot()
-	audioInputChanged := req.AudioInput != cfg.AudioInput
-
-	preserveHiddenSettings(&req, &cfg)
-
 	errs := req.Validate()
 	// ALSA runs a command for a device like file:"|cmd", so a new input must be
 	// a listed device; an unchanged one (Dante, set in config.json) stays valid.
-	if audioInputChanged {
-		devices, err := listAudioDevices()
-		if err != nil {
-			s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
+	var audioInputChanged bool
+	var err error
+	for checkInput := req.AudioInput != s.config.AudioInput(); ; checkInput = true {
+		if checkInput {
+			devices, listErr := listAudioDevices()
+			if listErr != nil {
+				s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": listErr.Error()})
+				return
+			}
+			if !slices.ContainsFunc(devices, func(d audio.Device) bool { return d.ID == req.AudioInput }) {
+				errs = append(errs, "audio_input: must be a listed audio device")
+			}
+		}
+		if len(errs) > 0 {
+			s.writeJSON(w, http.StatusBadRequest, map[string]any{
+				"errors": errs,
+			})
 			return
 		}
-		if !slices.ContainsFunc(devices, func(d audio.Device) bool { return d.ID == req.AudioInput }) {
-			errs = append(errs, "audio_input: must be a listed audio device")
+
+		audioInputChanged, err = s.config.ApplySettings(&req, checkInput)
+		// Another save may have changed the input since the first read; retry
+		// with a device check.
+		if checkInput || !errors.Is(err, config.ErrAudioInputUnchecked) {
+			break
 		}
 	}
-	if len(errs) > 0 {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{
-			"errors": errs,
-		})
-		return
-	}
-
-	// Apply ALL settings atomically (single lock, single file write)
-	err := s.config.ApplySettings(&req)
 	if config.Committed(err) {
 		s.encoder.ApplySettingsEffects()
 		if audioInputChanged {
@@ -314,9 +318,8 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	password, err := preserveSecret(req.Password, "", req.ClearPassword, "clear_password", "password")
-	if err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.Password, req.ClearPassword, "password", "clear_password"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	mode, codec, host := streamRequestDefaults(&req)
@@ -326,7 +329,7 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 		Mode:     mode,
 		Host:     host,
 		Port:     req.Port,
-		Password: password,
+		Password: req.Password,
 		StreamID: req.StreamID,
 		Codec:    codec, // Already validated by UnmarshalJSON when present
 		Bitrate:  req.Bitrate,
@@ -339,7 +342,7 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persistence failures are server errors
-	err = s.config.AddStream(stream)
+	err := s.config.AddStream(stream)
 	if config.Committed(err) && s.encoder.State() == types.StateRunning {
 		if err := s.encoder.StartStream(stream.ID); err != nil {
 			slog.Warn("failed to start new stream", "stream_id", stream.ID, "error", err)
@@ -357,8 +360,7 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 // handleUpdateStream replaces a stream by ID.
 func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	existing := s.config.Stream(id)
-	if existing == nil {
+	if s.config.Stream(id) == nil {
 		s.writeError(w, http.StatusNotFound, "Stream not found")
 		return
 	}
@@ -367,26 +369,22 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	password, err := preserveSecret(req.Password, existing.Password, req.ClearPassword, "clear_password", "password")
-	if err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.Password, req.ClearPassword, "password", "clear_password"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	mode, codec, host := streamRequestDefaults(&req)
 
-	// Full replacement - preserve only ID and CreatedAt.
-	// For password: empty string means keep existing unless clear_password is true.
 	updated := &types.Stream{
-		ID:        id,
-		Enabled:   req.Enabled,
-		Mode:      mode,
-		Host:      host,
-		Port:      req.Port,
-		Password:  password,
-		StreamID:  req.StreamID,
-		Codec:     codec,
-		Bitrate:   req.Bitrate,
-		CreatedAt: existing.CreatedAt,
+		ID:       id,
+		Enabled:  req.Enabled,
+		Mode:     mode,
+		Host:     host,
+		Port:     req.Port,
+		Password: req.Password,
+		StreamID: req.StreamID,
+		Codec:    codec,
+		Bitrate:  req.Bitrate,
 	}
 
 	// Validate first - client error
@@ -396,7 +394,7 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persistence failures are server errors (not-found can happen on concurrent delete)
-	err = s.config.UpdateStream(updated)
+	err := s.config.UpdateStream(updated, req.ClearPassword)
 	if config.Committed(err) {
 		// The encoder owns the delay and binds the delayed start to the current source run.
 		s.encoder.RestartStream(id)
@@ -486,15 +484,8 @@ func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s3Secret, err := preserveSecret(
-		req.S3SecretAccessKey,
-		"",
-		req.ClearS3Secret,
-		"clear_s3_secret",
-		"s3_secret_access_key",
-	)
-	if err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.S3SecretAccessKey, req.ClearS3Secret, "s3_secret_access_key", "clear_s3_secret"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -509,7 +500,7 @@ func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 		S3Endpoint:        req.S3Endpoint,
 		S3Bucket:          req.S3Bucket,
 		S3AccessKeyID:     req.S3AccessKeyID,
-		S3SecretAccessKey: s3Secret,
+		S3SecretAccessKey: req.S3SecretAccessKey,
 		RetentionDays:     req.RetentionDays,
 	}
 
@@ -523,7 +514,6 @@ func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Persistence/manager failures are server errors
 	if err := s.encoder.AddRecorder(recorder); err != nil {
 		s.writeConfigError(w, err)
 		return
@@ -536,8 +526,7 @@ func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 // handleUpdateRecorder replaces a recorder by ID.
 func (s *Server) handleUpdateRecorder(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	existing := s.config.Recorder(id)
-	if existing == nil {
+	if s.config.Recorder(id) == nil {
 		s.writeError(w, http.StatusNotFound, "Recorder not found")
 		return
 	}
@@ -546,20 +535,11 @@ func (s *Server) handleUpdateRecorder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s3Secret, err := preserveSecret(
-		req.S3SecretAccessKey,
-		existing.S3SecretAccessKey,
-		req.ClearS3Secret,
-		"clear_s3_secret",
-		"s3_secret_access_key",
-	)
-	if err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	if msg := config.SecretClearConflict(req.S3SecretAccessKey, req.ClearS3Secret, "s3_secret_access_key", "clear_s3_secret"); msg != "" {
+		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
-	// Full replacement; ID, CreatedAt and (in config) FilePrefix are preserved.
-	// For S3 secret: empty string means keep existing unless clear_s3_secret is true.
 	updated := &types.Recorder{
 		ID:                id,
 		Name:              req.Name,
@@ -572,23 +552,17 @@ func (s *Server) handleUpdateRecorder(w http.ResponseWriter, r *http.Request) {
 		S3Endpoint:        req.S3Endpoint,
 		S3Bucket:          req.S3Bucket,
 		S3AccessKeyID:     req.S3AccessKeyID,
-		S3SecretAccessKey: s3Secret,
+		S3SecretAccessKey: req.S3SecretAccessKey,
 		RetentionDays:     req.RetentionDays,
-		CreatedAt:         existing.CreatedAt,
 	}
 
-	// Validate first - client error
-	if err := updated.Validate(); err != nil {
-		s.writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
+	// Config validates the rest once the saved secret is filled in.
 	if err := validateRecorderLocalPath(updated); err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	// Persistence/manager failures are server errors (not-found can happen on concurrent delete)
-	if err := s.encoder.UpdateRecorder(updated); err != nil {
+	if err := s.encoder.UpdateRecorder(updated, req.ClearS3Secret); err != nil {
 		s.writeConfigError(w, err)
 		return
 	}
@@ -747,31 +721,6 @@ func deref[T any](p *T, fallback T) T {
 		return *p
 	}
 	return fallback
-}
-
-// preserveSecret resolves a submitted secret against the stored one: empty
-// keeps the saved value, non-empty replaces it, and the clear flag blanks it.
-// A clear flag combined with a new value is rejected as ambiguous.
-func preserveSecret(value, saved string, clearRequested bool, clearField, valueField string) (string, error) {
-	if clearRequested && value != "" {
-		return "", fmt.Errorf("%s: conflicts with non-empty %s", clearField, valueField)
-	}
-	if clearRequested {
-		return "", nil
-	}
-	return cmp.Or(value, saved), nil
-}
-
-// preserveHiddenSettings keeps saved hidden values when settings forms submit
-// empty placeholders. Clear flags bypass preservation so Validate can report
-// conflicts with newly submitted values.
-func preserveHiddenSettings(req *config.SettingsUpdate, cfg *config.Snapshot) {
-	if !req.ClearWebhookURL {
-		req.WebhookURL = cmp.Or(req.WebhookURL, cfg.WebhookURL)
-	}
-	if !req.ClearGraphClientSecret {
-		req.GraphClientSecret = cmp.Or(req.GraphClientSecret, cfg.GraphClientSecret)
-	}
 }
 
 // handleAPITestWebhook tests webhook notification connectivity.
@@ -1152,13 +1101,16 @@ func alarm(active bool, severity types.Severity, message string) types.ReadyComp
 	return types.ReadyComponent{Severity: severity, Message: message}
 }
 
-// readyRecorders needs every enabled recorder running without an error, or an
-// on-demand one stopped between recordings.
+// readyRecorders requires the recording manager even with no enabled recorders
+// because it uploads queued recordings.
 func readyRecorders(
 	recordingAvailable bool,
 	recorders []types.Recorder,
 	statuses map[string]types.ProcessStatus,
 ) types.ReadyComponent {
+	if !recordingAvailable {
+		return types.ReadyComponent{Severity: types.SeverityWarning, Message: "Recording unavailable"}
+	}
 	enabled, failing, stopped := 0, 0, 0
 	for i := range recorders {
 		recorder := &recorders[i]
@@ -1176,8 +1128,6 @@ func readyRecorders(
 		}
 	}
 	switch {
-	case enabled > 0 && !recordingAvailable:
-		return types.ReadyComponent{Severity: types.SeverityWarning, Message: "Recording unavailable"}
 	case failing > 0:
 		return types.ReadyComponent{Severity: types.SeverityWarning, Message: fmt.Sprintf("%d of %d recorders failing", failing, enabled)}
 	case stopped > 0:

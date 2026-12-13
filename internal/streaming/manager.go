@@ -73,6 +73,7 @@ type Stream struct {
 	mode       types.StreamMode // snapshot of the launch-time mode, already defaulted via ModeOrDefault
 	lastError  string
 	startTime  time.Time
+	stable     bool // set with stream_stable
 	retryCount int
 	backoff    *util.Backoff
 	audioCh    chan []byte
@@ -168,13 +169,12 @@ func (m *Manager) emitEventWithMode(
 // maybeEmitStable emits stream_stable only for the same running stream instance.
 // Pointer identity protects fast restarts that reuse the stream ID.
 func (m *Manager) maybeEmitStable(id string, started *Stream) {
-	m.mu.RLock()
-	cur, exists := m.streams[id]
-	stable := exists && cur == started && cur.state == types.ProcessRunning
-	mode := started.mode
-	m.mu.RUnlock()
+	m.mu.Lock()
+	stable := m.streams[id] == started && started.state == types.ProcessRunning
+	started.stable = stable
+	m.mu.Unlock()
 	if stable {
-		m.emitEventWithMode(id, mode, "stream_stable", "Stream connected and stable", "", 0)
+		m.emitEventWithMode(id, started.mode, "stream_stable", "Stream connected and stable", "", 0)
 	}
 }
 
@@ -247,7 +247,7 @@ func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bo
 	if stream.ModeOrDefault() == types.StreamModeListener {
 		started, err = m.startListenerFanout(ctx, stream, placeholder)
 	} else {
-		started, err = m.startCaller(ctx, stream, placeholder)
+		started, err = m.startCaller(ctx, stream, placeholder, dialSRT(stream, callerSRTConfig(stream)))
 	}
 	if err != nil && errors.Is(context.Cause(ctx), errStoppedByUser) {
 		// Stop removed the claim mid-startup; as after a successful start, that
@@ -319,12 +319,12 @@ func (m *Manager) claimStream(
 	return placeholder, ctx, nil
 }
 
-func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
+func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeholder *Stream, dial dialFunc) (*Stream, error) {
 	retryCount, backoff := placeholder.retryCount, placeholder.backoff
 
 	slog.Info("starting stream", "stream_id", stream.ID, "host", stream.Host, "port", stream.Port, "codec", stream.Codec)
 
-	result, err := proc.AsProcess(startSRTCaller(ctx, stream, dialSRT(stream, callerSRTConfig(stream)), m.startEncoder))
+	result, err := startSRTCaller(ctx, stream, dial, m.startEncoder)
 	if err != nil {
 		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
@@ -355,6 +355,15 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 	m.mu.Unlock()
 
 	go m.runWriter(stream.ID, s)
+	// Start the wait before the stream_started callback, which can block.
+	go func(id string) {
+		time.Sleep(time.Until(s.startTime.Add(types.StableThreshold)))
+		select {
+		case <-result.connected:
+			m.maybeEmitStable(id, s)
+		case <-result.done:
+		}
+	}(stream.ID)
 
 	m.emitEventWithMode(
 		stream.ID,
@@ -364,12 +373,6 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		"",
 		0,
 	)
-
-	// Guard the stable event against restarts during the stability window.
-	go func() {
-		time.Sleep(types.StableThreshold)
-		m.maybeEmitStable(stream.ID, s)
-	}()
 
 	return s, nil
 }
@@ -736,7 +739,6 @@ func (m *Manager) Statuses() map[string]types.ProcessStatus {
 	statuses := make(map[string]types.ProcessStatus)
 	for id, stream := range m.streams {
 		isRunning := stream.state == types.ProcessRunning
-		runDuration := time.Since(stream.startTime)
 		isListener := stream.mode == types.StreamModeListener
 		encoderRunning := false
 		clientCount := int64(0)
@@ -755,12 +757,12 @@ func (m *Manager) Statuses() map[string]types.ProcessStatus {
 
 		var uptime string
 		if isRunning {
-			uptime = util.FormatDuration(runDuration.Milliseconds())
+			uptime = util.FormatDuration(time.Since(stream.startTime).Milliseconds())
 		}
 
 		statuses[id] = types.ProcessStatus{
 			State:          stream.state,
-			Stable:         isRunning && !isListener && runDuration >= types.StableThreshold,
+			Stable:         isRunning && stream.stable,
 			RetryCount:     stream.retryCount,
 			Error:          errMsg,
 			Uptime:         uptime,

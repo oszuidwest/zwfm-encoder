@@ -38,7 +38,7 @@ func TestRecorderNameCollisions(t *testing.T) {
 
 				var err error
 				if update {
-					err = cfg.UpdateRecorder(candidate)
+					err = cfg.UpdateRecorder(candidate, false)
 				} else {
 					err = cfg.AddRecorder(candidate)
 				}
@@ -66,7 +66,7 @@ func TestRecorderNameAllowsOwnNameAndDistinctNames(t *testing.T) {
 		if err := cfg.AddRecorder(recorder); err != nil {
 			t.Fatal(err)
 		}
-		if err := cfg.UpdateRecorder(recorder); err != nil {
+		if err := cfg.UpdateRecorder(recorder, false); err != nil {
 			t.Fatalf("updating own unchanged name: %v", err)
 		}
 	}

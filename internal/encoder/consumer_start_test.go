@@ -50,11 +50,8 @@ func TestStopCancelsDelayedProductionConsumerStarts(t *testing.T) {
 			}
 			canceled := make(chan struct{})
 			e.sourceCancel = func() { close(canceled) }
-			previous := slog.Default()
-			previousOutput, previousFlags := log.Writer(), log.Flags()
-			entered, blocked, started := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			release := sync.OnceFunc(func() { close(blocked) })
-			slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: tc.message, entered: entered, blocked: blocked}))
+			entered, release := holdLog(t, tc.message)
+			started := make(chan struct{})
 			go func() {
 				defer close(started)
 				if tc.manual {
@@ -66,9 +63,6 @@ func TestStopCancelsDelayedProductionConsumerStarts(t *testing.T) {
 			t.Cleanup(func() {
 				release()
 				<-started
-				slog.SetDefault(previous)
-				log.SetOutput(previousOutput)
-				log.SetFlags(previousFlags)
 			})
 			select {
 			case <-entered:
@@ -147,20 +141,13 @@ func TestStopCancelsSourceBeforeStoppingConsumers(t *testing.T) {
 	}
 	canceled := make(chan struct{})
 	e.sourceCancel = func() { close(canceled) }
-	previous := slog.Default()
-	previousOutput, previousFlags := log.Writer(), log.Flags()
-	entered, blocked := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(blocked) })
-	slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "recording manager stopped", entered: entered, blocked: blocked}))
+	entered, release := holdLog(t, "recording manager stopped")
 	stopped := make(chan error, 1)
 	t.Cleanup(func() {
 		release()
 		if err := <-stopped; err != nil {
 			t.Error(err)
 		}
-		slog.SetDefault(previous)
-		log.SetOutput(previousOutput)
-		log.SetFlags(previousFlags)
 	})
 	go func() { stopped <- e.Stop() }()
 	select {
@@ -185,21 +172,14 @@ func TestStopEndsRecordingsWhileSourceStops(t *testing.T) {
 	if err := e.recordingManager.Start(); err != nil {
 		t.Fatal(err)
 	}
-	previous := slog.Default()
-	previousOutput, previousFlags := log.Writer(), log.Flags()
-	entered, blocked := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(blocked) })
+	entered, release := holdLog(t, "recording manager stopped")
 	finishSource := sync.OnceFunc(func() { close(loopDone) })
-	slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "recording manager stopped", entered: entered, blocked: blocked}))
 	var stopErr error
 	stopped := make(chan struct{})
 	t.Cleanup(func() {
 		finishSource()
 		release()
 		<-stopped
-		slog.SetDefault(previous)
-		log.SetOutput(previousOutput)
-		log.SetFlags(previousFlags)
 	})
 	go func() { stopErr = e.Stop(); close(stopped) }()
 	select {
@@ -217,6 +197,23 @@ func TestStopEndsRecordingsWhileSourceStops(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Stop did not return after the source and recordings stopped")
 	}
+}
+
+// holdLog blocks the first matching log message until release. Use it only in
+// serial tests: it replaces the default logger. Register cleanup afterward so
+// release and join run before the logger is restored.
+func holdLog(t *testing.T, message string) (entered <-chan struct{}, release func()) {
+	t.Helper()
+	previous := slog.Default()
+	previousOutput, previousFlags := log.Writer(), log.Flags()
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+	})
+	reached, blocked := make(chan struct{}), make(chan struct{})
+	slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: message, entered: reached, blocked: blocked}))
+	return reached, sync.OnceFunc(func() { close(blocked) })
 }
 
 type delayedStartLog struct {
@@ -237,7 +234,6 @@ func (h *delayedStartLog) Handle(ctx context.Context, record slog.Record) error 
 // A saved stream must not keep its old process: it restarts with the saved
 // settings, or with the next source run while the input is being reopened.
 func TestSavedStreamFollowsSettings(t *testing.T) {
-	// Keep this test serial: one case swaps the package-wide default logger.
 	for _, tc := range []struct {
 		name                            string
 		enabled, outage, backDuringStop bool
@@ -280,7 +276,7 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 
 			// The operator saves the stream, as handleUpdateStream does.
 			stream.Enabled, stream.Bitrate = tc.enabled, 256
-			if err := e.config.UpdateStream(&stream); err != nil {
+			if err := e.config.UpdateStream(&stream, false); err != nil {
 				t.Fatal(err)
 			}
 			publishRun2 := func() {
@@ -354,11 +350,8 @@ func acceptingSRTServer(t *testing.T) int {
 // stop is in progress, after RestartStream checked the encoder state.
 func restartWhileRunPublishes(t *testing.T, e *Encoder, streamID string, publish func()) {
 	t.Helper()
-	previous := slog.Default()
-	previousOutput, previousFlags := log.Writer(), log.Flags()
-	entered, blocked, restarted := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(blocked) })
-	slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "stopping stream", entered: entered, blocked: blocked}))
+	entered, release := holdLog(t, "stopping stream")
+	restarted := make(chan struct{})
 	go func() {
 		defer close(restarted)
 		e.RestartStream(streamID)
@@ -366,9 +359,6 @@ func restartWhileRunPublishes(t *testing.T, e *Encoder, streamID string, publish
 	t.Cleanup(func() {
 		release()
 		<-restarted
-		slog.SetDefault(previous)
-		log.SetOutput(previousOutput)
-		log.SetFlags(previousFlags)
 	})
 	select {
 	case <-entered:

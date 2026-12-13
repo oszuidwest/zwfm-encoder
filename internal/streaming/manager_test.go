@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	srt "github.com/datarhei/gosrt"
 	"github.com/oszuidwest/zwfm-encoder/internal/proc"
 	"github.com/oszuidwest/zwfm-encoder/internal/proc/proctest"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
@@ -121,6 +123,40 @@ func TestMaybeEmitStableOnlyForSameRunningInstance(t *testing.T) {
 				t.Errorf("maybeEmitStable emitted=%v, want %v (events=%v)",
 					emitted, tc.wantEmit, events)
 			}
+		})
+	}
+}
+
+func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
+	for connect, want := range map[bool][]string{
+		true:  {"stream_started", "stream_stable"},
+		false: {"stream_started"},
+	} {
+		t.Run("connect="+strconv.FormatBool(connect), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				dial := gatedDial(newFakeConn(), release)
+				if !connect {
+					dial = func(context.Context) (srt.Conn, error) { <-release; return nil, errors.New("lookup timeout") }
+				}
+				m := NewManagerWith(fakeStart(longRunning))
+				events := recordStreamEvents(m)
+				cfg := validStream()
+				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+				if _, err := m.startCaller(ctx, cfg, placeholder, dial); err != nil {
+					t.Fatal(err)
+				}
+				defer m.Stop(cfg.ID)
+				time.Sleep(2 * types.StableThreshold)
+				if m.Statuses()[cfg.ID].Stable || len(events.names()) != 1 {
+					t.Errorf("stable = true or events %v while the dial is held", events.names())
+				}
+				close(release)
+				synctest.Wait()
+				if stable := m.Statuses()[cfg.ID].Stable; stable != connect || !slices.Equal(events.names(), want) {
+					t.Fatalf("stable = %t, events %v after the dial returned; want %t, %v", stable, events.names(), connect, want)
+				}
+			})
 		})
 	}
 }
