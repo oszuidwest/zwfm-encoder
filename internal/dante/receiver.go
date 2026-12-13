@@ -149,7 +149,7 @@ func selectLocalAddress(interfaceID string, interfaces []net.Interface, transmit
 }
 
 func (r *Receiver) run(ctx context.Context) {
-	stopInterrupt := context.AfterFunc(ctx, func() { _ = r.mediaConn.Close() })
+	context.AfterFunc(ctx, func() { _ = r.mediaConn.Close() })
 	// capture.Queue needs chunks of 10 ms or more to hold a second.
 	bufferedOutput := bufio.NewWriterSize(queueWriter{r.queue}, outputBatchSize)
 	err := receiveMedia(
@@ -164,7 +164,6 @@ func (r *Receiver) run(ctx context.Context) {
 	} else {
 		_ = bufferedOutput.Flush()
 	}
-	stopInterrupt()
 	_ = r.mediaConn.Close()
 	r.queue.End(err)
 

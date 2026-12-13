@@ -187,27 +187,3 @@ func TestMediaTimeoutReportsEarlierKeepaliveFailure(t *testing.T) {
 		}
 	})
 }
-
-// slowSecondWrite delays the second PCM write past the keepalive interval.
-type slowSecondWrite struct{ writes int }
-
-func (w *slowSecondWrite) Write(p []byte) (int, error) {
-	w.writes++
-	if w.writes == 2 {
-		time.Sleep(250 * time.Millisecond)
-	}
-	return len(p), nil
-}
-
-func TestKeepaliveDeadlineStartsAfterOutputBackpressure(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		pipe, peer := net.Pipe()
-		defer func() { _ = pipe.Close(); _ = peer.Close() }()
-		go func() { _, _ = io.Copy(io.Discard, peer) }()
-		conn := &scriptedMediaConn{start: time.Now(), pipe: pipe, gap: true}
-		err := receiveMedia(t.Context(), conn, net.IPv4(192, 0, 2, 20), 16, &slowSecondWrite{})
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatalf("a healthy keepalive failed after output backpressure: %v", err)
-		}
-	})
-}

@@ -54,7 +54,7 @@ func TestReceiverStaysLiveAfterReaderStall(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Read after %s: %v", time.Since(start), err)
 			}
-			for offset := 0; offset+4 <= n; offset += 4 {
+			for offset := 0; offset+outputFrameSize <= n; offset += outputFrameSize {
 				left := uint64(binary.LittleEndian.Uint16(buffer[offset:]))
 				right := uint64(binary.LittleEndian.Uint16(buffer[offset+2:]))
 				frame := (right-1)<<16 | left
