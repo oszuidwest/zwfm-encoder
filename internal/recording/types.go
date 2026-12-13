@@ -30,6 +30,9 @@ var (
 
 	// ErrManagerNotRunning is returned when trying to start a recorder while recording is stopped.
 	ErrManagerNotRunning = errors.New("recording is not running")
+
+	// ErrRecorderNotFound is returned for a recorder ID the manager does not have.
+	ErrRecorderNotFound = errors.New("recorder not found")
 )
 
 // S3Config is the configuration for S3-compatible storage.

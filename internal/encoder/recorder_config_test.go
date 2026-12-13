@@ -5,14 +5,20 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
+	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
+
+func testRecorder(t *testing.T, name string) *types.Recorder {
+	t.Helper()
+	return &types.Recorder{Name: name, Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
+		StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
+}
 
 func newRecorderConfigTest(t *testing.T, name string) (*Encoder, *types.Recorder, string) {
 	t.Helper()
@@ -23,34 +29,74 @@ func newRecorderConfigTest(t *testing.T, name string) (*Encoder, *types.Recorder
 	if err := e.config.Load(); err != nil {
 		t.Fatal(err)
 	}
-	return e, &types.Recorder{Name: name, Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
-		StorageMode: types.StorageLocal, LocalPath: t.TempDir()}, path
+	return e, testRecorder(t, name), path
+}
+
+// holdRecorderSync takes the lock that syncRecorder takes for id.
+func holdRecorderSync(e *Encoder, id string) (unlock func()) {
+	v, _ := e.recorderSyncs.LoadOrStore(id, new(sync.Mutex))
+	v.(*sync.Mutex).Lock()
+	return sync.OnceFunc(v.(*sync.Mutex).Unlock)
 }
 
 func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
-	// A fresh add cannot fail at runtime: the config generates a new ID.
+	e, recorder, path := newRecorderConfigTest(t, "Before")
+	spool := t.TempDir()
+	e.recordingManager.Close()
+	manager, err := recording.NewManager(spool, config.DefaultRecordingMaxDurationMinutes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.recordingManager = manager
+	recorder.StorageMode = types.StorageS3
+	recorder.S3Bucket, recorder.S3AccessKeyID, recorder.S3SecretAccessKey = "bucket", "key", "secret"
+	if err := e.AddRecorder(recorder); err != nil {
+		t.Fatal(err)
+	}
+	// The manager fails an update whose upload credentials it cannot store.
+	destinations := filepath.Join(spool, "outbox", "destinations")
+	if err := os.RemoveAll(destinations); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destinations, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder.Name = "After"
+	if err := e.UpdateRecorder(recorder, false); !errors.Is(err, config.ErrSaveCommitted) {
+		t.Fatalf("runtime failure = %v, want it reported as a saved change", err)
+	}
+	reloaded := config.New(path)
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, cfg := range []*config.Config{e.config, reloaded} {
+		if got := cfg.Recorder(recorder.ID); got == nil || got.Name != recorder.Name {
+			t.Fatalf("reported saved state differs from config: %+v", got)
+		}
+	}
+}
+
+func TestRecorderSaveBringsBackTheRuntimeInLine(t *testing.T) {
 	for _, operation := range []string{"update", "remove"} {
 		t.Run(operation, func(t *testing.T) {
 			e, recorder, path := newRecorderConfigTest(t, "Before")
-			e.recordingManager.SetMaxDurationMinutes(0)
-			var err error
-			// Config exists, but runtime has lost the recorder.
+			// Config has the recorder, the runtime does not.
 			if err := e.config.AddRecorder(recorder); err != nil {
 				t.Fatal(err)
 			}
-			switch operation {
-			case "update":
+			var err error
+			if operation == "update" {
 				recorder.Name = "After"
 				err = e.UpdateRecorder(recorder, false)
-			case "remove":
+			} else {
 				err = e.RemoveRecorder(recorder.ID)
 			}
-			switch {
-			case operation == "remove" && err != nil:
-				// A recorder the runtime never had is already in the wanted state.
-				t.Fatalf("removing a recorder missing from the runtime = %v, want success", err)
-			case operation != "remove" && !errors.Is(err, config.ErrSaveCommitted):
-				t.Fatalf("runtime failure = %v, want it reported as a saved change", err)
+			if err != nil {
+				t.Fatalf("%s of a recorder missing from the runtime = %v, want success", operation, err)
+			}
+			if _, inRuntime := e.recordingManager.Statuses()[recorder.ID]; inRuntime != (operation == "update") {
+				t.Fatalf("recorder in runtime = %v after %s", inRuntime, operation)
 			}
 			reloaded := config.New(path)
 			if err := reloaded.Load(); err != nil {
@@ -67,6 +113,22 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRemovedRecorderLeavesTheRuntime(t *testing.T) {
+	e, recorder, _ := newRecorderConfigTest(t, "Gone")
+	if err := e.AddRecorder(recorder); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RemoveRecorder(recorder.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := e.RecorderStatuses()[recorder.ID]; exists {
+		t.Fatal("a removed recorder is still in the runtime")
+	}
+	if _, locked := e.recorderSyncs.Load(recorder.ID); locked {
+		t.Fatal("a removed recorder kept its sync lock")
 	}
 }
 
@@ -107,7 +169,7 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 					t.Fatal(err)
 				}
 				recorder.Name = "After"
-				// Without it in the runtime, the attempt shows up in the error.
+				// Only the update can bring it back.
 				if err := e.recordingManager.RemoveRecorder(recorder.ID); err != nil {
 					t.Fatal(err)
 				}
@@ -125,11 +187,8 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 			if !errors.Is(err, config.ErrSaveCommitted) {
 				t.Fatalf("sync failure = %v, want a committed change", err)
 			}
-			if _, running := e.recordingManager.Statuses()[recorder.ID]; operation == "add" && !running {
-				t.Fatal("committed recorder was not added to the runtime")
-			}
-			if operation == "update" && !strings.Contains(err.Error(), "update recorder") {
-				t.Fatalf("committed update never reached the runtime: %v", err)
+			if _, running := e.recordingManager.Statuses()[recorder.ID]; !running {
+				t.Fatal("committed recorder did not reach the runtime")
 			}
 		})
 	}
@@ -137,15 +196,14 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 
 func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 	e, busy, _ := newRecorderConfigTest(t, "Busy")
-	other := &types.Recorder{Name: "Other", Codec: types.CodecMP3, RecordingMode: types.RecordingOnDemand,
-		StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
+	other := testRecorder(t, "Other")
 	for _, recorder := range []*types.Recorder{busy, other} {
 		if err := e.AddRecorder(recorder); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Stands in for an edit waiting on the recorder's finalization.
-	unlock := sync.OnceFunc(e.lockRecorder(busy.ID))
+	// Stands in for a sync waiting on the recorder's finalization.
+	unlock := holdRecorderSync(e, busy.ID)
 	defer unlock()
 
 	done := make(chan error, 1)
@@ -165,10 +223,12 @@ func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 	}
 
 	busyDone := make(chan error, 1)
-	go func() {
-		busy.Name = "Busy renamed"
-		busyDone <- e.UpdateRecorder(busy, false)
-	}()
+	renamed := *busy
+	renamed.Name = "Busy renamed"
+	go func() { busyDone <- e.UpdateRecorder(&renamed, false) }()
+	waitForCondition(t, 5*time.Second, "the busy recorder's save", func() bool {
+		return e.config.Recorder(busy.ID).Name == "Busy renamed"
+	})
 	select {
 	case err := <-busyDone:
 		t.Fatalf("an edit of the busy recorder did not wait for it: %v", err)
@@ -177,5 +237,42 @@ func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 	unlock()
 	if err := <-busyDone; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRecorderSyncAppliesTheLatestSave(t *testing.T) {
+	e, recorder, _ := newRecorderConfigTest(t, "Rec")
+	if err := e.AddRecorder(recorder); err != nil {
+		t.Fatal(err)
+	}
+	unlock := holdRecorderSync(e, recorder.ID)
+	defer unlock()
+
+	disabled := *recorder
+	disabled.Enabled = false
+	done := make(chan error, 1)
+	go func() { done <- e.UpdateRecorder(&disabled, false) }()
+	waitForCondition(t, 5*time.Second, "the disabling save", func() bool {
+		return !e.config.Recorder(recorder.ID).Enabled
+	})
+	// A later save whose own sync has not run yet.
+	enabled := *recorder
+	if err := e.config.UpdateRecorder(&enabled, false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the sync did not wait for its lock: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if e.recordingManager.Statuses()[recorder.ID].State == types.ProcessDisabled {
+		t.Fatal("the manager changed before the sync took its lock")
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if e.recordingManager.Statuses()[recorder.ID].State == types.ProcessDisabled {
+		t.Fatal("the sync applied the save it followed, not the latest one")
 	}
 }

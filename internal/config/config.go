@@ -927,18 +927,14 @@ func (c *Config) findRecorderIndex(id string) int {
 	})
 }
 
-// AddRecorder adds a recorder, with a new ID unless it has one, and persists
-// the change.
+// AddRecorder adds a recorder with a new ID and persists the change.
 func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	if err := recorder.Validate(); err != nil {
 		return err
 	}
 
-	if recorder.ID == "" {
-		recorder.ID = NewRecorderID()
-	}
-
 	return c.update(func(next *Config) error {
+		recorder.ID = "recorder-" + generateShortID(16)
 		recorder.FilePrefix = ""
 
 		// Apply retention days default if not specified
@@ -964,9 +960,6 @@ func keptSecret(submitted, saved string, clearSaved bool) string {
 	}
 	return submitted
 }
-
-// NewRecorderID returns a random recorder ID.
-func NewRecorderID() string { return "recorder-" + generateShortID(16) }
 
 // RemoveRecorder removes a recorder from the configuration and persists the change.
 func (c *Config) RemoveRecorder(id string) error {
