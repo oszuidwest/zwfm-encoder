@@ -935,18 +935,22 @@ func (c *Config) findRecorderIndex(id string) int {
 	})
 }
 
-// AddRecorder adds a recorder to the configuration and persists the change.
+// AddRecorder adds a recorder, with a new ID unless it has one, and persists
+// the change.
 func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	if err := recorder.Validate(); err != nil {
 		return err
 	}
 
-	return c.update(func(next *Config) error {
-		idBytes := make([]byte, 16)
-		if _, err := rand.Read(idBytes); err != nil {
-			return fmt.Errorf("failed to generate ID: %w", err)
+	if recorder.ID == "" {
+		id, err := NewRecorderID()
+		if err != nil {
+			return err
 		}
-		recorder.ID = "recorder-" + hex.EncodeToString(idBytes)
+		recorder.ID = id
+	}
+
+	return c.update(func(next *Config) error {
 		recorder.FilePrefix = ""
 
 		// Apply retention days default if not specified
@@ -962,6 +966,15 @@ func (c *Config) AddRecorder(recorder *types.Recorder) error {
 		recorder.FilePrefix = next.Recording.Recorders[len(next.Recording.Recorders)-1].FilePrefix
 		return nil
 	})
+}
+
+// NewRecorderID returns a random recorder ID.
+func NewRecorderID() (string, error) {
+	idBytes := make([]byte, 16)
+	if _, err := rand.Read(idBytes); err != nil {
+		return "", fmt.Errorf("failed to generate ID: %w", err)
+	}
+	return "recorder-" + hex.EncodeToString(idBytes), nil
 }
 
 // RemoveRecorder removes a recorder from the configuration and persists the change.
