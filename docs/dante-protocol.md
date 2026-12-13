@@ -170,7 +170,7 @@ At least every 250 ms, once media has been received, send a 2-byte UDP datagram 
 - Gap handling must run after every received datagram as well as when the socket is idle; packets can arrive faster than any idle timeout.
 - A gap larger than 48000 frames (1 s) is a terminal error.
 - If no valid media arrives for 5 seconds, reception ends with a timeout error.
-- Write output in batches of about 10 ms (1920 bytes) to limit wake-ups of the reader; flush remaining data when reception fails.
+- Write output in batches of about 10 ms (1920 bytes) to limit wake-ups of the reader; flush remaining data when reception ends.
 
 ## 6. Quality requirements
 

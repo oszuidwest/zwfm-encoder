@@ -161,9 +161,8 @@ func (r *Receiver) run(ctx context.Context) {
 	)
 	if ctx.Err() != nil {
 		err = nil
-	} else {
-		_ = bufferedOutput.Flush()
 	}
+	_ = bufferedOutput.Flush()
 	_ = r.mediaConn.Close()
 	r.queue.End(err)
 
