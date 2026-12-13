@@ -188,7 +188,7 @@ func TestMediaTimeoutReportsEarlierKeepaliveFailure(t *testing.T) {
 	})
 }
 
-// slowSecondWrite stalls the second PCM flush like a reader that pauses.
+// slowSecondWrite delays the second PCM write past the keepalive interval.
 type slowSecondWrite struct{ writes int }
 
 func (w *slowSecondWrite) Write(p []byte) (int, error) {

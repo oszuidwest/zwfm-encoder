@@ -10,7 +10,7 @@ All multi-byte integers on the wire are big-endian unless stated otherwise.
 
 ## 1. Required Go API
 
-Package name: `dante`. Allowed imports: the Go standard library and `golang.org/x/net` (already in `go.mod`). Go 1.27.
+Package name: `dante`. Allowed imports: the Go standard library, `golang.org/x/net` and `golang.org/x/sys/windows` (already in `go.mod`), and `internal/audio/capture` for its queue. Go 1.27.
 
 ```
 func IsInput(input string) bool
@@ -25,7 +25,8 @@ func (r *Receiver) Close() error
 - `IsInput` reports whether `input` parses as a URL whose scheme is `dante` (case-insensitive).
 - `Open` parses the input (section 2), discovers both channels (section 3), requests a flow (section 4), starts reception (section 5) in a background goroutine and returns. Any failure before returning must release every socket it opened. `Open` must honor `ctx` during discovery and flow setup.
 - Cancelling the `ctx` passed to `Open` (after `Open` returned) must stop reception and close the receiver, exactly as `Close` does.
-- `Read` returns interleaved stereo PCM: 48000 Hz, signed 16-bit little-endian, left sample then right sample. After reception ends, `Read` returns `io.EOF` for a clean stop (Close or context cancellation) or the terminal error otherwise.
+- `Read` returns interleaved stereo PCM: 48000 Hz, signed 16-bit little-endian, left sample then right sample. After reception ends, `Read` returns the PCM still queued, then `io.EOF` for a clean stop (Close or context cancellation) or the terminal error otherwise.
+- Reception never waits for the reader: PCM goes through a `capture.Queue`, which drops the oldest audio when the reader falls behind.
 - `Wait` blocks until reception has fully ended (including the stop-flow message of section 4.4) and returns `nil` for a clean stop or the terminal error.
 - `Close` is idempotent, safe to call concurrently with `Read` and `Wait`, and unblocks any pending `Read`.
 - The consumer calls `Read` continuously from its own goroutine.
@@ -169,7 +170,7 @@ At least every 250 ms, once media has been received, send a 2-byte UDP datagram 
 - Gap handling must run after every received datagram as well as when the socket is idle; packets can arrive faster than any idle timeout.
 - A gap larger than 48000 frames (1 s) is a terminal error.
 - If no valid media arrives for 5 seconds, reception ends with a timeout error.
-- Write output in batches of about 10 ms (1920 bytes) to limit wake-ups of the reader; flush remaining data when reception ends.
+- Write output in batches of about 10 ms (1920 bytes) to limit wake-ups of the reader; flush remaining data when reception fails.
 
 ## 6. Quality requirements
 
