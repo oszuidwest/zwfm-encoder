@@ -182,6 +182,38 @@ func TestReadLastIncludesRotatedLog(t *testing.T) {
 	wantMessages := []string{"newest", "newer", "older", "oldest"}
 	assertMessages(t, got, wantMessages)
 }
+
+// A restart restores the upload overdue state from the newest overdue or
+// cleared event, in the current log or else in the rotated one.
+func TestUploadOverdueOpenReadsNewestOverdueEvent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		rotated, current []Event // Oldest first.
+		want             bool
+	}{
+		{name: "no events"},
+		{name: "cleared", rotated: []Event{{Type: UploadOverdue}}, current: []Event{{Type: UploadOverdue}, {Type: UploadOverdueCleared}}},
+		{name: "open in the rotated log", rotated: []Event{{Type: UploadOverdue}}, current: []Event{{Type: StreamStarted}}, want: true},
+		{name: "open after a rotation", rotated: []Event{{Type: UploadOverdueCleared}}, current: []Event{{Type: UploadOverdue}, {Type: StreamStarted}}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "encoder.jsonl")
+			writeEvents(t, util.RotatedPath(path), tc.rotated)
+			writeEvents(t, path, tc.current)
+			logger, err := NewLogger(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = logger.Close() })
+			if open, err := logger.UploadOverdueOpen(); err != nil || open != tc.want {
+				t.Fatalf("UploadOverdueOpen() = %t, %v; want %t", open, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestReadLastHandlesLineLongerThanChunk(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "encoder.jsonl")
