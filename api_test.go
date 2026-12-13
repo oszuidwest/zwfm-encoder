@@ -1355,9 +1355,8 @@ func TestHandleStreamEndpointsRedactPassword(t *testing.T) {
 	}
 }
 func TestHandleCreateStreamListenerDefaults(t *testing.T) {
-	// Keep this test serial: it swaps the process-wide log output.
-	var logs bytes.Buffer
-	previous := log.Writer()
+	var logs bytes.Buffer // Keep this test serial: it swaps the process-wide log output.
+	defer log.SetOutput(log.Writer())
 	log.SetOutput(&logs)
 	s := freshServer(t)
 	s.encoder = &encoder.Encoder{}
@@ -1366,9 +1365,7 @@ func TestHandleCreateStreamListenerDefaults(t *testing.T) {
 		"host": "",
 		"port": 9000
 	}`)
-	log.SetOutput(previous)
 	assertStatus(t, rec, http.StatusCreated)
-	// An encoder that is not running starts the stream on its next run, not now.
 	if strings.Contains(logs.String(), "failed to start new stream") {
 		t.Fatalf("adding a stream to an encoder that is not running tried to start it: %s", logs.String())
 	}

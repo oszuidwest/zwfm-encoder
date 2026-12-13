@@ -33,15 +33,14 @@ func TestRunDistributorPublishesSilenceOnExit(t *testing.T) {
 	}
 }
 
-// The distributor passes whole frames only, so a read that ends inside a frame,
-// alone or after whole ones, cannot swap the channels for its consumers. The
-// second read ends one waveform point (480 frames) and two bytes into the next.
+// The distributor passes whole frames only, so a read that ends inside a frame
+// cannot swap the channels for its consumers.
 func TestRunDistributorKeepsFramesWhole(t *testing.T) {
 	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.state, e.sourceRunID, e.stopChan = types.StateRunning, 1, make(chan struct{})
 	pcm := bytes.Repeat([]byte{0xff, 0x7f, 0, 0}, LevelUpdateSamples) // Left loud, right silent.
-	reads := [][]byte{pcm[:2], pcm[2:1922], pcm[1922:]}
+	reads := [][]byte{pcm[:2], pcm[2:1922], pcm[1922:]}               // The second read ends after 480 whole frames and two bytes.
 	var levels audio.AudioLevels
 	var waveform []byte
 	e.sourceStdout = inputReadFunc(func(p []byte) (int, error) {

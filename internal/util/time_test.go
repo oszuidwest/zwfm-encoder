@@ -19,7 +19,6 @@ func TestFilenameTimeParsesSuffixedRecordingName(t *testing.T) {
 }
 
 func TestFormatDurationUnitBoundaries(t *testing.T) {
-	t.Parallel()
 	for ms, want := range map[int64]string{60000: "1m 0s", 3599000: "59m 59s", 3600000: "1h 0m", 86400000: "1d 0h"} {
 		if got := FormatDuration(ms); got != want {
 			t.Errorf("FormatDuration(%d) = %q, want %q", ms, got, want)

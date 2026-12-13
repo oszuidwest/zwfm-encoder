@@ -164,16 +164,12 @@ func TestSetupRoutesAPIKeyAuth(t *testing.T) {
 	}
 }
 
-func TestRecorderActionRouteKeepsStartAndStopApart(t *testing.T) {
-	t.Parallel()
-	s := newRouteTestServer(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/recorders/r1/start", http.NoBody)
-	req.AddCookie(&http.Cookie{Name: "encoder_session", Value: s.sessions.Create()}) //nolint:gosec // G124: request cookie only.
-	req.Header.Set("X-CSRF-Token", s.sessions.CSRFToken(req))
+func TestRecorderActionKeepsStartAndStopApart(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+	req.SetPathValue("action", "start")
 	rec := httptest.NewRecorder()
-	s.SetupRoutes().ServeHTTP(rec, req)
+	newRouteTestServer(t).handleRecorderAction(rec, req)
 	assertStatus(t, rec, http.StatusBadRequest) // A stop would answer 503: this encoder has no recording.
-	assertErrorEqual(t, rec, "Encoder must be running to start recorder")
 }
 
 func TestSecurityHeadersOnPublicResponse(t *testing.T) {

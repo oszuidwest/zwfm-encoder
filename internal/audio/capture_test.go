@@ -26,14 +26,9 @@ func withCachedDevices(t *testing.T, devices []Device) {
 func TestOpenCaptureOpensTheGivenDevice(t *testing.T) {
 	old := openPlatform
 	t.Cleanup(func() { openPlatform = old })
-	var opened string
-	openPlatform = func(_ context.Context, device string) (Source, error) {
-		opened = device
-		return nil, errors.New("no device")
-	}
-	_, _ = OpenCapture(t.Context(), "hw:1")
-	if opened != "hw:1" {
-		t.Fatalf("opened device %q, want hw:1", opened)
+	openPlatform = func(_ context.Context, device string) (Source, error) { return nil, errors.New(device) }
+	if _, err := OpenCapture(t.Context(), "hw:1"); err == nil || err.Error() != "hw:1" {
+		t.Fatalf("opened device %v, want hw:1", err)
 	}
 }
 
