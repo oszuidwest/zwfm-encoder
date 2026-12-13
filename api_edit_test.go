@@ -98,7 +98,6 @@ func TestOverlappingSettingsSaveKeepsNewerWebhook(t *testing.T) {
 		t.Fatalf("older save answered %d without listing devices", rec.Code)
 	}
 
-	// The device list holds no lock, so the newer save completes meanwhile.
 	newerDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() { newerDone <- postSettingsBody(t, s, newerBody) }()
 	select {
