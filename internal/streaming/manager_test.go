@@ -161,8 +161,7 @@ func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
 	}
 }
 
-// A run that fails while an event is logged: before the stability check it is
-// never stable, during stream_stable a Stop still comes before its failure.
+// A run that fails before the check is never stable; one that fails during stream_stable yields to a Stop.
 func TestCallerFailingAroundStableCheck(t *testing.T) {
 	for failOn, want := range map[string][]string{"stream_started": {"stream_started", "stream_stopped"}, "stream_stable": {"stream_started", "stream_stable", "stream_stopped"}} {
 		for range 20 { // a select picks at random
