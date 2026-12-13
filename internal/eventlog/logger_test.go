@@ -193,9 +193,9 @@ func TestUploadOverdueOpenReadsNewestOverdueEvent(t *testing.T) {
 		want             bool
 	}{
 		{name: "no events"},
-		{name: "cleared", current: []Event{{Type: UploadOverdue}, {Type: UploadOverdueCleared}}},
+		{name: "cleared", rotated: []Event{{Type: UploadOverdue}}, current: []Event{{Type: UploadOverdue}, {Type: UploadOverdueCleared}}},
 		{name: "open in the rotated log", rotated: []Event{{Type: UploadOverdue}}, current: []Event{{Type: StreamStarted}}, want: true},
-		{name: "open after a rotation", rotated: []Event{{Type: UploadOverdueCleared}}, current: []Event{{Type: UploadOverdue}}, want: true},
+		{name: "open after a rotation", rotated: []Event{{Type: UploadOverdueCleared}}, current: []Event{{Type: UploadOverdue}, {Type: StreamStarted}}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
