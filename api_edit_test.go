@@ -39,13 +39,13 @@ func TestOverlappingStreamEditKeepsNewerPassword(t *testing.T) {
 		defer func() { _ = body.Close() }()
 		s.handleUpdateStream(olderRec, older)
 	}()
-	olderBody := streamUpdateBody(t, "", false)
+	olderBody, newerBody := streamUpdateBody(t, "", false), streamUpdateBody(t, "rotated-password", false)
 	if _, err := sendBody.Write([]byte(olderBody[:1])); err != nil {
 		t.Fatal(err)
 	}
 
 	newer := make(chan *httptest.ResponseRecorder, 1)
-	go func() { newer <- putStream(t, s, id, streamUpdateBody(t, "rotated-password", false)) }()
+	go func() { newer <- putStream(t, s, id, newerBody) }()
 	select {
 	case rec := <-newer:
 		assertStatus(t, rec, http.StatusOK)
