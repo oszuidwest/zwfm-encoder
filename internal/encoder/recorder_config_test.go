@@ -23,11 +23,9 @@ func testRecorder(t *testing.T, name string) *types.Recorder {
 // its recording spool directory at spool.
 func newRecorderConfigTest(t *testing.T, name string) (e *Encoder, recorder *types.Recorder, path, spool string) {
 	t.Helper()
-	spool = t.TempDir()
-	e = newTestEncoderWithSpool(t, spool)
+	path, spool = filepath.Join(t.TempDir(), "config.json"), t.TempDir()
+	e = newTestEncoderAt(t, path, spool)
 	t.Cleanup(e.alertOrchestrator.Close)
-	path = filepath.Join(t.TempDir(), "config.json")
-	e.config = config.New(path)
 	if err := e.config.Load(); err != nil {
 		t.Fatal(err)
 	}
