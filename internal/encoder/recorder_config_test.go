@@ -267,8 +267,7 @@ func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 		}
 	}
 	// Stands in for an edit waiting on the recorder's finalization.
-	unlock := sync.OnceFunc(e.lockRecorder(busy.ID))
-	defer unlock()
+	defer e.lockRecorder(busy.ID)()
 
 	done := make(chan error, 1)
 	go func() {
@@ -287,7 +286,7 @@ func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 	}
 }
 
-// A disable stops the running recording even when a re-enable follows it.
+// A re-enable must keep the stop of the disable before it.
 func TestRecorderEditsReachTheManagerInOrder(t *testing.T) {
 	e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
 	recorder.Codec = types.CodecPCM
@@ -358,8 +357,13 @@ func TestRecorderEditHoldsItsLockThroughTheManagerCall(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
-			if tc.name != "add" {
+			switch tc.name {
+			case "update":
 				startRecordingWithoutClock(t, e, recorder)
+			case "remove":
+				if err := e.AddRecorder(recorder); err != nil {
+					t.Fatal(err)
+				}
 			}
 			entered, release := holdLog(t, tc.log)
 			var editErr error
