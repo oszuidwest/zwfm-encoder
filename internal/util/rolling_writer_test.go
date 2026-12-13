@@ -56,11 +56,12 @@ func TestRollingWriterRotatesAtCapAndReplacesPrevious(t *testing.T) {
 	w, path := newTestWriter(t)
 
 	gen1 := strings.Repeat("1", 60)
-	gen2 := strings.Repeat("2", 60)
+	gen2 := strings.Repeat("2", 64)
 	last := strings.Repeat("x", 5)
 
 	mustWrite(t, w, gen1)
-	mustWrite(t, w, gen2) // 60+60 > 64: rotates gen1 to .1 before writing
+	mustWrite(t, w, gen2[:32]) // 60+32 > 64: rotates gen1 to .1 before writing
+	mustWrite(t, w, gen2[32:]) // 32+32 fills the cap exactly: appends
 	if got := readFile(t, path+".1"); got != gen1 {
 		t.Fatalf("rotated file = %q, want %q", got, gen1)
 	}
@@ -68,7 +69,7 @@ func TestRollingWriterRotatesAtCapAndReplacesPrevious(t *testing.T) {
 		t.Fatalf("active file = %q, want %q", got, gen2)
 	}
 
-	mustWrite(t, w, last) // 60+5 > 64: rotates gen2, replacing the previous .1
+	mustWrite(t, w, last) // 64+5 > 64: rotates gen2, replacing the previous .1
 	if got := readFile(t, path+".1"); got != gen2 {
 		t.Fatalf("rotated file = %q, want %q", got, gen2)
 	}
@@ -239,8 +240,9 @@ func TestRollingWriterRollsBackTornWriteBeforeNextRecord(t *testing.T) {
 	// The next record must not be glued to the fragment: the writer rolls
 	// the file back to the remembered boundary before appending.
 	mustWrite(t, w, "next\n")
-	if got := readFile(t, path); got != "good\nnext\n" {
-		t.Fatalf("active file = %q, want %q", got, "good\nnext\n")
+	mustWrite(t, w, "more\n") // the rollback runs only once
+	if got := readFile(t, path); got != "good\nnext\nmore\n" {
+		t.Fatalf("active file = %q, want %q", got, "good\nnext\nmore\n")
 	}
 }
 

@@ -41,7 +41,7 @@ type fakeTransmitter struct {
 
 func newFakeTransmitter() *fakeTransmitter {
 	h := &fakeTransmitter{
-		interfaces: []net.Interface{{Index: 7, Name: "test0", Flags: net.FlagUp | net.FlagMulticast}},
+		interfaces: []net.Interface{{Index: 7, Name: "test0", Flags: net.FlagUp | net.FlagBroadcast | net.FlagMulticast | net.FlagRunning}},
 		addresses:  []net.Addr{&net.IPNet{IP: net.IPv4(192, 0, 2, 10), Mask: net.CIDRMask(24, 32)}},
 		queries:    make(chan string, 32), flows: make(chan testFlow, 8), stops: make(chan []byte, 8),
 		flowStatus: 1, flowBody: []byte{1, 2, 3, 4, 5, 6},

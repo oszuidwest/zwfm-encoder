@@ -91,6 +91,10 @@ func TestValidateBitrate(t *testing.T) {
 		{name: "opus max", codec: CodecOpus, bitrate: 256},
 		{name: "opus below min", codec: CodecOpus, bitrate: 63, wantErr: "bitrate: must be between 64 and 256 for Opus"},
 		{name: "opus above max", codec: CodecOpus, bitrate: 257, wantErr: "bitrate: must be between 64 and 256 for Opus"},
+		{name: "mp3 min", codec: CodecMP3, bitrate: 64},
+		{name: "mp3 max", codec: CodecMP3, bitrate: 320},
+		{name: "mp3 below min", codec: CodecMP3, bitrate: 63, wantErr: "bitrate: must be between 64 and 320 for MP3"},
+		{name: "mp3 above max", codec: CodecMP3, bitrate: 321, wantErr: "bitrate: must be between 64 and 320 for MP3"},
 		{name: "pcm default", codec: CodecPCM, bitrate: 0},
 		{name: "pcm rejects non-zero", codec: CodecPCM, bitrate: 128, wantErr: "bitrate: not supported for PCM"},
 	}
@@ -117,6 +121,7 @@ func TestStreamValidateModeAware(t *testing.T) {
 		streamCase("listener rejects stream id", &Stream{Mode: StreamModeListener, Port: 9000, Codec: CodecMP3, StreamID: "studio"}, "stream_id: not supported for listener mode"),
 		streamCase("invalid mode", &Stream{Mode: StreamMode("pull"), Host: "stream.example.com", Port: 9000, Codec: CodecMP3}, "mode: must be caller or listener"),
 		streamCase("password min length accepted", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3, Password: "1234567890"}),
+		streamCase("password max length accepted", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3, Password: strings.Repeat("x", 64)}),
 		streamCase("short password rejected", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3, Password: "short"}, "password: must be empty or between 10 and 64 characters"),
 		streamCase("long password rejected", &Stream{Host: "stream.example.com", Port: 9000, Codec: CodecMP3, Password: strings.Repeat("x", 65)}, "password: must be empty or between 10 and 64 characters"),
 	}

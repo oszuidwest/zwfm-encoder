@@ -33,7 +33,7 @@ func TestRecorderFilePrefixPersistsThroughRenameAndReload(t *testing.T) {
 	if got := cfg.Recorder("recorder-1"); got.FilePrefix != "Archive" || got.Name != "After" {
 		t.Fatalf("rename or reload changed the file prefix: %+v", got)
 	}
-	for _, names := range [][2]string{{"Studio B", "Studio-B"}, {"Studio-B", "Studio-B-2"}, {"studio b!", "studio-b-3"}, {strings.Repeat("a", 99), strings.Repeat("a", 64)}} {
+	for _, names := range [][2]string{{"Studio B", "Studio-B"}, {"Studio-B", "Studio-B-2"}, {"studio b!", "studio-b-3"}, {"Zz 09", "Zz-09"}, {strings.Repeat("a", 99), strings.Repeat("a", 64)}} {
 		recorder := newNamedRecorder(t, names[0])
 		recorder.FilePrefix = "Archive" // A client-sent prefix is replaced.
 		if err := cfg.AddRecorder(recorder); err != nil {

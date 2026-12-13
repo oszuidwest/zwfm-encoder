@@ -272,6 +272,7 @@ func TestOpenChoosesCommonFPPWithinMTU(t *testing.T) {
 		{name: "24-bit MTU", bits: 24, leftMax: 600, rightMax: 500, leftMin: 64, rightMin: 128, want: 233},
 		{name: "32-bit MTU", bits: 32, leftMax: 600, rightMax: 500, leftMin: 64, rightMin: 128, want: 175},
 		{name: "common channel bounds", bits: 16, leftMax: 64, rightMax: 48, leftMin: 16, rightMin: 32, want: 48},
+		{name: "fixed FPP", bits: 24, leftMax: 32, rightMax: 32, leftMin: 32, rightMin: 32, want: 32},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
