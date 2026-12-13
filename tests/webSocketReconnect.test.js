@@ -107,21 +107,21 @@ test('an older configuration answer cannot replace a newer one', async () => {
     expect(page.app.streams).toEqual([{ id: 'newer' }]);
 });
 
-test('a verdict without a newer status for 10 s turns neutral, but not after the socket closed', () => {
+test('a verdict without a newer status for 10 s turns neutral until the next one, but not after the socket closed', () => {
     const page = dashboard();
     const status = { data: JSON.stringify({ type: 'status', encoder: { state: 'running' }, ready: { level: 'ok', label: 'On air' } }) };
     page.sockets[0].onmessage(status);
-    page.sockets[0].onmessage(status);
-    expect([page.timers.map(timer => timer.ms), page.app.ready.label]).toEqual([[10000], 'On air']);
     page.timers[0].callback();
     expect(page.app.ready).toEqual({ level: 'pending', label: 'Status unknown', components: [] });
+    page.sockets[0].onmessage(status);
+    expect([page.timers.map(timer => timer.ms), page.app.ready.label]).toEqual([[10000], 'On air']);
     page.sockets[0].onclose();
     page.timers[0].callback();
     expect(page.app.ready).toBeNull();
 });
 
-test.each([['error', true], ['running', true], ['disabled', false]])('a %s stream card with an error shows it: %p', (state, shown) => {
+test.each([['error', 'exited', true], ['running', 'exited', true], ['disabled', 'exited', false], ['running', '', false]])('a %s stream card with error "%s" shows it: %p', (state, error, shown) => {
     const { app } = dashboard();
-    app.streamStatuses = { pull: { state, error: 'encoder exited' } };
+    app.streamStatuses = { pull: { state, error } };
     expect(Boolean(app.getStreamDisplayData({ id: 'pull', mode: 'listener', created_at: 1 }).showError)).toBe(shown);
 });
