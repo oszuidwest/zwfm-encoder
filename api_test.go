@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1354,7 +1355,9 @@ func TestHandleStreamEndpointsRedactPassword(t *testing.T) {
 	}
 }
 func TestHandleCreateStreamListenerDefaults(t *testing.T) {
-	t.Parallel()
+	var logs bytes.Buffer // Keep this test serial: it swaps the process-wide log output.
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
 	s := freshServer(t)
 	s.encoder = &encoder.Encoder{}
 	rec := runJSONHandler(t, s.handleCreateStream, http.MethodPost, "/api/streams", `{
@@ -1363,6 +1366,9 @@ func TestHandleCreateStreamListenerDefaults(t *testing.T) {
 		"port": 9000
 	}`)
 	assertStatus(t, rec, http.StatusCreated)
+	if strings.Contains(logs.String(), "failed to start new stream") {
+		t.Fatalf("adding a stream to an encoder that is not running tried to start it: %s", logs.String())
+	}
 	resp := decodeJSON[types.StreamResponse](t, rec.Body.Bytes())
 	if resp.Mode != types.StreamModeListener {
 		t.Fatalf("mode = %q, want listener", resp.Mode)

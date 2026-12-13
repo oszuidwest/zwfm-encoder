@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,15 @@ func withCachedDevices(t *testing.T, devices []Device) {
 		devicesCached, devicesCachedAt = oldDevices, oldAt
 		devicesMu.Unlock()
 	})
+}
+
+func TestOpenCaptureOpensTheGivenDevice(t *testing.T) {
+	old := openPlatform
+	t.Cleanup(func() { openPlatform = old })
+	openPlatform = func(_ context.Context, device string) (Source, error) { return nil, errors.New(device) }
+	if _, err := OpenCapture(t.Context(), "hw:1"); err == nil || err.Error() != "hw:1" {
+		t.Fatalf("opened device %v, want hw:1", err)
+	}
 }
 
 func TestDevicesBoundsAHungList(t *testing.T) {

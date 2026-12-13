@@ -139,10 +139,10 @@ func TestMediaProcessorOutput(t *testing.T) {
 			name: "gap is filled with silence after the wait",
 			steps: []step{
 				{0, samplePacket(0, 1)},
-				{0, samplePacket(2, 3)},
+				{0, samplePacket(2401, 3)},
 				{gapWait, nil},
 			},
-			want: slices.Concat(sampleOutput(1), oneFrameSilence, sampleOutput(3)),
+			want: slices.Concat(sampleOutput(1), make([]byte, 2400*outputFrameSize), sampleOutput(3)),
 		},
 		{
 			name: "gap timer survives forward progress",

@@ -17,3 +17,11 @@ func TestFilenameTimeParsesSuffixedRecordingName(t *testing.T) {
 		t.Fatalf("FilenameTime() = %v, want %v", got, want)
 	}
 }
+
+func TestFormatDurationUnitBoundaries(t *testing.T) {
+	for ms, want := range map[int64]string{60_000: "1m 0s", 3_599_000: "59m 59s", 3_600_000: "1h 0m", 86_400_000: "1d 0h"} {
+		if got := FormatDuration(ms); got != want {
+			t.Errorf("FormatDuration(%d) = %q, want %q", ms, got, want)
+		}
+	}
+}

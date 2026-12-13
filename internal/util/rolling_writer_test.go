@@ -221,6 +221,7 @@ func TestRollingWriterRecoversAfterWriteFailure(t *testing.T) {
 func TestRollingWriterRollsBackTornWriteBeforeNextRecord(t *testing.T) {
 	t.Parallel()
 	w, path := newTestWriter(t)
+	w.maxSize = int64(len("good\nnext\n"))
 	mustWrite(t, w, "good\n")
 
 	// Construct the state a partial write with a failed rollback leaves
@@ -239,8 +240,9 @@ func TestRollingWriterRollsBackTornWriteBeforeNextRecord(t *testing.T) {
 	// The next record must not be glued to the fragment: the writer rolls
 	// the file back to the remembered boundary before appending.
 	mustWrite(t, w, "next\n")
-	if got := readFile(t, path); got != "good\nnext\n" {
-		t.Fatalf("active file = %q, want %q", got, "good\nnext\n")
+	mustWrite(t, w, "!")
+	if got := readFile(t, RotatedPath(path)); got != "good\nnext\n" {
+		t.Fatalf("rotated file = %q, want %q", got, "good\nnext\n")
 	}
 }
 

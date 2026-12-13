@@ -164,6 +164,14 @@ func TestSetupRoutesAPIKeyAuth(t *testing.T) {
 	}
 }
 
+func TestRecorderActionKeepsStartAndStopApart(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+	req.SetPathValue("action", "start")
+	rec := httptest.NewRecorder()
+	newRouteTestServer(t).handleRecorderAction(rec, req)
+	assertStatus(t, rec, http.StatusBadRequest) // A stop would answer 503: this encoder has no recording.
+}
+
 func TestSecurityHeadersOnPublicResponse(t *testing.T) {
 	t.Parallel()
 
