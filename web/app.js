@@ -10,6 +10,7 @@ const MS_PER_MINUTE = 60 * MS_PER_SECOND;
 const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
 const CLIP_TIMEOUT_MS = 1500;
 const WS_RECONNECT_MS = 1000;
+const STATUS_STALE_MS = 10000;
 const SESSION_CHECK_TIMEOUT_MS = 5000;
 const TEST_FEEDBACK_MS = 2000;
 const TOAST_DURATION_SUCCESS = 3000;
@@ -60,6 +61,7 @@ const EVENT_HELPERS = window.eventUIHelpers;
 const WAVEFORM = window.liveWaveform;
 // Outside Alpine's reactive state: every wave.data read in draw() would go through a proxy.
 let liveWave = null;
+let statusStaleTimer;
 
 // Keys must match eventGroups() and the status filter pills.
 const EVENT_GROUP_FILTERS = [
@@ -804,6 +806,11 @@ document.addEventListener('alpine:init', () => {
         // Runtime updates arrive here; loadConfig() owns saved configuration.
         handleStatus(msg) {
             this.ready = msg.ready ?? null;
+            // A socket can stay open while statuses stop, so an old verdict turns neutral.
+            clearTimeout(statusStaleTimer);
+            statusStaleTimer = setTimeout(() => {
+                if (this.ready) this.ready = { level: 'pending', label: 'Status unknown', components: [] };
+            }, STATUS_STALE_MS);
             this.mp3Available = msg.mp3_available ?? true;
             this.recordingAvailable = msg.recording_available ?? true;
 

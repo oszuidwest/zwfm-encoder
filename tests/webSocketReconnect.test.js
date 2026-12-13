@@ -16,7 +16,12 @@ function dashboard() {
         },
         WebSocket: class { constructor() { page.sockets.push(this); } },
         AbortSignal: { timeout: ms => `${ms} ms` },
-        setTimeout: (callback, ms) => { page.timers.push({ callback, ms }); },
+        setTimeout: (callback, ms) => {
+            const timer = { callback, ms };
+            page.timers.push(timer);
+            return timer;
+        },
+        clearTimeout: (timer) => { if (timer) timer.cleared = true; },
         fetch: async (url, options) => {
             page.checks.push({ url, ...options });
             return page.respond();
@@ -101,4 +106,20 @@ test('an older configuration answer cannot replace a newer one', async () => {
     answers[0](config('older'));
     await older;
     expect(page.app.streams).toEqual([{ id: 'newer' }]);
+});
+
+test('a verdict without a newer status for 10 s turns neutral, but not after the socket closed', () => {
+    const page = dashboard();
+    const status = { data: JSON.stringify({ type: 'status', encoder: { state: 'running' }, ready: { level: 'ok', label: 'On air' } }) };
+    const pending = () => page.timers.filter(timer => timer.ms === 10000 && !timer.cleared);
+    page.sockets[0].onmessage(status);
+    page.sockets[0].onmessage(status);
+    expect(pending()).toHaveLength(1);
+    pending()[0].callback();
+    expect(page.app.ready).toEqual({ level: 'pending', label: 'Status unknown', components: [] });
+    page.sockets[0].onmessage(status);
+    expect(page.app.ready.label).toBe('On air');
+    page.sockets[0].onclose();
+    for (const timer of pending()) timer.callback();
+    expect(page.app.ready).toBeNull();
 });
