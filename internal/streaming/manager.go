@@ -73,13 +73,13 @@ type Stream struct {
 	mode       types.StreamMode // snapshot of the launch-time mode, already defaulted via ModeOrDefault
 	lastError  string
 	startTime  time.Time
-	stable     bool           // set with stream_stable
-	stableLog  sync.WaitGroup // a stream_stable on its way to the event log
+	stable     bool // set with stream_stable
 	retryCount int
 	backoff    *util.Backoff
 	audioCh    chan []byte
 	closeOnce  sync.Once
 	writerWg   sync.WaitGroup
+	stableLog  sync.WaitGroup // a stream_stable on its way to the event log
 	audioDrops atomic.Int64
 
 	fanout         *srtfanout.Server
@@ -167,11 +167,11 @@ func (m *Manager) emitEventWithMode(
 	cb(streamID, name, modeText, event, message, errMsg, retryCount)
 }
 
-// maybeEmitStable emits stream_stable only for the same running stream instance.
+// maybeEmitStable emits stream_stable only for the same running, unfailed stream instance.
 // Pointer identity protects fast restarts that reuse the stream ID.
-func (m *Manager) maybeEmitStable(id string, started *Stream) {
+func (m *Manager) maybeEmitStable(id string, started *Stream, failed context.Context) {
 	m.mu.Lock()
-	stable := m.streams[id] == started && started.state == types.ProcessRunning
+	stable := m.streams[id] == started && started.state == types.ProcessRunning && failed.Err() == nil
 	started.stable = stable
 	if stable {
 		started.stableLog.Add(1)
@@ -365,9 +365,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		time.Sleep(time.Until(s.startTime.Add(types.StableThreshold)))
 		select {
 		case <-result.connected:
-			if result.failed.Err() == nil { // both cases are ready after a connected run fails
-				m.maybeEmitStable(id, s)
-			}
+			m.maybeEmitStable(id, s, result.failed)
 		case <-result.done:
 		}
 	}(stream.ID)

@@ -117,7 +117,7 @@ func TestMaybeEmitStableOnlyForSameRunningInstance(t *testing.T) {
 			}, nil)
 			started := &Stream{state: types.ProcessRunning}
 			tc.setup(m, started)
-			m.maybeEmitStable(id, started)
+			m.maybeEmitStable(id, started, t.Context())
 			emitted := slices.Contains(events, "stream_stable")
 			if emitted != tc.wantEmit {
 				t.Errorf("maybeEmitStable emitted=%v, want %v (events=%v)",
