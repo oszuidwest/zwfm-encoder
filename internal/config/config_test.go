@@ -136,6 +136,7 @@ func TestLoadPreservesConfigDataAndSnapshotEntities(t *testing.T) {
 	}
 	snap := cfg.Snapshot()
 	assertEqual(t, "HeartbeatURL", snap.HeartbeatURL, want.Notifications.Heartbeat.URL)
+	assertEqual(t, "ZabbixPort", snap.ZabbixPort, want.Notifications.Zabbix.Port)
 	if !reflect.DeepEqual(snap.Streams, want.Streaming.Streams) {
 		t.Fatalf("Snapshot().Streams = %+v, want %+v", snap.Streams, want.Streaming.Streams)
 	}
@@ -254,7 +255,7 @@ func assertDefaultScalarSettings(t *testing.T, snap *Snapshot) {
 	assertEqual(t, "ChannelImbalanceRecoveryMs", snap.ChannelImbalanceRecoveryMs, DefaultChannelImbalanceRecoveryMs)
 	assertEqual(t, "SilenceDumpEnabled", snap.SilenceDumpEnabled, false)
 	assertEqual(t, "SilenceDumpRetentionDays", snap.SilenceDumpRetentionDays, 0)
-	assertEqual(t, "ZabbixPort", snap.ZabbixPort, 0)
+	assertEqual(t, "ZabbixPort", snap.ZabbixPort, 10051)
 	assertEqual(t, "RecordingMaxDurationMinutes", snap.RecordingMaxDurationMinutes, 0)
 	assertEqual(t, "WebhookEvents", snap.WebhookEvents, types.EventSubscriptions{})
 	assertEqual(t, "EmailEvents", snap.EmailEvents, types.EventSubscriptions{})
@@ -324,7 +325,7 @@ func fullyPopulatedConfigData(t *testing.T) ConfigData {
 			},
 			Zabbix: types.ZabbixConfig{
 				Server:       "zabbix.example.com",
-				Port:         10051,
+				Port:         10052,
 				Host:         "encoder-1",
 				SilenceKey:   "encoder.silence",
 				ImbalanceKey: "encoder.imbalance",

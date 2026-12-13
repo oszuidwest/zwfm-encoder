@@ -1185,7 +1185,7 @@ func (c *Config) Snapshot() Snapshot {
 
 		// Zabbix
 		ZabbixServer:       c.Notifications.Zabbix.Server,
-		ZabbixPort:         c.Notifications.Zabbix.Port,
+		ZabbixPort:         cmp.Or(c.Notifications.Zabbix.Port, 10051), // The trapper default when none is saved.
 		ZabbixHost:         c.Notifications.Zabbix.Host,
 		ZabbixSilenceKey:   c.Notifications.Zabbix.SilenceKey,
 		ZabbixImbalanceKey: c.Notifications.Zabbix.ImbalanceKey,
