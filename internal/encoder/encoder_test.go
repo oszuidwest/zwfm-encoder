@@ -23,8 +23,14 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-// Recorders in these tests must not wait for the host clock to synchronize.
-func init() { recording.ClockSynced = func() bool { return true } }
+// clockSynced is the clock state recorders in these tests see: they must not
+// wait for the host clock. See startRecordingWithoutClock.
+var clockSynced atomic.Bool
+
+func init() {
+	clockSynced.Store(true)
+	recording.ClockSynced = clockSynced.Load
+}
 
 const testStreamRestartDelay = 200 * time.Millisecond
 

@@ -33,31 +33,53 @@ func newRecorderConfigTest(t *testing.T, name string) (e *Encoder, recorder *typ
 	return e, testRecorder(t, name), path, spool
 }
 
-// holdRecorderLock takes the lock that edits of recorder id take.
-func holdRecorderLock(e *Encoder, id string) (unlock func()) {
-	v, _ := e.recorderEdits.LoadOrStore(id, new(sync.Mutex))
-	v.(*sync.Mutex).Lock()
-	return sync.OnceFunc(v.(*sync.Mutex).Unlock)
+// startRecordingWithoutClock starts an on-demand recording that stays
+// starting: it waits for a clock sync that does not come. A disable then stops
+// it within the manager call, which logs "recorder stopped" synchronously.
+func startRecordingWithoutClock(t *testing.T, e *Encoder, recorder *types.Recorder) {
+	t.Helper()
+	clockSynced.Store(false)
+	t.Cleanup(func() { clockSynced.Store(true) })
+	if err := e.recordingManager.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AddRecorder(recorder); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.StartRecorder(recorder.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// overlapEdits starts first and then second while the recorder's lock is held,
-// so both wait for it, and checks that neither saved before it was released.
-// The pauses only let each edit reach the lock; the results do not depend on
-// them.
-func overlapEdits(t *testing.T, e *Encoder, id string, unsaved func() bool, first, second func() error) (firstErr, secondErr error) {
+// editDuringManagerCall pauses first in its manager call, at the log message,
+// so it has committed and holds the recorder's lock, then starts second and
+// checks that second has not saved before first's manager call ends.
+func editDuringManagerCall(t *testing.T, message string, unsaved func() bool, first, second func() error) (firstErr, secondErr error) {
 	t.Helper()
-	unlock := holdRecorderLock(e, id)
-	defer unlock()
-	results := [2]chan error{make(chan error, 1), make(chan error, 1)}
-	go func() { results[0] <- first() }()
-	time.Sleep(50 * time.Millisecond)
-	go func() { results[1] <- second() }()
-	time.Sleep(50 * time.Millisecond)
-	if !unsaved() {
-		t.Error("an edit saved while another edit of the recorder held its lock")
+	entered, release := holdLog(t, message)
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		release()
+		wg.Wait()
+	})
+	firstDone := make(chan struct{})
+	wg.Go(func() {
+		defer close(firstDone)
+		firstErr = first()
+	})
+	select {
+	case <-entered:
+	case <-firstDone:
+		t.Fatalf("first edit = %v without reaching the manager", firstErr)
 	}
-	unlock()
-	return <-results[0], <-results[1]
+	wg.Go(func() { secondErr = second() })
+	time.Sleep(50 * time.Millisecond) // Lets second reach the lock.
+	if !unsaved() {
+		t.Error("an edit saved while another edit of the recorder was in its manager call")
+	}
+	release()
+	wg.Wait()
+	return firstErr, secondErr
 }
 
 func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
@@ -245,7 +267,7 @@ func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 		}
 	}
 	// Stands in for an edit waiting on the recorder's finalization.
-	unlock := holdRecorderLock(e, busy.ID)
+	unlock := sync.OnceFunc(e.lockRecorder(busy.ID))
 	defer unlock()
 
 	done := make(chan error, 1)
@@ -269,18 +291,7 @@ func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 func TestRecorderEditsReachTheManagerInOrder(t *testing.T) {
 	e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
 	recorder.Codec = types.CodecPCM
-	if err := e.recordingManager.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.AddRecorder(recorder); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.StartRecorder(recorder.ID); err != nil {
-		t.Fatal(err)
-	}
-	if state := e.recordingManager.Statuses()[recorder.ID].State; state != types.ProcessStarting && state != types.ProcessRunning {
-		t.Fatalf("recorder state = %v before the edits, want a recording", state)
-	}
+	startRecordingWithoutClock(t, e, recorder)
 	edit := func(name string, enabled bool) func() error {
 		return func() error {
 			edited := *recorder
@@ -288,14 +299,17 @@ func TestRecorderEditsReachTheManagerInOrder(t *testing.T) {
 			return e.UpdateRecorder(&edited, false)
 		}
 	}
-	disableErr, enableErr := overlapEdits(t, e, recorder.ID, func() bool {
-		return e.config.Recorder(recorder.ID).Name == "Rec"
+	disableErr, enableErr := editDuringManagerCall(t, "recorder stopped", func() bool {
+		return e.config.Recorder(recorder.ID).Name == "Off"
 	}, edit("Off", false), edit("On", true))
 	if disableErr != nil || enableErr != nil {
 		t.Fatalf("disable = %v, enable = %v", disableErr, enableErr)
 	}
-	if state := e.recordingManager.Statuses()[recorder.ID].State; state == types.ProcessStarting || state == types.ProcessRunning {
-		t.Fatalf("recorder state = %v; the disable did not stop the recording", state)
+	if state := e.recordingManager.Statuses()[recorder.ID].State; state != types.ProcessStopped {
+		t.Fatalf("recorder state = %v, want %v: the disable stops, the enable starts nothing", state, types.ProcessStopped)
+	}
+	if err := e.StartRecorder(recorder.ID); err != nil {
+		t.Fatalf("StartRecorder() after the re-enable = %v", err)
 	}
 }
 
@@ -304,15 +318,13 @@ func TestRotatedCredentialsReachTheOutboxBeforeARemoval(t *testing.T) {
 	e, recorder, _, spool := newRecorderConfigTest(t, "Rec")
 	recorder.StorageMode = types.StorageS3
 	recorder.S3Bucket, recorder.S3AccessKeyID, recorder.S3SecretAccessKey = "bucket", "key", "old-secret"
-	if err := e.AddRecorder(recorder); err != nil {
-		t.Fatal(err)
-	}
-	rotateErr, removeErr := overlapEdits(t, e, recorder.ID, func() bool {
-		saved := e.config.Recorder(recorder.ID)
-		return saved != nil && saved.S3SecretAccessKey == "old-secret"
+	startRecordingWithoutClock(t, e, recorder)
+	rotateErr, removeErr := editDuringManagerCall(t, "recorder stopped", func() bool {
+		return e.config.Recorder(recorder.ID) != nil
 	}, func() error {
+		// Disabling as well makes the rotation's manager call log.
 		rotated := *recorder
-		rotated.S3SecretAccessKey = "new-secret"
+		rotated.S3SecretAccessKey, rotated.Enabled = "new-secret", false
 		return e.UpdateRecorder(&rotated, false)
 	}, func() error { return e.RemoveRecorder(recorder.ID) })
 	if rotateErr != nil || removeErr != nil {
@@ -347,16 +359,7 @@ func TestRecorderEditHoldsItsLockThroughTheManagerCall(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
 			if tc.name != "add" {
-				if err := e.recordingManager.Start(); err != nil {
-					t.Fatal(err)
-				}
-				if err := e.AddRecorder(recorder); err != nil {
-					t.Fatal(err)
-				}
-				// A disable then stops the recording, which it logs.
-				if err := e.StartRecorder(recorder.ID); err != nil {
-					t.Fatal(err)
-				}
+				startRecordingWithoutClock(t, e, recorder)
 			}
 			entered, release := holdLog(t, tc.log)
 			var editErr error
