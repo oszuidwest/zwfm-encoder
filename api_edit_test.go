@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,26 +70,27 @@ func TestOverlappingStreamEditKeepsNewerPassword(t *testing.T) {
 func TestOverlappingSettingsSaveKeepsNewerWebhook(t *testing.T) {
 	// Keep this test serial: the injected device list is package-wide.
 	s := seededServer(t, &config.SettingsUpdate{WebhookURL: "https://hooks.example.com/old-token"})
-	listing, held := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(held) })
-	t.Cleanup(release)
-	var calls atomic.Int32
-	listAudioDevices = func() ([]audio.Device, error) {
-		if calls.Add(1) == 1 {
-			close(listing)
-			<-held
-		}
-		return []audio.Device{{ID: "default:CARD=listed"}}, nil
-	}
-	t.Cleanup(func() { listAudioDevices = audio.RefreshDevices })
-
 	// The older save changes the input, so it waits on the device list, and
-	// leaves the webhook empty to keep it.
+	// leaves the webhook empty to keep it. The newer save keeps the input and
+	// changes only the webhook.
 	older := validBaselineSettings(s.config)
 	older.AudioInput = "default:CARD=listed"
 	older.WebhookURL = ""
+	newer := validBaselineSettings(s.config)
+	newer.WebhookURL = "https://hooks.example.com/new-token"
+	olderBody, newerBody := mustJSON(t, older), mustJSON(t, newer)
+
+	listing, held := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	listAudioDevices = func() ([]audio.Device, error) {
+		close(listing)
+		<-held
+		return []audio.Device{{ID: older.AudioInput}}, nil
+	}
+	t.Cleanup(func() { listAudioDevices = audio.RefreshDevices })
+
 	olderDone := make(chan *httptest.ResponseRecorder, 1)
-	olderBody := mustJSON(t, older)
 	go func() { olderDone <- postSettingsBody(t, s, olderBody) }()
 	select {
 	case <-listing:
@@ -99,11 +99,7 @@ func TestOverlappingSettingsSaveKeepsNewerWebhook(t *testing.T) {
 	}
 
 	// The device list holds no lock, so the newer save completes meanwhile.
-	newer := validBaselineSettings(s.config)
-	newer.AudioInput = older.AudioInput
-	newer.WebhookURL = "https://hooks.example.com/new-token"
 	newerDone := make(chan *httptest.ResponseRecorder, 1)
-	newerBody := mustJSON(t, newer)
 	go func() { newerDone <- postSettingsBody(t, s, newerBody) }()
 	select {
 	case rec := <-newerDone:

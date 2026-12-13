@@ -174,8 +174,8 @@ func TestReadersDoNotWaitForStorage(t *testing.T) {
 	if got := cfg.DetectorSettings().SilenceThreshold; got != update.SilenceThreshold {
 		t.Fatalf("SilenceThreshold after save = %v, want %v", got, update.SilenceThreshold)
 	}
-	if got := cfg.Snapshot().AudioInput; got != update.AudioInput || cfg.AudioInput() != update.AudioInput {
-		t.Fatalf("audio input after save = %q, want %q", got, update.AudioInput)
+	if snap, input := cfg.Snapshot().AudioInput, cfg.AudioInput(); snap != update.AudioInput || input != update.AudioInput {
+		t.Fatalf("audio input after save: Snapshot %q, AudioInput %q; want %q", snap, input, update.AudioInput)
 	}
 }
 
