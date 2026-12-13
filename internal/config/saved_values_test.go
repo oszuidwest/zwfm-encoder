@@ -98,7 +98,8 @@ func TestUpdatesKeepSavedSecrets(t *testing.T) {
 }
 
 // saveRotationThenKeep saves rotated and, while that save waits for its
-// directory sync, starts a save that leaves the value empty to keep it.
+// directory sync, starts a save that leaves the value empty to keep it. Use it
+// only in serial tests: it replaces the package-wide directory sync hook.
 func saveRotationThenKeep(t *testing.T, rotated string, save func(value string) error) {
 	t.Helper()
 	syncing, release := holdDirSync(t)
