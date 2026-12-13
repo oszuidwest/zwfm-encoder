@@ -10,6 +10,7 @@ const MS_PER_MINUTE = 60 * MS_PER_SECOND;
 const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
 const CLIP_TIMEOUT_MS = 1500;
 const WS_RECONNECT_MS = 1000;
+const STATUS_STALE_MS = 10000;
 const SESSION_CHECK_TIMEOUT_MS = 5000;
 const TEST_FEEDBACK_MS = 2000;
 const TOAST_DURATION_SUCCESS = 3000;
@@ -60,6 +61,7 @@ const EVENT_HELPERS = window.eventUIHelpers;
 const WAVEFORM = window.liveWaveform;
 // Outside Alpine's reactive state: every wave.data read in draw() would go through a proxy.
 let liveWave = null;
+let statusStaleTimer;
 
 // Keys must match eventGroups() and the status filter pills.
 const EVENT_GROUP_FILTERS = [
@@ -547,7 +549,7 @@ document.addEventListener('alpine:init', () => {
             document.addEventListener('keydown', (e) => this.handleGlobalKeydown(e));
         },
 
-        // Shared refresh for startup, config_changed, form entry and successful saves.
+        // Shared refresh for startup, config_changed, form entry and the return to the dashboard.
         async loadConfig() {
             const request = ++this.configRequests;
             try {
@@ -634,8 +636,7 @@ document.addEventListener('alpine:init', () => {
             });
         },
 
-        // Establishes WebSocket connection with auto-reconnect
-        // Reloads the saved configuration, unless a form holds unsaved edits.
+        // Reloads the saved configuration, unless a form holds unsaved edits; showDashboard() reloads once it closes.
         refreshConfig() {
             if (this.view !== 'settings' && this.view !== 'stream-form' && this.view !== 'recorder-form') {
                 this.loadConfig();
@@ -804,6 +805,11 @@ document.addEventListener('alpine:init', () => {
         // Runtime updates arrive here; loadConfig() owns saved configuration.
         handleStatus(msg) {
             this.ready = msg.ready ?? null;
+            // A socket can stay open while statuses stop, so an old verdict turns neutral.
+            clearTimeout(statusStaleTimer);
+            statusStaleTimer = setTimeout(() => {
+                if (this.ready) this.ready = { level: 'pending', label: 'Status unknown', components: [] };
+            }, STATUS_STALE_MS);
             this.mp3Available = msg.mp3_available ?? true;
             this.recordingAvailable = msg.recording_available ?? true;
 
@@ -875,6 +881,7 @@ document.addEventListener('alpine:init', () => {
         showDashboard() {
             this.clearToasts();
             this.view = 'dashboard';
+            this.loadConfig();
             this.settingsDirty = false;
             this.streamFormDirty = false;
             this.recorderFormDirty = false;
@@ -1065,8 +1072,6 @@ document.addEventListener('alpine:init', () => {
             try {
                 await requestJSON(API.SETTINGS, { method: 'POST', body: payload });
 
-                // Reload config in background to sync state
-                this.loadConfig();
                 this.showDashboard();
                 this.showToast('Settings saved', 'success');
             } catch (err) {
@@ -1271,8 +1276,6 @@ document.addEventListener('alpine:init', () => {
                     }
                 }
 
-                // Reload config in background to sync full state
-                this.loadConfig();
                 const toastMsg = this.isEditMode ? 'Stream updated' : 'Stream added';
                 this.showDashboard();
                 this.showToast(toastMsg, 'success');
@@ -1443,8 +1446,6 @@ document.addEventListener('alpine:init', () => {
                     }
                 }
 
-                // Reload config in background to sync full state
-                this.loadConfig();
                 const toastMsg = this.isRecorderEditMode ? 'Recorder updated' : 'Recorder added';
                 this.showDashboard();
                 this.showToast(toastMsg, 'success');
@@ -1625,8 +1626,8 @@ document.addEventListener('alpine:init', () => {
                 }
             }
 
-            // Compute error visibility
-            const showError = !isDeleting && status.state === 'error' && status.error;
+            // A running listener reports an error while it restarts its encoder.
+            const showError = !isDeleting && (status.state === 'error' || status.state === 'running') && status.error;
 
             return {
                 stateClass,
@@ -1953,7 +1954,7 @@ document.addEventListener('alpine:init', () => {
             if (err.committed) {
                 const open = { 'stream-form': this.streamForm, 'recorder-form': this.recorderForm, settings: this.settingsForm }[this.view];
                 if (form && form === open) this.showDashboard();
-                this.loadConfig();
+                else this.loadConfig();
             }
             if (err.errors?.length) {
                 for (const msg of err.errors) {

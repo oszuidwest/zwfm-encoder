@@ -16,7 +16,8 @@ function dashboard() {
         },
         WebSocket: class { constructor() { page.sockets.push(this); } },
         AbortSignal: { timeout: ms => `${ms} ms` },
-        setTimeout: (callback, ms) => { page.timers.push({ callback, ms }); },
+        setTimeout: (callback, ms) => page.timers[page.timers.push({ callback, ms }) - 1],
+        clearTimeout: (timer) => { page.timers = page.timers.filter(other => other !== timer); },
         fetch: async (url, options) => {
             page.checks.push({ url, ...options });
             return page.respond();
@@ -79,11 +80,12 @@ test('a slow session check holds back the next one', async () => {
 
 // The server queues config_changed on every connection.
 test('config_changed reloads the configuration, unless a form holds edits', async () => {
-    for (const [view, streams] of [['dashboard', [{ id: 'added' }]], ['settings', []]]) {
+    for (const [view, streams, close] of [['dashboard', [{ id: 'added' }]], ['settings', []], ['settings', [{ id: 'added' }], true]]) {
         const page = dashboard();
         page.respond = async () => ({ status: 200, ok: true, json: async () => ({ streams: [{ id: 'added' }] }) });
         page.app.view = view;
         page.sockets[0].onmessage({ data: '{"type":"config_changed"}' });
+        if (close) page.app.showDashboard();
         await Bun.sleep(0);
         expect(page.app.streams).toEqual(streams);
     }
@@ -101,4 +103,23 @@ test('an older configuration answer cannot replace a newer one', async () => {
     answers[0](config('older'));
     await older;
     expect(page.app.streams).toEqual([{ id: 'newer' }]);
+});
+
+test('a verdict without a newer status for 10 s turns neutral until the next one, but not after the socket closed', () => {
+    const page = dashboard();
+    const status = { data: JSON.stringify({ type: 'status', encoder: { state: 'running' }, ready: { level: 'ok', label: 'On air' } }) };
+    page.sockets[0].onmessage(status);
+    page.timers[0].callback();
+    expect(page.app.ready).toEqual({ level: 'pending', label: 'Status unknown', components: [] });
+    page.sockets[0].onmessage(status);
+    expect([page.timers.map(timer => timer.ms), page.app.ready.label]).toEqual([[10000], 'On air']);
+    page.sockets[0].onclose();
+    page.timers[0].callback();
+    expect(page.app.ready).toBeNull();
+});
+
+test.each([['error', 'exited', true], ['running', 'exited', true], ['disabled', 'exited', false], ['running', '', false]])('a %s stream card with error "%s" shows it: %p', (state, error, shown) => {
+    const { app } = dashboard();
+    app.streamStatuses = { pull: { state, error } };
+    expect(Boolean(app.getStreamDisplayData({ id: 'pull', mode: 'listener', created_at: 1 }).showError)).toBe(shown);
 });
