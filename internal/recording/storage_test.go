@@ -399,6 +399,7 @@ func TestRestartClosesStorageIncidentLeftOpen(t *testing.T) {
 		// The latest kind of problem decides, not the one that opened the incident.
 		{"low then unavailable", []probe{low, offline}, false, false, margin, 1},
 		{"unavailable then low", []probe{offline, low}, false, false, margin, 0},
+		{"spool could not be opened", nil, false, false, healthy, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			spool, logPath := t.TempDir(), filepath.Join(t.TempDir(), "events.jsonl")
@@ -421,6 +422,12 @@ func TestRestartClosesStorageIncidentLeftOpen(t *testing.T) {
 			}
 			if alerts != len(tt.history) {
 				t.Fatalf("alerts before restart = %d, want one per kind of problem", alerts)
+			}
+			if tt.history == nil { // The last start could not open the spool.
+				alert := SpoolUnavailable(spool, errors.New("mkdir"), logger)[0]
+				if alert.CheckedAt = (time.Time{}); alert != (types.RecordingStorageStatus{Path: spool, Error: "mkdir"}) {
+					t.Fatalf("alert = %+v, want the spool with its error", alert)
+				}
 			}
 			if tt.buried {
 				for range 600 { // More than ReadLast's limit of unrelated events.

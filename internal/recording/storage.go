@@ -32,6 +32,15 @@ func (m *Manager) StorageStatuses() []types.RecordingStorageStatus {
 	return slices.Clone(m.storagePaths)
 }
 
+// SpoolUnavailable logs a spool that could not be opened as unavailable
+// storage and returns the state to alert. The next start that opens the spool
+// restores the incident, and its storage check closes it.
+func SpoolUnavailable(spoolDir string, cause error, eventLogger *eventlog.Logger) []types.RecordingStorageStatus {
+	spool := []types.RecordingStorageStatus{{Path: spoolDir, Error: cause.Error(), CheckedAt: time.Now()}}
+	(&Manager{eventLogger: eventLogger}).logStorageChanges(nil, spool)
+	return spool
+}
+
 func (m *Manager) monitorStorage(stop <-chan struct{}) {
 	ticker := time.NewTicker(storageCheckInterval)
 	defer ticker.Stop()

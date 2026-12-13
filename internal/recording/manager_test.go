@@ -1,6 +1,8 @@
 package recording
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -20,6 +22,25 @@ func TestSetMaxDurationMinutesPropagatesToExistingRecorders(t *testing.T) {
 		t.Errorf("after SetMaxDurationMinutes(90): got %d, want 90", got)
 	}
 }
+
+// A hung spool write must not hold up Stop and Statuses.
+func TestAddRecorderStoresDestinationOutsideManagerLock(t *testing.T) {
+	m, _ := newTestManager(t, localOnDemandRecorder(t, "local"))
+	unlocked := false
+	original := fsync
+	t.Cleanup(func() { fsync = original })
+	fsync = func(f *os.File) error {
+		if filepath.Dir(f.Name()) == m.outbox.destinationDir() && m.mu.TryLock() {
+			m.mu.Unlock()
+			unlocked = true
+		}
+		return original(f)
+	}
+	if err := m.AddRecorder(testS3Recorder()); err != nil || !unlocked {
+		t.Fatalf("add recorder: %v, manager lock free during the destination write: %t", err, unlocked)
+	}
+}
+
 func TestRecorderCodecMetadata(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

@@ -221,13 +221,13 @@ func (m *Manager) AddRecorder(cfg *types.Recorder) error {
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if _, exists := m.recorders[cfg.ID]; exists {
+		m.mu.Unlock()
 		return fmt.Errorf("recorder already exists: %s", cfg.ID)
 	}
 	// The removed run may still be finalizing into the same directory.
 	if _, removing := m.removing[cfg.ID]; removing {
+		m.mu.Unlock()
 		return fmt.Errorf("recorder %s is still being removed", cfg.ID)
 	}
 
@@ -238,9 +238,6 @@ func (m *Manager) AddRecorder(cfg *types.Recorder) error {
 		EventLogger:        m.eventLogger,
 		Outbox:             m.outbox,
 	})
-	if err := m.saveDestination(recorder); err != nil {
-		slog.Warn("cannot store upload destination; recording stores it again", "id", cfg.ID, "error", err)
-	}
 	m.recorders[cfg.ID] = recorder
 
 	m.publishAudioRecordersLocked()
@@ -251,7 +248,13 @@ func (m *Manager) AddRecorder(cfg *types.Recorder) error {
 			slog.Warn("failed to auto-start recorder", "id", cfg.ID, "error", err)
 		}
 	}
+	m.mu.Unlock()
 
+	// Outside m.mu, so a hung spool does not hold up Stop and Statuses. A
+	// recording stores the destination itself before its ticket.
+	if err := m.saveDestination(recorder); err != nil {
+		slog.Warn("cannot store upload destination; recording stores it again", "id", cfg.ID, "error", err)
+	}
 	slog.Info("recorder added", "id", cfg.ID, "name", cfg.Name)
 	return nil
 }

@@ -233,12 +233,10 @@ func (e *Encoder) InitRecording() error {
 
 	snap := e.config.Snapshot()
 
-	mgr, err := recording.NewManager(
-		recording.DefaultSpoolDir(),
-		snap.RecordingMaxDurationMinutes,
-		e.eventLogger,
-	)
+	spoolDir := recording.DefaultSpoolDir()
+	mgr, err := recording.NewManager(spoolDir, snap.RecordingMaxDurationMinutes, e.eventLogger)
 	if err != nil {
+		e.alertOrchestrator.HandleRecordingStorage(recording.SpoolUnavailable(spoolDir, err, e.eventLogger))
 		return fmt.Errorf("create recording manager: %w", err)
 	}
 
