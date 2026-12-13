@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -107,5 +109,80 @@ func TestFailedSettingsSavesKeepMemoryUnchanged(t *testing.T) {
 	}
 	if err := cfg.ApplySettings(update); err == nil || !reflect.DeepEqual(cfg.Snapshot(), settings) {
 		t.Fatalf("ApplySettings = %v; want failure keeping the previous configuration", err)
+	}
+}
+
+func TestReadersDoNotWaitForStorage(t *testing.T) {
+	// Keep this test serial: the injected directory sync is package-wide.
+	cfg, _ := newLoadedConfig(t)
+	before := cfg.DetectorSettings()
+	syncing, release := make(chan struct{}), make(chan struct{})
+	syncConfigDir = func(string) error {
+		close(syncing)
+		<-release
+		return nil
+	}
+	t.Cleanup(func() { syncConfigDir = syncDirPath })
+
+	update := minimalValidUpdate()
+	update.SilenceThreshold = before.SilenceThreshold - 10
+	saved := make(chan error, 1)
+	go func() { saved <- cfg.ApplySettings(update) }()
+	select {
+	case <-syncing:
+	case err := <-saved:
+		t.Fatalf("ApplySettings() = %v before the directory sync", err)
+	}
+
+	read := make(chan DetectorSettingsSnapshot, 1)
+	go func() {
+		_ = cfg.Snapshot()
+		_ = cfg.AudioInput()
+		read <- cfg.DetectorSettings()
+	}()
+	select {
+	case got := <-read:
+		if got != before {
+			t.Errorf("DetectorSettings() during save = %+v, want the committed %+v", got, before)
+		}
+	case <-time.After(time.Second):
+		t.Error("config readers waited for storage to confirm a save")
+	}
+	close(release)
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.DetectorSettings().SilenceThreshold; got != update.SilenceThreshold {
+		t.Fatalf("SilenceThreshold after save = %v, want %v", got, update.SilenceThreshold)
+	}
+}
+
+func TestConcurrentChangesAreAllKept(t *testing.T) {
+	t.Parallel()
+	cfg, path := newLoadedConfig(t)
+	const streams = 8
+	var wg sync.WaitGroup
+	for i := range streams {
+		wg.Go(func() {
+			if err := cfg.AddStream(&types.Stream{Host: "localhost", Port: 9000 + i, Codec: types.CodecMP3}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	reloaded := New(path)
+	mustLoad(t, reloaded)
+	saved, live := reloaded.ConfiguredStreams(), cfg.ConfiguredStreams()
+	if !reflect.DeepEqual(saved, live) {
+		t.Fatalf("saved streams %+v differ from live streams %+v", saved, live)
+	}
+	ports := make(map[int]int)
+	for _, stream := range saved {
+		ports[stream.Port]++
+	}
+	for i := range streams {
+		if ports[9000+i] != 1 {
+			t.Errorf("stream on port %d saved %d times, want once", 9000+i, ports[9000+i])
+		}
 	}
 }
