@@ -84,7 +84,7 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 		{name: "Studio-2000-01-01-00-04.json", wantExists: true},
 		{name: "Studio-2000-01-01-00-05.mp3", wantExists: true}, // Old name, written just now.
 		{name: "Studio-2000-01-01-00-06.mp3", wantExists: true}, // Not delivered yet: it has a ticket.
-		{name: "Studio-2000-01-01-00-07.mp3"},                   // Listed after the ticket's file.
+		{name: "Studio-2000-01-01-00-07.mp3"},                   // Cleanup must continue past the protected file.
 		{name: recentFile, wantExists: true},
 		{name: "Studio-B-2000-01-01-00-00.mp3", wantExists: true}, // Its recorder keeps files forever.
 	}
