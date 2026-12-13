@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
-	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -20,16 +19,19 @@ func testRecorder(t *testing.T, name string) *types.Recorder {
 		StorageMode: types.StorageLocal, LocalPath: t.TempDir()}
 }
 
-func newRecorderConfigTest(t *testing.T, name string) (*Encoder, *types.Recorder, string) {
+// newRecorderConfigTest returns an encoder with its config file at path and
+// its recording spool directory at spool.
+func newRecorderConfigTest(t *testing.T, name string) (e *Encoder, recorder *types.Recorder, path, spool string) {
 	t.Helper()
-	e := newSourceLifecycleTestEncoder(t)
+	spool = t.TempDir()
+	e = newTestEncoderWithSpool(t, spool)
 	t.Cleanup(e.alertOrchestrator.Close)
-	path := filepath.Join(t.TempDir(), "config.json")
+	path = filepath.Join(t.TempDir(), "config.json")
 	e.config = config.New(path)
 	if err := e.config.Load(); err != nil {
 		t.Fatal(err)
 	}
-	return e, testRecorder(t, name), path
+	return e, testRecorder(t, name), path, spool
 }
 
 // holdRecorderSync takes the lock that syncRecorder takes for id.
@@ -40,14 +42,7 @@ func holdRecorderSync(e *Encoder, id string) (unlock func()) {
 }
 
 func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
-	e, recorder, path := newRecorderConfigTest(t, "Before")
-	spool := t.TempDir()
-	e.recordingManager.Close()
-	manager, err := recording.NewManager(spool, config.DefaultRecordingMaxDurationMinutes, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.recordingManager = manager
+	e, recorder, path, spool := newRecorderConfigTest(t, "Before")
 	recorder.StorageMode = types.StorageS3
 	recorder.S3Bucket, recorder.S3AccessKeyID, recorder.S3SecretAccessKey = "bucket", "key", "secret"
 	if err := e.AddRecorder(recorder); err != nil {
@@ -80,7 +75,7 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 func TestRecorderSaveBringsBackTheRuntimeInLine(t *testing.T) {
 	for _, operation := range []string{"update", "remove"} {
 		t.Run(operation, func(t *testing.T) {
-			e, recorder, path := newRecorderConfigTest(t, "Before")
+			e, recorder, path, _ := newRecorderConfigTest(t, "Before")
 			// Config has the recorder, the runtime does not.
 			if err := e.config.AddRecorder(recorder); err != nil {
 				t.Fatal(err)
@@ -117,7 +112,7 @@ func TestRecorderSaveBringsBackTheRuntimeInLine(t *testing.T) {
 }
 
 func TestRemovedRecorderLeavesTheRuntime(t *testing.T) {
-	e, recorder, _ := newRecorderConfigTest(t, "Gone")
+	e, recorder, _, _ := newRecorderConfigTest(t, "Gone")
 	if err := e.AddRecorder(recorder); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +128,7 @@ func TestRemovedRecorderLeavesTheRuntime(t *testing.T) {
 }
 
 func TestRecorderSaveFailureDoesNotRemoveRuntimeRecorder(t *testing.T) {
-	e, recorder, path := newRecorderConfigTest(t, "Keep")
+	e, recorder, path, _ := newRecorderConfigTest(t, "Keep")
 	if err := e.AddRecorder(recorder); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +155,7 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 	}
 	for _, operation := range []string{"add", "update"} {
 		t.Run(operation, func(t *testing.T) {
-			e, recorder, path := newRecorderConfigTest(t, "Before")
+			e, recorder, path, _ := newRecorderConfigTest(t, "Before")
 			dir := filepath.Dir(path)
 			e.recordingManager.SetMaxDurationMinutes(0)
 			var err error
@@ -195,7 +190,7 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 }
 
 func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
-	e, busy, _ := newRecorderConfigTest(t, "Busy")
+	e, busy, _, _ := newRecorderConfigTest(t, "Busy")
 	other := testRecorder(t, "Other")
 	for _, recorder := range []*types.Recorder{busy, other} {
 		if err := e.AddRecorder(recorder); err != nil {
@@ -224,7 +219,7 @@ func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
 }
 
 func TestRecorderSyncAppliesTheLatestSave(t *testing.T) {
-	e, recorder, _ := newRecorderConfigTest(t, "Rec")
+	e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
 	if err := e.AddRecorder(recorder); err != nil {
 		t.Fatal(err)
 	}
@@ -259,8 +254,7 @@ func TestRecorderSyncAppliesTheLatestSave(t *testing.T) {
 }
 
 func TestRecorderSyncHoldsItsLockThroughTheManagerCall(t *testing.T) {
-	// Keep this test serial: it swaps the package-wide default logger.
-	e, recorder, _ := newRecorderConfigTest(t, "Rec")
+	e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
 	entered, release := holdLog(t, "recorder added")
 	var addErr error
 	added := make(chan struct{})

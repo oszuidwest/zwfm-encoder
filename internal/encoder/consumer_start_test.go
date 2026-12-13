@@ -199,9 +199,9 @@ func TestStopEndsRecordingsWhileSourceStops(t *testing.T) {
 	}
 }
 
-// holdLog makes the first log of message wait until release. It restores the
-// default logger in its first cleanup, so cleanups the caller adds later can
-// release and join first.
+// holdLog blocks the first matching log message until release. Use it only in
+// serial tests: it replaces the default logger. Register cleanup afterward so
+// release and join run before the logger is restored.
 func holdLog(t *testing.T, message string) (entered <-chan struct{}, release func()) {
 	t.Helper()
 	previous := slog.Default()
@@ -234,7 +234,6 @@ func (h *delayedStartLog) Handle(ctx context.Context, record slog.Record) error 
 // A saved stream must not keep its old process: it restarts with the saved
 // settings, or with the next source run while the input is being reopened.
 func TestSavedStreamFollowsSettings(t *testing.T) {
-	// Keep this test serial: one case swaps the package-wide default logger.
 	for _, tc := range []struct {
 		name                            string
 		enabled, outage, backDuringStop bool

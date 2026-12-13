@@ -386,12 +386,19 @@ func TestApplySettingsEffectsKeepsOpenIncidents(t *testing.T) {
 
 func newSourceLifecycleTestEncoder(t *testing.T) *Encoder {
 	t.Helper()
+	return newTestEncoderWithSpool(t, t.TempDir())
+}
+
+// newTestEncoderWithSpool is newSourceLifecycleTestEncoder with the recording
+// manager's spool directory at spool.
+func newTestEncoderWithSpool(t *testing.T, spool string) *Encoder {
+	t.Helper()
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
 	cfg.Audio.Input = "test-device"
 	cfg.Streaming.Streams = []types.Stream{}
 	cfg.Recording.Recorders = []types.Recorder{}
 	cfg.Recording.MaxDurationMinutes = config.DefaultRecordingMaxDurationMinutes
-	recordingManager, err := recording.NewManager(t.TempDir(), config.DefaultRecordingMaxDurationMinutes, nil)
+	recordingManager, err := recording.NewManager(spool, config.DefaultRecordingMaxDurationMinutes, nil)
 	if err != nil {
 		t.Fatalf("recording.NewManager() error = %v", err)
 	}
