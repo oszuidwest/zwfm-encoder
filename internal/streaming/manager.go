@@ -73,7 +73,8 @@ type Stream struct {
 	mode       types.StreamMode // snapshot of the launch-time mode, already defaulted via ModeOrDefault
 	lastError  string
 	startTime  time.Time
-	stable     bool // set with stream_stable
+	stable     bool           // set with stream_stable
+	stableLog  sync.WaitGroup // a stream_stable on its way to the event log
 	retryCount int
 	backoff    *util.Backoff
 	audioCh    chan []byte
@@ -172,6 +173,10 @@ func (m *Manager) maybeEmitStable(id string, started *Stream) {
 	m.mu.Lock()
 	stable := m.streams[id] == started && started.state == types.ProcessRunning
 	started.stable = stable
+	if stable {
+		started.stableLog.Add(1)
+		defer started.stableLog.Done()
+	}
 	m.mu.Unlock()
 	if stable {
 		m.emitEventWithMode(id, started.mode, "stream_stable", "Stream connected and stable", "", 0)
@@ -360,7 +365,9 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		time.Sleep(time.Until(s.startTime.Add(types.StableThreshold)))
 		select {
 		case <-result.connected:
-			m.maybeEmitStable(id, s)
+			if result.failed.Err() == nil { // both cases are ready after a connected run fails
+				m.maybeEmitStable(id, s)
+			}
 		case <-result.done:
 		}
 	}(stream.ID)
@@ -884,6 +891,10 @@ func (m *Manager) handleStreamExit(
 		owned.backoff.Next()
 	}
 	m.mu.Unlock()
+	owned.stableLog.Wait() // a stream_stable admitted before the exit is logged first
+	if !m.owns(streamID, owned) {
+		return false // stopped during the wait
+	}
 
 	if class == streamExitNormalStop {
 		m.emitEventWithMode(streamID, owned.mode, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0)

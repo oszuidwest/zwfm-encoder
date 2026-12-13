@@ -8,12 +8,14 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	srt "github.com/datarhei/gosrt"
+	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/proc"
 	"github.com/oszuidwest/zwfm-encoder/internal/proc/proctest"
 	"github.com/oszuidwest/zwfm-encoder/internal/srtfanout"
@@ -157,6 +159,59 @@ func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
 					t.Fatalf("stable = %t, events %v after the dial returned; want %t, %v", stable, events.names(), connect, want)
 				}
 			})
+		})
+	}
+}
+
+// A failed run must not resolve its stream's incident, nor log its failure after a Stop.
+func TestCallerFailingAroundStableCheckKeepsIncidentOpen(t *testing.T) {
+	for name, failFirst := range map[string]bool{
+		"fails before the check":                             true, // connected and done are both closed
+		"fails and is stopped while stream_stable is logged": false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for range 20 { // a select picks at random
+				synctest.Test(t, func(t *testing.T) {
+					conn, cfg := newFakeConn(), validStream()
+					var mu sync.Mutex
+					var logged []eventlog.Event
+					if failFirst { // a retry: the stream's incident is open
+						logged = []eventlog.Event{{Type: eventlog.StreamRetry, StreamID: cfg.ID}}
+					}
+					m := NewManagerWith(fakeStart(longRunning))
+					m.SetEventCallback(func(id, _, _, event, _, _ string, _ int) {
+						if event == "stream_stable" && !failFirst {
+							close(conn.hangup) // the run fails before its stream_stable is logged
+							time.Sleep(time.Second)
+							m.Stop(id)
+						}
+						mu.Lock()
+						defer mu.Unlock()
+						logged = append([]eventlog.Event{{Type: eventlog.EventType(event), StreamID: id}}, logged...)
+					}, nil)
+					placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+					if _, err := m.startCaller(ctx, cfg, placeholder, connectedDial(conn)); err != nil {
+						t.Fatal(err)
+					}
+					if failFirst {
+						close(conn.hangup)
+					} else {
+						startMonitor(t, m, cfg)
+					}
+					time.Sleep(types.StableThreshold + time.Second)
+					if failFirst {
+						startMonitor(t, m, cfg) // as after a stalled stream_started callback
+					}
+					synctest.Wait()
+					wantOngoing := 0 // stopped before the failure was logged
+					if failFirst {
+						wantOngoing = 1
+					}
+					if groups := eventlog.GroupEvents(eventlog.DecorateEvents(logged), nil); len(groups.Resolved) != 0 || len(groups.Attention) != wantOngoing {
+						t.Fatalf("resolved %d, ongoing %d incidents from %v; want %d ongoing", len(groups.Resolved), len(groups.Attention), logged, wantOngoing)
+					}
+				})
+			}
 		})
 	}
 }
