@@ -230,6 +230,9 @@ func TestRecorderIDCannotBeReaddedWhileItsRemovalStops(t *testing.T) {
 	if err := m.AddRecorder(cfg); err != nil {
 		t.Fatal(err)
 	}
+	if err := m.AddRecorder(cfg); err == nil {
+		t.Fatal("added a recorder ID twice")
+	}
 	if err := m.RemoveRecorder(cfg.ID); err != nil {
 		t.Fatal(err)
 	}

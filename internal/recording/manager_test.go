@@ -1,7 +1,10 @@
 package recording
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -20,6 +23,40 @@ func TestSetMaxDurationMinutesPropagatesToExistingRecorders(t *testing.T) {
 		t.Errorf("after SetMaxDurationMinutes(90): got %d, want 90", got)
 	}
 }
+
+// An add whose destination write hangs on the spool does not hold up Stop.
+func TestAddRecorderHungDestinationWriteDoesNotBlockStop(t *testing.T) {
+	m, err := NewManager(t.TempDir(), 60, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	original := fsync
+	t.Cleanup(func() { fsync = original })
+	fsync = func(f *os.File) error {
+		if filepath.Dir(f.Name()) == m.outbox.destinationDir() {
+			close(entered)
+			<-release
+		}
+		return original(f)
+	}
+	added := make(chan error, 1)
+	go func() { added <- m.AddRecorder(testS3Recorder()) }()
+	<-entered
+	stopped := make(chan struct{})
+	go func() { _ = m.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Error("Stop waits for the hung destination write")
+	}
+	close(release)
+	if err := <-added; err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+}
+
 func TestRecorderCodecMetadata(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
