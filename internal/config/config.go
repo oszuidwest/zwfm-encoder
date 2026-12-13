@@ -212,6 +212,7 @@ type Config struct {
 	ConfigData
 
 	mu       sync.RWMutex
+	writeMu  sync.Mutex // serializes Load and update, so no change is lost
 	filePath string
 }
 
@@ -257,6 +258,8 @@ func defaultConfig(filePath string) *Config {
 // malformed input, preserving strict null semantics while older minimal configs
 // stay valid. Required system settings must still be present and valid.
 func (c *Config) Load() error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -267,7 +270,7 @@ func (c *Config) Load() error {
 			return err
 		}
 		c.copyFrom(cfg)
-		return c.saveLocked()
+		return c.save()
 	}
 	if err != nil {
 		return fmt.Errorf("failed to read config: %w", err)
@@ -292,7 +295,7 @@ func (c *Config) Load() error {
 	c.copyFrom(cfg)
 	if captured {
 		// Persist before a hand-edited name can change the assigned prefix.
-		if err := c.saveLocked(); err != nil {
+		if err := c.save(); err != nil {
 			slog.Warn("could not persist recorder file prefixes; they are kept in memory", "error", err)
 		}
 	}
@@ -714,7 +717,7 @@ func validateMaxDurationMinutes(field string, value int) string {
 	return ""
 }
 
-// saveLocked writes config to disk using a write-to-temp-then-rename strategy.
+// save writes config to disk using a write-to-temp-then-rename strategy.
 //
 // On Linux and macOS, os.Rename within the same filesystem is atomic, so a
 // crash mid-write leaves either the old or the new config intact - never a
@@ -725,7 +728,7 @@ func validateMaxDurationMinutes(field string, value int) string {
 // On Windows, os.Rename (MoveFileExW) is not guaranteed to be atomic at the
 // filesystem level, but it is still significantly safer than direct overwrite
 // because the destination is only replaced after the source is fully written.
-func (c *Config) saveLocked() (retErr error) {
+func (c *Config) save() (retErr error) {
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return util.WrapError("marshal config", err)
@@ -775,25 +778,40 @@ func (c *Config) saveLocked() (retErr error) {
 	return nil
 }
 
-// cloneDataLocked returns the persisted fields without sharing slice storage.
-func (c *Config) cloneDataLocked() *ConfigData {
+// cloneDataLocked returns the persisted fields with copies of the stream and
+// recorder slices, which updates change in place.
+func (c *Config) cloneDataLocked() ConfigData {
 	data := c.ConfigData
 	data.Streaming.Streams = slices.Clone(data.Streaming.Streams)
 	data.Recording.Recorders = slices.Clone(data.Recording.Recorders)
-	return &data
+	return data
 }
 
 // Committed reports whether a save reached the file, also when storage did not
 // confirm it: the change is then in effect and the runtime must follow it.
 func Committed(err error) bool { return err == nil || errors.Is(err, ErrSaveCommitted) }
 
-// restoreUnlessCommitted restores previous when *err means the save never replaced the file.
-//
-//nolint:gocritic // err points at the caller's named result, read when its defer runs.
-func (c *Config) restoreUnlessCommitted(err *error, previous *ConfigData) {
-	if !Committed(*err) {
-		c.ConfigData = *previous
+// update applies change to a copy and saves it without holding mu, so readers
+// such as the audio path never wait for storage. The copy goes live only if it
+// replaced the file.
+func (c *Config) update(change func(next *Config) error) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
+	c.mu.RLock()
+	next := &Config{ConfigData: c.cloneDataLocked(), filePath: c.filePath}
+	c.mu.RUnlock()
+
+	if err := change(next); err != nil {
+		return err
 	}
+	err := next.save()
+	if Committed(err) {
+		c.mu.Lock()
+		c.ConfigData = next.ConfigData
+		c.mu.Unlock()
+	}
+	return err
 }
 
 // Stream management.
@@ -825,68 +843,60 @@ func (c *Config) findStreamIndex(id string) int {
 }
 
 // AddStream adds a stream to the configuration and persists the change.
-func (c *Config) AddStream(stream *types.Stream) (err error) {
+func (c *Config) AddStream(stream *types.Stream) error {
 	if err := stream.Validate(); err != nil {
 		return err
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.restoreUnlessCommitted(&err, c.cloneDataLocked())
+	return c.update(func(next *Config) error {
+		// Generate unique ID
+		shortID, err := generateShortID()
+		if err != nil {
+			return fmt.Errorf("failed to generate ID: %w", err)
+		}
+		stream.ID = fmt.Sprintf("stream-%s", shortID)
 
-	// Generate unique ID
-	shortID, err := generateShortID()
-	if err != nil {
-		return fmt.Errorf("failed to generate ID: %w", err)
-	}
-	stream.ID = fmt.Sprintf("stream-%s", shortID)
+		// New streams are enabled by default
+		stream.Enabled = true
+		stream.CreatedAt = time.Now().UnixMilli()
 
-	// New streams are enabled by default
-	stream.Enabled = true
-	stream.CreatedAt = time.Now().UnixMilli()
-
-	c.Streaming.Streams = append(c.Streaming.Streams, *stream)
-	if err := c.validateStreams(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidStreamConfig, err)
-	}
-	return c.saveLocked()
+		next.Streaming.Streams = append(next.Streaming.Streams, *stream)
+		if err := next.validateStreams(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidStreamConfig, err)
+		}
+		return nil
+	})
 }
 
 // RemoveStream removes a stream from the configuration and persists the change.
-func (c *Config) RemoveStream(id string) (err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	i := c.findStreamIndex(id)
-	if i == -1 {
-		return fmt.Errorf("%w: %s", ErrStreamNotFound, id)
-	}
-	defer c.restoreUnlessCommitted(&err, c.cloneDataLocked())
-
-	c.Streaming.Streams = slices.Delete(c.Streaming.Streams, i, i+1)
-	return c.saveLocked()
+func (c *Config) RemoveStream(id string) error {
+	return c.update(func(next *Config) error {
+		i := next.findStreamIndex(id)
+		if i == -1 {
+			return fmt.Errorf("%w: %s", ErrStreamNotFound, id)
+		}
+		next.Streaming.Streams = slices.Delete(next.Streaming.Streams, i, i+1)
+		return nil
+	})
 }
 
 // UpdateStream updates a stream in the configuration and persists the change.
-func (c *Config) UpdateStream(stream *types.Stream) (err error) {
+func (c *Config) UpdateStream(stream *types.Stream) error {
 	if err := stream.Validate(); err != nil {
 		return err
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	i := c.findStreamIndex(stream.ID)
-	if i == -1 {
-		return fmt.Errorf("%w: %s", ErrStreamNotFound, stream.ID)
-	}
-
-	defer c.restoreUnlessCommitted(&err, c.cloneDataLocked())
-	c.Streaming.Streams[i] = *stream
-	if err := c.validateStreams(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidStreamConfig, err)
-	}
-	return c.saveLocked()
+	return c.update(func(next *Config) error {
+		i := next.findStreamIndex(stream.ID)
+		if i == -1 {
+			return fmt.Errorf("%w: %s", ErrStreamNotFound, stream.ID)
+		}
+		next.Streaming.Streams[i] = *stream
+		if err := next.validateStreams(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidStreamConfig, err)
+		}
+		return nil
+	})
 }
 
 // Recorder management.
@@ -911,71 +921,64 @@ func (c *Config) findRecorderIndex(id string) int {
 }
 
 // AddRecorder adds a recorder to the configuration and persists the change.
-func (c *Config) AddRecorder(recorder *types.Recorder) (err error) {
+func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	if err := recorder.Validate(); err != nil {
 		return err
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.restoreUnlessCommitted(&err, c.cloneDataLocked())
+	return c.update(func(next *Config) error {
+		idBytes := make([]byte, 16)
+		if _, err := rand.Read(idBytes); err != nil {
+			return fmt.Errorf("failed to generate ID: %w", err)
+		}
+		recorder.ID = "recorder-" + hex.EncodeToString(idBytes)
+		recorder.FilePrefix = ""
 
-	idBytes := make([]byte, 16)
-	if _, err := rand.Read(idBytes); err != nil {
-		return fmt.Errorf("failed to generate ID: %w", err)
-	}
-	recorder.ID = "recorder-" + hex.EncodeToString(idBytes)
-	recorder.FilePrefix = ""
+		// Apply retention days default if not specified
+		recorder.RetentionDays = cmp.Or(recorder.RetentionDays, types.DefaultRetentionDays)
+		// New recorders are enabled by default
+		recorder.Enabled = true
+		recorder.CreatedAt = time.Now().UnixMilli()
 
-	// Apply retention days default if not specified
-	recorder.RetentionDays = cmp.Or(recorder.RetentionDays, types.DefaultRetentionDays)
-	// New recorders are enabled by default
-	recorder.Enabled = true
-	recorder.CreatedAt = time.Now().UnixMilli()
-
-	c.Recording.Recorders = append(c.Recording.Recorders, *recorder)
-	if err := c.validateRecorders(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
-	}
-	recorder.FilePrefix = c.Recording.Recorders[len(c.Recording.Recorders)-1].FilePrefix
-	return c.saveLocked()
+		next.Recording.Recorders = append(next.Recording.Recorders, *recorder)
+		if err := next.validateRecorders(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
+		}
+		recorder.FilePrefix = next.Recording.Recorders[len(next.Recording.Recorders)-1].FilePrefix
+		return nil
+	})
 }
 
 // RemoveRecorder removes a recorder from the configuration and persists the change.
-func (c *Config) RemoveRecorder(id string) (err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	i := c.findRecorderIndex(id)
-	if i == -1 {
-		return fmt.Errorf("%w: %s", ErrRecorderNotFound, id)
-	}
-	defer c.restoreUnlessCommitted(&err, c.cloneDataLocked())
-
-	c.Recording.Recorders = slices.Delete(c.Recording.Recorders, i, i+1)
-	return c.saveLocked()
+func (c *Config) RemoveRecorder(id string) error {
+	return c.update(func(next *Config) error {
+		i := next.findRecorderIndex(id)
+		if i == -1 {
+			return fmt.Errorf("%w: %s", ErrRecorderNotFound, id)
+		}
+		next.Recording.Recorders = slices.Delete(next.Recording.Recorders, i, i+1)
+		return nil
+	})
 }
 
 // UpdateRecorder updates a recorder in the configuration and persists the change.
-func (c *Config) UpdateRecorder(recorder *types.Recorder) (err error) {
+func (c *Config) UpdateRecorder(recorder *types.Recorder) error {
 	if err := recorder.Validate(); err != nil {
 		return err
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	i := c.findRecorderIndex(recorder.ID)
-	if i == -1 {
-		return fmt.Errorf("%w: %s", ErrRecorderNotFound, recorder.ID)
-	}
-	defer c.restoreUnlessCommitted(&err, c.cloneDataLocked())
-	recorder.FilePrefix = c.Recording.Recorders[i].FilePrefix
-	c.Recording.Recorders[i] = *recorder
-	if err := c.validateRecorders(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
-	}
-	return c.saveLocked()
+	return c.update(func(next *Config) error {
+		i := next.findRecorderIndex(recorder.ID)
+		if i == -1 {
+			return fmt.Errorf("%w: %s", ErrRecorderNotFound, recorder.ID)
+		}
+		recorder.FilePrefix = next.Recording.Recorders[i].FilePrefix
+		next.Recording.Recorders[i] = *recorder
+		if err := next.validateRecorders(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidRecorderConfig, err)
+		}
+		return nil
+	})
 }
 
 // Getters for individual settings.
@@ -1010,12 +1013,11 @@ func (c *Config) RecordingAPIKey() string {
 // Individual setters.
 
 // SetRecordingAPIKey updates the recording API key and persists the change.
-func (c *Config) SetRecordingAPIKey(key string) (err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.restoreUnlessCommitted(&err, c.cloneDataLocked())
-	c.Recording.APIKey = key
-	return c.saveLocked()
+func (c *Config) SetRecordingAPIKey(key string) error {
+	return c.update(func(next *Config) error {
+		next.Recording.APIKey = key
+		return nil
+	})
 }
 
 // Snapshot for atomic reads.
@@ -1354,61 +1356,59 @@ func (s *SettingsUpdate) Validate() []string {
 }
 
 // ApplySettings validates and updates all settings atomically with a single file write.
-func (c *Config) ApplySettings(s *SettingsUpdate) (err error) {
+func (c *Config) ApplySettings(s *SettingsUpdate) error {
 	if errs := s.Validate(); len(errs) > 0 {
 		return fmt.Errorf("invalid settings: %s", strings.Join(errs, "; "))
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.restoreUnlessCommitted(&err, c.cloneDataLocked())
+	return c.update(func(next *Config) error {
+		// Audio
+		next.Audio.Input = s.AudioInput
 
-	// Audio
-	c.Audio.Input = s.AudioInput
+		// Silence detection
+		next.SilenceDetection.ThresholdDB = s.SilenceThreshold
+		next.SilenceDetection.DurationMs = s.SilenceDurationMs
+		next.SilenceDetection.RecoveryMs = s.SilenceRecoveryMs
+		next.SilenceDetection.PeakHoldMs = s.PeakHoldMs
 
-	// Silence detection
-	c.SilenceDetection.ThresholdDB = s.SilenceThreshold
-	c.SilenceDetection.DurationMs = s.SilenceDurationMs
-	c.SilenceDetection.RecoveryMs = s.SilenceRecoveryMs
-	c.SilenceDetection.PeakHoldMs = s.PeakHoldMs
+		// Channel imbalance detection
+		next.ChannelImbalanceDetection.ThresholdDB = s.ChannelImbalanceThreshold
+		next.ChannelImbalanceDetection.DurationMs = s.ChannelImbalanceDurationMs
+		next.ChannelImbalanceDetection.RecoveryMs = s.ChannelImbalanceRecoveryMs
 
-	// Channel imbalance detection
-	c.ChannelImbalanceDetection.ThresholdDB = s.ChannelImbalanceThreshold
-	c.ChannelImbalanceDetection.DurationMs = s.ChannelImbalanceDurationMs
-	c.ChannelImbalanceDetection.RecoveryMs = s.ChannelImbalanceRecoveryMs
+		next.SilenceDump.Enabled = s.SilenceDumpEnabled
+		next.SilenceDump.RetentionDays = s.SilenceDumpRetentionDays
 
-	c.SilenceDump.Enabled = s.SilenceDumpEnabled
-	c.SilenceDump.RetentionDays = s.SilenceDumpRetentionDays
+		// Notifications
+		if s.ClearWebhookURL {
+			next.Notifications.Webhook.URL = ""
+		} else {
+			next.Notifications.Webhook.URL = s.WebhookURL
+		}
+		next.Notifications.Webhook.Events = s.WebhookEvents
+		next.Notifications.Email.Events = s.EmailEvents
+		next.Notifications.Zabbix.Events = s.ZabbixEvents
+		next.Notifications.Zabbix.Server = s.ZabbixServer
+		next.Notifications.Zabbix.Port = s.ZabbixPort
+		next.Notifications.Zabbix.Host = s.ZabbixHost
+		next.Notifications.Zabbix.SilenceKey = s.ZabbixSilenceKey
+		next.Notifications.Zabbix.ImbalanceKey = s.ZabbixImbalanceKey
+		next.Notifications.Zabbix.UploadKey = s.ZabbixUploadKey
+		next.Notifications.Email.TenantID = s.GraphTenantID
+		next.Notifications.Email.ClientID = s.GraphClientID
+		if s.ClearGraphClientSecret {
+			next.Notifications.Email.ClientSecret = ""
+		} else {
+			next.Notifications.Email.ClientSecret = s.GraphClientSecret
+		}
+		next.Notifications.Email.FromAddress = s.GraphFromAddress
+		next.Notifications.Email.Recipients = s.GraphRecipients
 
-	// Notifications
-	if s.ClearWebhookURL {
-		c.Notifications.Webhook.URL = ""
-	} else {
-		c.Notifications.Webhook.URL = s.WebhookURL
-	}
-	c.Notifications.Webhook.Events = s.WebhookEvents
-	c.Notifications.Email.Events = s.EmailEvents
-	c.Notifications.Zabbix.Events = s.ZabbixEvents
-	c.Notifications.Zabbix.Server = s.ZabbixServer
-	c.Notifications.Zabbix.Port = s.ZabbixPort
-	c.Notifications.Zabbix.Host = s.ZabbixHost
-	c.Notifications.Zabbix.SilenceKey = s.ZabbixSilenceKey
-	c.Notifications.Zabbix.ImbalanceKey = s.ZabbixImbalanceKey
-	c.Notifications.Zabbix.UploadKey = s.ZabbixUploadKey
-	c.Notifications.Email.TenantID = s.GraphTenantID
-	c.Notifications.Email.ClientID = s.GraphClientID
-	if s.ClearGraphClientSecret {
-		c.Notifications.Email.ClientSecret = ""
-	} else {
-		c.Notifications.Email.ClientSecret = s.GraphClientSecret
-	}
-	c.Notifications.Email.FromAddress = s.GraphFromAddress
-	c.Notifications.Email.Recipients = s.GraphRecipients
+		// Recording
+		next.Recording.MaxDurationMinutes = s.RecordingMaxDurationMinutes
 
-	// Recording
-	c.Recording.MaxDurationMinutes = s.RecordingMaxDurationMinutes
-
-	return c.saveLocked()
+		return nil
+	})
 }
 
 // Utility functions.

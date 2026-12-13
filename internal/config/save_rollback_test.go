@@ -5,7 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -107,5 +110,86 @@ func TestFailedSettingsSavesKeepMemoryUnchanged(t *testing.T) {
 	}
 	if err := cfg.ApplySettings(update); err == nil || !reflect.DeepEqual(cfg.Snapshot(), settings) {
 		t.Fatalf("ApplySettings = %v; want failure keeping the previous configuration", err)
+	}
+}
+
+func TestReadersDoNotWaitForStorage(t *testing.T) {
+	// Keep this test serial: the injected directory sync is package-wide.
+	cfg, _ := newLoadedConfig(t)
+	before := cfg.DetectorSettings()
+	syncing, release := make(chan struct{}), make(chan struct{})
+	syncConfigDir = func(string) error {
+		close(syncing)
+		<-release
+		return nil
+	}
+	t.Cleanup(func() { syncConfigDir = syncDirPath })
+
+	update := minimalValidUpdate()
+	update.SilenceThreshold = before.SilenceThreshold - 10
+	beforeInput := cfg.AudioInput()
+	update.AudioInput = beforeInput + "-changed"
+	saved := make(chan error, 1)
+	go func() { saved <- cfg.ApplySettings(update) }()
+	select {
+	case <-syncing:
+	case err := <-saved:
+		t.Fatalf("ApplySettings() = %v before the directory sync", err)
+	}
+
+	type reading struct {
+		detector             DetectorSettingsSnapshot
+		snapshotInput, input string
+	}
+	read := make(chan reading, 1)
+	go func() {
+		read <- reading{cfg.DetectorSettings(), cfg.Snapshot().AudioInput, cfg.AudioInput()}
+	}()
+	select {
+	case got := <-read:
+		if got.detector != before || got.snapshotInput != beforeInput || got.input != beforeInput {
+			t.Errorf("readers during save = %+v, want the committed %+v and input %q", got, before, beforeInput)
+		}
+	case <-time.After(time.Second):
+		t.Error("config readers waited for storage to confirm a save")
+	}
+	close(release)
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.DetectorSettings().SilenceThreshold; got != update.SilenceThreshold {
+		t.Fatalf("SilenceThreshold after save = %v, want %v", got, update.SilenceThreshold)
+	}
+	if got := cfg.Snapshot().AudioInput; got != update.AudioInput || cfg.AudioInput() != update.AudioInput {
+		t.Fatalf("audio input after save = %q, want %q", got, update.AudioInput)
+	}
+}
+
+func TestConcurrentChangesAreAllKept(t *testing.T) {
+	t.Parallel()
+	cfg, path := newLoadedConfig(t)
+	const streams = 8
+	var wg sync.WaitGroup
+	for i := range streams {
+		wg.Go(func() {
+			if err := cfg.AddStream(&types.Stream{Host: "localhost", Port: 9000 + i, Codec: types.CodecMP3}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	reloaded := New(path)
+	mustLoad(t, reloaded)
+	saved, live := reloaded.ConfiguredStreams(), cfg.ConfiguredStreams()
+	if !reflect.DeepEqual(saved, live) {
+		t.Fatalf("saved streams %+v differ from live streams %+v", saved, live)
+	}
+	if len(saved) != streams {
+		t.Fatalf("saved %d streams, want %d", len(saved), streams)
+	}
+	for i := range streams {
+		if !slices.ContainsFunc(saved, func(s types.Stream) bool { return s.Port == 9000+i }) {
+			t.Errorf("stream on port %d was lost", 9000+i)
+		}
 	}
 }
