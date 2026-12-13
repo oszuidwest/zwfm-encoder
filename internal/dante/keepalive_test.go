@@ -128,13 +128,12 @@ func TestFailedKeepaliveWriteKeepsReceiving(t *testing.T) {
 }
 
 // scriptedMediaConn delivers one media frame and then lets reads time out;
-// its first keepalive can fail.
+// its first keepalive fails.
 type scriptedMediaConn struct {
 	net.PacketConn
 	readDeadline time.Time
 	reads        int
 	writes       int
-	failFirst    bool
 }
 
 func (c *scriptedMediaConn) SetReadDeadline(deadline time.Time) error {
@@ -156,7 +155,7 @@ func (c *scriptedMediaConn) SetWriteDeadline(time.Time) error { return nil }
 
 func (c *scriptedMediaConn) WriteTo(p []byte, _ net.Addr) (int, error) {
 	c.writes++
-	if c.failFirst && c.writes == 1 {
+	if c.writes == 1 {
 		return 0, syscall.ENOBUFS
 	}
 	return len(p), nil
@@ -164,7 +163,7 @@ func (c *scriptedMediaConn) WriteTo(p []byte, _ net.Addr) (int, error) {
 
 func TestMediaTimeoutReportsEarlierKeepaliveFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		conn := &scriptedMediaConn{failFirst: true}
+		conn := &scriptedMediaConn{}
 		// Later keepalives succeed, but the media never resumes.
 		err := receiveMedia(t.Context(), conn, net.IPv4(192, 0, 2, 20), 16, io.Discard)
 		if !errors.Is(err, syscall.ENOBUFS) || conn.writes < 2 {
