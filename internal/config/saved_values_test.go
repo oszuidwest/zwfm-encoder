@@ -59,7 +59,9 @@ func TestUpdatesKeepSavedSecrets(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			cfg, _ := newLoadedConfig(t)
-			stream := &types.Stream{Host: "localhost", Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
+			// The listener's empty host is saved as the default, which the
+			// caller's stream must then show.
+			stream := &types.Stream{Mode: types.StreamModeListener, Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
 			if err := cfg.AddStream(stream); err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +75,7 @@ func TestUpdatesKeepSavedSecrets(t *testing.T) {
 			}
 
 			editedStream := *stream
-			editedStream.Password, editedStream.CreatedAt = tt.secret, 0
+			editedStream.Password, editedStream.Host, editedStream.CreatedAt = tt.secret, "", 0
 			if err := cfg.UpdateStream(&editedStream, tt.clear); err != nil {
 				t.Fatal(err)
 			}
@@ -143,37 +145,18 @@ func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
 
 func TestKeptWebhookIsTheOneSavedLast(t *testing.T) {
 	cfg, _ := newLoadedConfig(t)
-	seed := minimalValidUpdate()
-	seed.WebhookURL = "https://hooks.example.com/old-token"
-	if _, err := cfg.ApplySettings(seed, true); err != nil {
-		t.Fatal(err)
-	}
-	const rotated = "https://hooks.example.com/rotated-token"
-	saveRotationThenKeep(t, rotated, func(webhookURL string) error {
+	save := func(webhookURL string) error {
 		update := minimalValidUpdate()
-		update.AudioInput = seed.AudioInput
 		update.WebhookURL = webhookURL
 		_, err := cfg.ApplySettings(update, false)
 		return err
-	})
+	}
+	if err := save("https://hooks.example.com/old-token"); err != nil {
+		t.Fatal(err)
+	}
+	const rotated = "https://hooks.example.com/rotated-token"
+	saveRotationThenKeep(t, rotated, save)
 	if got := cfg.Snapshot().WebhookURL; got != rotated {
 		t.Fatalf("webhook URL = %q, want the rotation saved before the save that kept it", got)
-	}
-}
-
-func TestUpdateStreamReturnsTheSavedStream(t *testing.T) {
-	t.Parallel()
-	cfg, _ := newLoadedConfig(t)
-	stream := &types.Stream{Mode: types.StreamModeListener, Port: 9000, Codec: types.CodecMP3}
-	if err := cfg.AddStream(stream); err != nil {
-		t.Fatal(err)
-	}
-	edited := *stream
-	edited.Host = ""
-	if err := cfg.UpdateStream(&edited, false); err != nil {
-		t.Fatal(err)
-	}
-	if saved := cfg.Stream(stream.ID); edited != *saved {
-		t.Fatalf("UpdateStream left %+v, saved %+v", edited, *saved)
 	}
 }
