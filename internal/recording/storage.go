@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"errors"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -11,7 +12,10 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-const storageCheckInterval = time.Minute
+const (
+	storageCheckInterval = time.Minute
+	storageProbeTimeout  = 10 * time.Second
+)
 
 // SetStorageChangeCallback installs an alert handler before Start. The handler
 // receives all current path observations whenever the set of unhealthy paths changes.
@@ -42,12 +46,9 @@ func (m *Manager) monitorStorage(stop <-chan struct{}) {
 }
 
 func (m *Manager) checkStorage(stop <-chan struct{}) {
-	// OS disk probes cannot be cancelled; allow only one in flight across restarts.
-	if !m.storageProbeMu.TryLock() {
-		return
-	}
-	defer m.storageProbeMu.Unlock()
 	observations := m.probeStorage(m.storageTargets())
+	m.storageAlertMu.Lock()
+	defer m.storageAlertMu.Unlock()
 
 	m.mu.Lock()
 	if !m.running || m.cleanupStopCh != stop {
@@ -94,10 +95,36 @@ func (m *Manager) storageTargets() []string {
 	return slices.Sorted(maps.Keys(paths))
 }
 
+// probeStorage probes all paths at once. A path that does not answer within
+// storageProbeTimeout, or still hangs since an earlier check, is unavailable.
 func (m *Manager) probeStorage(ordered []string) []types.RecordingStorageStatus {
+	type reading struct {
+		available, total uint64
+		err              error
+	}
+	unavailable := reading{err: errors.New("storage does not answer")}
+	answers := make([]chan reading, len(ordered))
+	for i, path := range ordered {
+		answer := make(chan reading, 1)
+		answers[i] = answer
+		if _, busy := m.probing.LoadOrStore(path, struct{}{}); busy {
+			answer <- unavailable
+			continue
+		}
+		// Exactly one side delivers the result.
+		timeout := time.AfterFunc(storageProbeTimeout, func() { answer <- unavailable })
+		go func() {
+			available, total, err := m.diskSpace(path)
+			m.probing.Delete(path)
+			if timeout.Stop() {
+				answer <- reading{available, total, err}
+			}
+		}()
+	}
 	observations := make([]types.RecordingStorageStatus, 0, len(ordered))
-	for _, path := range ordered {
-		available, total, err := m.diskSpace(path)
+	for i, path := range ordered {
+		r := <-answers[i]
+		available, total, err := r.available, r.total, r.err
 		threshold := max(1<<30, total/20)
 		status := types.RecordingStorageStatus{
 			Path: path, AvailableBytes: available, TotalBytes: total,
