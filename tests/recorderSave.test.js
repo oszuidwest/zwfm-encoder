@@ -26,6 +26,23 @@ test('disabling a recorder shows it as disabled right away', async () => {
     expect(await statusAfterSave(false)).toEqual({ state: 'disabled' });
 });
 
+test('the recorder form keeps retention 0 and sends a cleared field as the default', async () => {
+    // A stored 0 (keep forever) is opened and saved as 0; Alpine makes a cleared number field null.
+    for (const [stored, cleared, sent] of [[0, false, 0], [30, true, 90]]) {
+        let body;
+        const { app } = loadApp({
+            document: { querySelector: () => ({ content: 'token' }) },
+            fetch: async (_url, init) => { body = JSON.parse(init.body); return Response.json({ id: 'rec' }); },
+        });
+        Object.assign(app, { loadConfig() {}, showDashboard() {}, showToast() {}, showRequestError(err) { throw err; } });
+        app.recorders = [{ id: 'rec', name: 'Studio', storage_mode: 'local', local_path: '/rec', retention_days: stored }];
+        app.showRecorderForm('rec');
+        if (cleared) app.recorderForm.retention_days = null;
+        await app.submitRecorderForm();
+        expect(body.retention_days).toBe(sent);
+    }
+});
+
 test('a save that failed after it was written leaves the form for the reloaded list', async () => {
     // A form opened while the save was in flight stays open, as does a stream draft during an audio input save.
     // The stream form is saving (inert, deaf to Escape) only while its own request is in flight.

@@ -1338,7 +1338,7 @@ document.addEventListener('alpine:init', () => {
                     s3_secret_access_key: '',
                     has_s3_secret: recorder.has_s3_secret || false,
                     clear_s3_secret: false,
-                    retention_days: recorder.retention_days || 90
+                    retention_days: recorder.retention_days
                 };
             } else {
                 this.recorderForm = { ...DEFAULT_RECORDER, id: '' };
@@ -1412,7 +1412,7 @@ document.addEventListener('alpine:init', () => {
                 s3_endpoint: this.recorderForm.s3_endpoint.trim(),
                 s3_bucket: bucket,
                 s3_access_key_id: accessKey,
-                retention_days: this.recorderForm.retention_days || 90
+                retention_days: this.recorderForm.retention_days ?? DEFAULT_RECORDER.retention_days
             };
 
             if (secretKey) {
