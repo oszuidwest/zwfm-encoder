@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"log/slog"
 	"math"
 	"os"
@@ -229,13 +228,7 @@ func TestBackgroundRestartRequestsCollapseIntoOne(t *testing.T) {
 		release := make(chan struct{})
 		e, _ := startDanteEncoder(t, heldTeardown(release))
 		stops := &countingLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "source capture stopped gracefully"}
-		previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
-		slog.SetDefault(slog.New(stops))
-		defer func() {
-			slog.SetDefault(previous)
-			log.SetOutput(previousOutput)
-			log.SetFlags(previousFlags)
-		}()
+		setLogHandler(t, stops)
 		// Hold the gate, so all requests arrive before the first restart stops it.
 		e.mu.Lock()
 		if e.restartGate == nil {
@@ -262,13 +255,7 @@ func TestRestartOfDisabledStreamLogsNoFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
 		failures := &countingLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "failed to restart stream"}
-		previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
-		slog.SetDefault(slog.New(failures))
-		defer func() {
-			slog.SetDefault(previous)
-			log.SetOutput(previousOutput)
-			log.SetFlags(previousFlags)
-		}()
+		setLogHandler(t, failures)
 		stream := types.Stream{Host: "127.0.0.1", Port: 9000, Codec: types.CodecMP3}
 		if err := e.config.AddStream(&stream); err != nil {
 			t.Fatal(err)
@@ -354,9 +341,7 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 	// The writer logs each gap's duration before writing the first returning chunk.
 	fills := &silenceLog{Handler: slog.NewTextHandler(io.Discard, nil)}
-	previous := slog.Default()
-	slog.SetDefault(slog.New(fills))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	setLogHandler(t, fills)
 	var before []int // silent frames ahead of each fed chunk
 	holds := func(data []byte, fed [][]byte) bool {
 		before = append(before, make([]int, len(fed)-len(before))...)

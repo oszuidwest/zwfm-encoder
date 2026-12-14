@@ -204,16 +204,21 @@ func TestStopEndsRecordingsWhileSourceStops(t *testing.T) {
 // release and join run before the logger is restored.
 func holdLog(t *testing.T, message string) (entered <-chan struct{}, release func()) {
 	t.Helper()
-	previous := slog.Default()
-	previousOutput, previousFlags := log.Writer(), log.Flags()
+	reached, blocked := make(chan struct{}), make(chan struct{})
+	setLogHandler(t, &delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: message, entered: reached, blocked: blocked})
+	return reached, sync.OnceFunc(func() { close(blocked) })
+}
+
+// setLogHandler sends the default logger to h until the test ends.
+func setLogHandler(t *testing.T, h slog.Handler) {
+	t.Helper()
+	previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
 	t.Cleanup(func() {
 		slog.SetDefault(previous)
 		log.SetOutput(previousOutput)
 		log.SetFlags(previousFlags)
 	})
-	reached, blocked := make(chan struct{}), make(chan struct{})
-	slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: message, entered: reached, blocked: blocked}))
-	return reached, sync.OnceFunc(func() { close(blocked) })
+	slog.SetDefault(slog.New(h))
 }
 
 type delayedStartLog struct {

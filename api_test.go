@@ -53,10 +53,7 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 			update := validBaselineSettings(cfg)
 			update.AudioInput = "test-input"
 			listAudioDevice(t, update.AudioInput)
-			body, err := json.Marshal(update)
-			if err != nil {
-				t.Fatal(err)
-			}
+			body := mustJSON(t, update)
 			updates := make(chan []byte, 1)
 			enc, err := encoder.New(cfg, false, filepath.Join(t.TempDir(), "encoder.jsonl"))
 			if err != nil {
@@ -73,7 +70,7 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // Restore for cleanup.
-			rec := runJSONHandler(t, handler, http.MethodPost, "/api/"+tt.name, string(body))
+			rec := runJSONHandler(t, handler, http.MethodPost, "/api/"+tt.name, body)
 			// The committed input change restarts the stopped encoder in the background.
 			for deadline := time.Now().Add(5 * time.Second); tt.name == "settings" && enc.State() == types.StateStopped; {
 				if time.Now().After(deadline) {
@@ -1082,11 +1079,7 @@ func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	var update *config.SettingsUpdate
 	for pass := range 3 {
 		update = populatedAPISettingsUpdate(t, pass)
-		body, err := json.Marshal(update)
-		if err != nil {
-			t.Fatalf("marshal SettingsUpdate: %v", err)
-		}
-		postRec := postSettingsBody(t, s, string(body))
+		postRec := postSettingsBody(t, s, mustJSON(t, update))
 		assertStatus(t, postRec, http.StatusNoContent)
 		reloaded := config.New(configPath)
 		if err := reloaded.Load(); err != nil {
@@ -1122,11 +1115,7 @@ func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	update.WebhookURL, update.GraphClientSecret = "", ""
 	for clear := range 2 {
 		update.ClearWebhookURL, update.ClearGraphClientSecret = clear == 1, clear == 1
-		body, err := json.Marshal(update)
-		if err != nil {
-			t.Fatalf("marshal hidden settings update: %v", err)
-		}
-		assertStatus(t, postSettingsBody(t, s, string(body)), http.StatusNoContent)
+		assertStatus(t, postSettingsBody(t, s, mustJSON(t, update)), http.StatusNoContent)
 		wantWebhookURL, wantGraphSecret := savedWebhookURL, savedGraphSecret
 		if clear == 1 {
 			wantWebhookURL, wantGraphSecret = "", ""
@@ -1427,11 +1416,7 @@ func streamUpdateBody(t *testing.T, password string, clearPassword bool) string 
 		Codec:         types.CodecMP3,
 		Bitrate:       128,
 	}
-	body, err := json.Marshal(req) //nolint:gosec // G117: Test marshals the SRT password field.
-	if err != nil {
-		t.Fatalf("marshal StreamRequest: %v", err)
-	}
-	return string(body)
+	return mustJSON(t, req)
 }
 func putStream(t *testing.T, s *Server, id, body string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -1530,11 +1515,7 @@ func recorderUpdateBody(t *testing.T, secret string, clearS3Secret bool) string 
 		ClearS3Secret:     clearS3Secret,
 		RetentionDays:     90,
 	}
-	body, err := json.Marshal(req)
-	if err != nil {
-		t.Fatalf("marshal RecorderRequest: %v", err)
-	}
-	return string(body)
+	return mustJSON(t, req)
 }
 func TestHandleUpdateRecorderClearS3SecretConflictsWithNewValue(t *testing.T) {
 	t.Parallel()
@@ -1676,6 +1657,15 @@ func postSettingsBody(t *testing.T, s *Server, body string) *httptest.ResponseRe
 	s.handleAPISettings(rec, req)
 	return rec
 }
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
 func TestHandleAPISettingsClearHiddenValueConflictsWithNewValue(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -1711,11 +1701,7 @@ func TestHandleAPISettingsClearHiddenValueConflictsWithNewValue(t *testing.T) {
 			s := seededServer(t, tt.seed())
 			upd := validBaselineSettings(s.config)
 			tt.mutate(upd)
-			body, err := json.Marshal(upd)
-			if err != nil {
-				t.Fatalf("marshal SettingsUpdate: %v", err)
-			}
-			rec := postSettingsBody(t, s, string(body))
+			rec := postSettingsBody(t, s, mustJSON(t, upd))
 			assertStatus(t, rec, http.StatusBadRequest)
 			if !strings.Contains(rec.Body.String(), tt.want) {
 				t.Fatalf("body = %s, want to contain %q", rec.Body.String(), tt.want)
@@ -1752,11 +1738,7 @@ func TestHandleAPISettingsOnlyAcceptsListedNewAudioInput(t *testing.T) {
 			s := seededServer(t, &config.SettingsUpdate{AudioInput: tt.saved})
 			update := validBaselineSettings(s.config)
 			update.AudioInput = tt.posted
-			body, err := json.Marshal(update)
-			if err != nil {
-				t.Fatalf("marshal settings update: %v", err)
-			}
-			assertStatus(t, postSettingsBody(t, s, string(body)), tt.wantStatus)
+			assertStatus(t, postSettingsBody(t, s, mustJSON(t, update)), tt.wantStatus)
 			want := tt.posted
 			if tt.wantStatus != http.StatusNoContent {
 				want = tt.saved

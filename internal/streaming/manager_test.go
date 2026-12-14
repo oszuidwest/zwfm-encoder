@@ -249,7 +249,7 @@ func TestStopDuringListenerEventLogsStoppedLast(t *testing.T) {
 			stream := validStream()
 			stream.Mode, stream.Host, stream.Port = types.StreamModeListener, "127.0.0.1", testnet.FreeUDPPort(t)
 			m := NewManagerWith(fakeStart(longRunning))
-			events := stopDuring(m, during, 500*time.Millisecond)
+			events := stopDuring(m, during, 50*time.Millisecond)
 			if started, err := m.Start(stream); err != nil || !started {
 				t.Fatalf("Start() = %v, %v; want started", started, err)
 			}
