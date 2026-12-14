@@ -48,20 +48,20 @@ func (m *Manager) runCleanup() {
 		}
 
 		if cfg.StorageMode == types.StorageLocal || cfg.StorageMode == types.StorageBoth {
-			m.cleanupLocalFiles(recorder)
+			m.cleanupLocalFiles(&cfg)
 		}
 
 		if cfg.StorageMode == types.StorageS3 || cfg.StorageMode == types.StorageBoth {
-			m.cleanupS3Files(recorder)
+			m.cleanupS3Files(&cfg)
 		}
 	}
 
 	slog.Info("cleanup: completed")
 }
 
-// cleanupLocalFiles removes local files older than retention days.
-func (m *Manager) cleanupLocalFiles(recorder *GenericRecorder) {
-	cfg := recorder.Config()
+// cleanupLocalFiles removes local files older than retention days. It gets the
+// config runCleanup checked, so a retention saved as 0 meanwhile is not a cutoff of now.
+func (m *Manager) cleanupLocalFiles(cfg *types.Recorder) {
 	if cfg.LocalPath == "" {
 		return
 	}
@@ -120,8 +120,7 @@ func (m *Manager) cleanupLocalFiles(recorder *GenericRecorder) {
 }
 
 // cleanupS3Files removes S3 objects older than retention days using pagination.
-func (m *Manager) cleanupS3Files(recorder *GenericRecorder) {
-	cfg := recorder.Config()
+func (m *Manager) cleanupS3Files(cfg *types.Recorder) {
 	if cfg.S3Bucket == "" {
 		return
 	}
@@ -131,7 +130,7 @@ func (m *Manager) cleanupS3Files(recorder *GenericRecorder) {
 		return
 	}
 
-	client := createS3Client(RecorderToS3Config(&cfg))
+	client := createS3Client(RecorderToS3Config(cfg))
 	cutoff := util.OldestToKeep(cfg.RetentionDays, time.Now())
 
 	ctx, cancel := context.WithTimeoutCause(
@@ -141,7 +140,7 @@ func (m *Manager) cleanupS3Files(recorder *GenericRecorder) {
 	)
 	defer cancel()
 
-	deleted, err := cleanupS3Namespace(ctx, client, &cfg, s3Namespace(cfg.FilePrefix), cutoff)
+	deleted, err := cleanupS3Namespace(ctx, client, cfg, s3Namespace(cfg.FilePrefix), cutoff)
 	if err != nil {
 		slog.Warn("cleanup: failed to list S3 objects", "id", cfg.ID, "bucket", cfg.S3Bucket, "prefix", s3Namespace(cfg.FilePrefix), "error", err)
 	}

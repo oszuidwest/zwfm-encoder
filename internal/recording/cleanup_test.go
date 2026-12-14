@@ -1,7 +1,10 @@
 package recording
 
 import (
+	"context"
 	"fmt"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -190,12 +194,64 @@ func TestCleanupS3FilesDeletesOnlyObjectsExpiredByNameAndUploadTime(t *testing.T
 	if err := recorder.UpdateConfig(&updated); err != nil {
 		t.Fatal(err)
 	}
-	(&Manager{}).cleanupS3Files(recorder)
+	snapshot := recorder.Config()
+	(&Manager{}).cleanupS3Files(&snapshot)
 
 	mu.Lock()
 	defer mu.Unlock()
 	want := []string{"recordings/Test/Test-2000-01-01-00-00.mp3", "recordings/Test/Test-2000-01-01-02-00.mp3"}
 	if !slices.Equal(listed, []string{"recordings/Test/"}) || !slices.Equal(deleted, want) {
 		t.Fatalf("listed = %v, deleted = %v; want [recordings/Test/], %v", listed, deleted, want)
+	}
+}
+
+// onLog runs fn when a record with message is logged.
+type onLog struct {
+	slog.Handler
+	message string
+	fn      func()
+}
+
+func (h onLog) Handle(_ context.Context, r slog.Record) error { //nolint:gocritic // slog.Handler takes the record by value
+	if r.Message == h.message {
+		h.fn()
+	}
+	return nil
+}
+
+// A retention saved as 0 (keep forever) between the cleanup's check and its S3
+// step must not turn into a cutoff of now. Not parallel: it swaps the default logger.
+func TestCleanupKeepsTheRetentionItChecked(t *testing.T) {
+	hourAgo := time.Now().Add(-time.Hour)
+	var lists, deletes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			deletes.Add(1)
+			return
+		}
+		lists.Add(1)
+		_, _ = fmt.Fprintf(w, `<ListBucketResult><Name>bucket</Name><IsTruncated>false</IsTruncated><Contents><Key>recordings/Test/Test-%s.mp3</Key><LastModified>%s</LastModified></Contents></ListBucketResult>`,
+			hourAgo.Format(recordingTimestampLayout), hourAgo.UTC().Format(time.RFC3339))
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := testS3Recorder()
+	cfg.S3Endpoint, cfg.StorageMode, cfg.RetentionDays = server.URL, types.StorageBoth, 1
+	cfg.LocalPath = filepath.Join(t.TempDir(), "missing")
+	recorder := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+	keepForever := func() {
+		updated := recorder.Config()
+		updated.RetentionDays = 0
+		if err := recorder.UpdateConfig(&updated); err != nil {
+			t.Error(err)
+		}
+	}
+	previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
+	defer func() { slog.SetDefault(previous); log.SetOutput(previousOutput); log.SetFlags(previousFlags) }()
+	slog.SetDefault(slog.New(onLog{slog.Default().Handler(), "cleanup: failed to read local directory", keepForever}))
+	(&Manager{outbox: recorder.outbox, recorders: map[string]*GenericRecorder{cfg.ID: recorder}}).runCleanup()
+
+	if recorder.Config().RetentionDays != 0 || lists.Load() != 1 || deletes.Load() != 0 {
+		t.Fatalf("retention = %d, S3 lists = %d, deletes = %d; want 0, 1, 0", recorder.Config().RetentionDays, lists.Load(), deletes.Load())
 	}
 }
