@@ -108,7 +108,7 @@ func TestFailedSettingsSavesKeepMemoryUnchanged(t *testing.T) {
 	if errs := update.Validate(); len(errs) > 0 {
 		t.Fatalf("invalid test settings: %v", errs)
 	}
-	if _, err := cfg.ApplySettings(update, true); err == nil || !reflect.DeepEqual(cfg.Snapshot(), settings) {
+	if _, err := cfg.ApplySettings(update); err == nil || !reflect.DeepEqual(cfg.Snapshot(), settings) {
 		t.Fatalf("ApplySettings = %v; want failure keeping the previous configuration", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestReadersDoNotWaitForStorage(t *testing.T) {
 	update.AudioInput = beforeInput + "-changed"
 	saved := make(chan error, 1)
 	go func() {
-		_, err := cfg.ApplySettings(update, true)
+		_, err := cfg.ApplySettings(update)
 		saved <- err
 	}()
 	select {

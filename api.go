@@ -218,33 +218,24 @@ func (s *Server) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	errs := req.Validate()
 	// ALSA runs a command for a device like file:"|cmd", so a new input must be
 	// a listed device; an unchanged one (Dante, set in config.json) stays valid.
-	var audioInputChanged bool
-	var err error
-	for checkInput := req.AudioInput != s.config.AudioInput(); ; checkInput = true {
-		if checkInput {
-			devices, listErr := listAudioDevices()
-			if listErr != nil {
-				s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": listErr.Error()})
-				return
-			}
-			if !slices.ContainsFunc(devices, func(d audio.Device) bool { return d.ID == req.AudioInput }) {
-				errs = append(errs, "audio_input: must be a listed audio device")
-			}
-		}
-		if len(errs) > 0 {
-			s.writeJSON(w, http.StatusBadRequest, map[string]any{
-				"errors": errs,
-			})
+	if req.AudioInput != s.config.AudioInput() {
+		devices, err := listAudioDevices()
+		if err != nil {
+			s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
 			return
 		}
-
-		audioInputChanged, err = s.config.ApplySettings(&req, checkInput)
-		// Another save may have changed the input since the first read; retry
-		// with a device check.
-		if checkInput || !errors.Is(err, config.ErrAudioInputUnchecked) {
-			break
+		if !slices.ContainsFunc(devices, func(d audio.Device) bool { return d.ID == req.AudioInput }) {
+			errs = append(errs, "audio_input: must be a listed audio device")
 		}
 	}
+	if len(errs) > 0 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{
+			"errors": errs,
+		})
+		return
+	}
+
+	audioInputChanged, err := s.config.ApplySettings(&req)
 	if config.Committed(err) {
 		s.encoder.ApplySettingsEffects()
 		if audioInputChanged {

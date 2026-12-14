@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,20 +15,14 @@ func TestApplySettingsResolvesAgainstSavedSettings(t *testing.T) {
 	seed.AudioInput = "saved-input"
 	seed.WebhookURL = "https://hooks.example.com/saved"
 	seed.GraphClientSecret = "saved-secret"
-	if _, err := cfg.ApplySettings(seed, true); err != nil {
+	if _, err := cfg.ApplySettings(seed); err != nil {
 		t.Fatal(err)
 	}
 
 	update := minimalValidUpdate()
 	update.AudioInput = "new-input"
-	if changed, err := cfg.ApplySettings(update, false); !errors.Is(err, ErrAudioInputUnchecked) || changed {
-		t.Fatalf("unchecked input change = (%v, %v), want ErrAudioInputUnchecked", changed, err)
-	}
-	if got := cfg.AudioInput(); got != seed.AudioInput {
-		t.Fatalf("AudioInput() after a refused change = %q, want %q", got, seed.AudioInput)
-	}
-	if changed, err := cfg.ApplySettings(update, true); err != nil || !changed {
-		t.Fatalf("checked input change = (%v, %v), want a reported change", changed, err)
+	if changed, err := cfg.ApplySettings(update); err != nil || !changed {
+		t.Fatalf("input change = (%v, %v), want a reported change", changed, err)
 	}
 	snap := cfg.Snapshot()
 	if snap.WebhookURL != seed.WebhookURL || snap.GraphClientSecret != seed.GraphClientSecret {
@@ -37,8 +30,8 @@ func TestApplySettingsResolvesAgainstSavedSettings(t *testing.T) {
 	}
 
 	update.ClearWebhookURL, update.ClearGraphClientSecret = true, true
-	if changed, err := cfg.ApplySettings(update, false); err != nil || changed {
-		t.Fatalf("unchanged input = (%v, %v), want no change and no check", changed, err)
+	if changed, err := cfg.ApplySettings(update); err != nil || changed {
+		t.Fatalf("unchanged input = (%v, %v), want no change", changed, err)
 	}
 	if snap := cfg.Snapshot(); snap.WebhookURL != "" || snap.GraphClientSecret != "" {
 		t.Fatalf("clear flags kept webhook %q, secret %q", snap.WebhookURL, snap.GraphClientSecret)
@@ -147,7 +140,7 @@ func TestKeptSecretsAreTheOnesSavedLast(t *testing.T) {
 		update := minimalValidUpdate()
 		update.AudioInput = cfg.AudioInput()
 		update.WebhookURL, update.GraphClientSecret = secret, secret
-		_, err := cfg.ApplySettings(update, false)
+		_, err := cfg.ApplySettings(update)
 		return err
 	})
 	assertEqual(t, "password", cfg.Stream(stream.ID).Password, "rotated-secret")

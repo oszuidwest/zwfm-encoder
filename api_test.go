@@ -951,7 +951,7 @@ func seededServer(t *testing.T, upd *config.SettingsUpdate) *Server {
 	if upd.ChannelImbalanceRecoveryMs == 0 {
 		upd.ChannelImbalanceRecoveryMs = 5000
 	}
-	if _, err := cfg.ApplySettings(upd, true); err != nil {
+	if _, err := cfg.ApplySettings(upd); err != nil {
 		t.Fatalf("ApplySettings() error = %v", err)
 	}
 	return &Server{config: cfg, encoder: &encoder.Encoder{}}
@@ -1010,7 +1010,7 @@ func seededSensitiveServer(t *testing.T) sensitiveFixture {
 	}
 	upd := validBaselineSettings(s.config)
 	upd.WebhookURL = fixture.webhookURL
-	if _, err := s.config.ApplySettings(upd, true); err != nil {
+	if _, err := s.config.ApplySettings(upd); err != nil {
 		t.Fatalf("ApplySettings() error = %v", err)
 	}
 	if err := s.config.SetRecordingAPIKey(fixture.recordingAPIKey); err != nil {

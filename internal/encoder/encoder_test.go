@@ -144,7 +144,7 @@ func TestStartRejectsStateStopping(t *testing.T) {
 		ChannelImbalanceDurationMs:  config.DefaultChannelImbalanceDurationMs,
 		ChannelImbalanceRecoveryMs:  config.DefaultChannelImbalanceRecoveryMs,
 		RecordingMaxDurationMinutes: config.DefaultRecordingMaxDurationMinutes,
-	}, true); err != nil {
+	}); err != nil {
 		t.Fatalf("ApplySettings: %v", err)
 	}
 	e := &Encoder{
