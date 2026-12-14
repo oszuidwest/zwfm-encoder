@@ -2,45 +2,35 @@ import { expect, test } from 'bun:test';
 
 import { loadApp } from './appHarness.js';
 
-// Saves an edit of a running recorder with an error and returns the status the dashboard shows right after.
+// Saves an edit of a running recorder with an error and returns the status the dashboard shows right after, and the request body.
 // The request only succeeds while the form is saving (inert), and the form must be editable again after.
-async function statusAfterSave(enabled) {
+async function saveRecorder(edit, stored = {}) {
+    let body;
     const { app } = loadApp({
         document: { querySelector: () => ({ content: 'token' }) },
-        fetch: async () => ({ ok: app.saving, json: async () => ({ id: 'rec', enabled }) }),
+        fetch: async (_url, init) => { body = JSON.parse(init.body); return { ok: app.saving, json: async () => ({ id: 'rec', enabled: body.enabled }) }; },
     });
     Object.assign(app, { loadConfig() {}, showDashboard() {}, showToast() {}, showRequestError(err) { throw err; } });
-    app.recorders = [{ id: 'rec', name: 'Studio', enabled: true, recording_mode: 'hourly', storage_mode: 'local', local_path: '/rec' }];
+    app.recorders = [{ id: 'rec', name: 'Studio', enabled: true, recording_mode: 'hourly', storage_mode: 'local', local_path: '/rec', ...stored }];
     app.recorderStatuses = { rec: { state: 'running', error: 'not writable' } };
     app.showRecorderForm('rec');
-    app.recorderForm.enabled = enabled;
+    Object.assign(app.recorderForm, edit);
     await app.submitRecorderForm();
-    return app.saving || app.recorderStatuses.rec;
+    return { status: app.saving || app.recorderStatuses.rec, body };
 }
 
 test('saving an enabled recorder keeps its state until the next status push', async () => {
-    expect(await statusAfterSave(true)).toEqual({ state: 'running', error: 'not writable' });
+    expect((await saveRecorder({ enabled: true })).status).toEqual({ state: 'running', error: 'not writable' });
 });
 
 test('disabling a recorder shows it as disabled right away', async () => {
-    expect(await statusAfterSave(false)).toEqual({ state: 'disabled' });
+    expect((await saveRecorder({ enabled: false })).status).toEqual({ state: 'disabled' });
 });
 
 test('the recorder form keeps retention 0 and sends a cleared field as the default', async () => {
     // A stored 0 (keep forever) is opened and saved as 0; Alpine makes a cleared number field null.
-    for (const [stored, cleared, sent] of [[0, false, 0], [30, true, 90]]) {
-        let body;
-        const { app } = loadApp({
-            document: { querySelector: () => ({ content: 'token' }) },
-            fetch: async (_url, init) => { body = JSON.parse(init.body); return Response.json({ id: 'rec' }); },
-        });
-        Object.assign(app, { loadConfig() {}, showDashboard() {}, showToast() {}, showRequestError(err) { throw err; } });
-        app.recorders = [{ id: 'rec', name: 'Studio', storage_mode: 'local', local_path: '/rec', retention_days: stored }];
-        app.showRecorderForm('rec');
-        if (cleared) app.recorderForm.retention_days = null;
-        await app.submitRecorderForm();
-        expect(body.retention_days).toBe(sent);
-    }
+    expect((await saveRecorder({}, { retention_days: 0 })).body.retention_days).toBe(0);
+    expect((await saveRecorder({ retention_days: null }, { retention_days: 30 })).body.retention_days).toBe(90);
 });
 
 test('a save that failed after it was written leaves the form for the reloaded list', async () => {

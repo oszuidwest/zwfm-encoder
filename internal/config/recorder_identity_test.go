@@ -68,7 +68,5 @@ func TestAddRecorderKeepsRetentionForever(t *testing.T) {
 	if err := cfg.AddRecorder(recorder); err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Recorder(recorder.ID).RetentionDays; got != 0 {
-		t.Fatalf("saved retention_days = %d, want 0", got)
-	}
+	assertEqual(t, "saved retention_days", cfg.Recorder(recorder.ID).RetentionDays, 0)
 }

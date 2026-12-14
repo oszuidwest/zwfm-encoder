@@ -932,7 +932,6 @@ func (c *Config) AddRecorder(recorder *types.Recorder) error {
 	return c.update(func(next *Config) error {
 		recorder.FilePrefix = ""
 
-		// New recorders are enabled by default
 		recorder.Enabled = true
 		recorder.CreatedAt = time.Now().UnixMilli()
 
