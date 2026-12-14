@@ -237,20 +237,27 @@ func TestListenerStatusPrefersStreamError(t *testing.T) {
 	}
 }
 
-func TestStopAndStartDuringExitLeaveNewEntryAlone(t *testing.T) {
+func TestStopAndStartBeforeRetryLeaveNewEntryAlone(t *testing.T) {
 	stream := validStream()
 	m, _ := startStreamWith(t, fakeStart(exitsAtOnce), stream)
+	m.current(stream.ID).backoff = util.NewBackoff(200*time.Millisecond, 200*time.Millisecond)
 	var replaced atomic.Bool
 	var restarted bool
 	var restartErr error
+	restartDone := make(chan struct{})
 	m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
-		// Replace the entry while the old run's exit is being handled.
-		if event == "stream_error" && replaced.CompareAndSwap(false, true) {
-			m.Stop(stream.ID)
-			restarted, restartErr = m.Start(stream)
+		// Replace the entry while the old monitor waits to retry. Stop waits
+		// for this event to be logged, so it runs on its own goroutine.
+		if event == "stream_retry" && replaced.CompareAndSwap(false, true) {
+			go func() {
+				defer close(restartDone)
+				m.Stop(stream.ID)
+				restarted, restartErr = m.Start(stream)
+			}()
 		}
 	}, nil)
 	waitMonitorDone(t, startMonitor(t, m, stream))
+	waitDone(t, restartDone, "Stop and Start")
 
 	if !restarted || restartErr != nil {
 		t.Fatalf("restart = %v, %v; want started", restarted, restartErr)
