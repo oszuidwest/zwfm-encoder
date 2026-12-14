@@ -912,6 +912,11 @@ func (m *Manager) handleStreamExit(
 		owned.backoff.Next()
 	}
 	m.mu.Unlock()
+	if failed && cause != nil {
+		slog.Error("stream error", "stream_id", streamID, "error", errMsg, "cause", cause)
+	} else if failed {
+		slog.Error("stream error", "stream_id", streamID, "error", errMsg)
+	}
 	owned.inFlight.Wait() // a stream_stable admitted before the exit is logged first
 	if !m.admitEvent(streamID, owned) {
 		return false // stopped during the wait
@@ -921,11 +926,6 @@ func (m *Manager) handleStreamExit(
 	if class == streamExitNormalStop {
 		m.emitEventWithMode(streamID, owned.mode, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0)
 	} else if failed {
-		if cause != nil {
-			slog.Error("stream error", "stream_id", streamID, "error", errMsg, "cause", cause)
-		} else {
-			slog.Error("stream error", "stream_id", streamID, "error", errMsg)
-		}
 		m.emitEventWithMode(streamID, owned.mode, "stream_error", "Stream failed", errMsg, 0)
 	}
 	return true
