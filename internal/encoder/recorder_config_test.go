@@ -166,6 +166,33 @@ func TestRemovedRecorderLeavesTheRuntime(t *testing.T) {
 	}
 }
 
+func TestNoLockStaysForAMissingRecorder(t *testing.T) {
+	e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
+	if err := e.AddRecorder(recorder); err != nil {
+		t.Fatal(err)
+	}
+	unknown := testRecorder(t, "Unknown")
+	unknown.ID = "recorder-unknown"
+	duplicate := testRecorder(t, "Rec") // The name is taken.
+	for _, tc := range []struct {
+		name string
+		id   func() string
+		edit func() error
+	}{
+		{"failed add", func() string { return duplicate.ID }, func() error { return e.AddRecorder(duplicate) }},
+		{"update of an unknown ID", func() string { return unknown.ID }, func() error { return e.UpdateRecorder(unknown, false) }},
+		{"remove of an unknown ID", func() string { return unknown.ID }, func() error { return e.RemoveRecorder(unknown.ID) }},
+		{"remove", func() string { return recorder.ID }, func() error { return e.RemoveRecorder(recorder.ID) }},
+	} {
+		if err := tc.edit(); (err == nil) != (tc.name == "remove") {
+			t.Fatalf("%s = %v", tc.name, err)
+		}
+		if _, locked := e.recorderEdits.Load(tc.id()); locked {
+			t.Fatalf("%s left a lock behind", tc.name)
+		}
+	}
+}
+
 func TestRecorderSaveFailureDoesNotRemoveRuntimeRecorder(t *testing.T) {
 	e, recorder, path, _ := newRecorderConfigTest(t, "Keep")
 	if err := e.AddRecorder(recorder); err != nil {

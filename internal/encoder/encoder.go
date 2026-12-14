@@ -1251,12 +1251,19 @@ func (e *Encoder) resetAudioLevels() {
 }
 
 // lockRecorder serializes the saves of one recorder with their manager calls,
-// so the manager applies every committed save in commit order.
+// so the manager applies every committed save in commit order. Unlocking drops
+// the lock of a recorder that is not in the config: IDs never return, so a call
+// still waiting on it can only fail on the config.
 func (e *Encoder) lockRecorder(id string) (unlock func()) {
 	v, _ := e.recorderEdits.LoadOrStore(id, new(sync.Mutex))
 	mu := v.(*sync.Mutex)
 	mu.Lock()
-	return mu.Unlock
+	return func() {
+		if e.config.Recorder(id) == nil {
+			e.recorderEdits.Delete(id)
+		}
+		mu.Unlock()
+	}
 }
 
 // AddRecorder creates a new recorder.

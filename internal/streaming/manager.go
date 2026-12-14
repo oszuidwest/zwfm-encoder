@@ -171,11 +171,15 @@ func (m *Manager) emitEventWithMode(
 // Pointer identity protects fast restarts that reuse the stream ID.
 func (m *Manager) maybeEmitStable(id string, started *Stream, failed context.Context) {
 	m.mu.Lock()
-	started.stable = m.streams[id] == started && started.state == types.ProcessRunning && failed.Err() == nil
-	stable := started.stable
+	stable := m.streams[id] == started && started.state == types.ProcessRunning && failed.Err() == nil
+	started.stable = stable
+	if stable {
+		started.inFlight.Add(1)
+		defer started.inFlight.Done()
+	}
 	m.mu.Unlock()
 	if stable {
-		m.emitIfOwned(id, started, "stream_stable", "Stream connected and stable", "", 0)
+		m.emitEventWithMode(id, started.mode, "stream_stable", "Stream connected and stable", "", 0)
 	}
 }
 
