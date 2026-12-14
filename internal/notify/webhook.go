@@ -3,11 +3,9 @@ package notify
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
@@ -42,7 +40,7 @@ type WebhookPayload struct {
 	Message           string   `json:"message,omitempty"`
 	Timestamp         string   `json:"timestamp"` // RFC3339
 
-	AudioDumpBase64    string `json:"audio_dump_base64,omitempty"`
+	AudioDumpData      []byte `json:"audio_dump_base64,omitempty"`
 	AudioDumpFilename  string `json:"audio_dump_filename,omitempty"`
 	AudioDumpSizeBytes int64  `json:"audio_dump_size_bytes,omitempty"`
 	AudioDumpError     string `json:"audio_dump_error,omitempty"`
@@ -175,15 +173,10 @@ func sendWebhookDumpReady(ctx context.Context, webhookURL string, data *AudioDum
 	if data.Result != nil {
 		if data.Result.Error != nil {
 			payload.AudioDumpError = data.Result.Error.Error()
-		} else if data.Result.FilePath != "" {
-			fileData, err := os.ReadFile(data.Result.FilePath)
-			if err != nil {
-				payload.AudioDumpError = err.Error()
-			} else if len(fileData) > 0 {
-				payload.AudioDumpBase64 = base64.StdEncoding.EncodeToString(fileData)
-				payload.AudioDumpFilename = data.Result.Filename
-				payload.AudioDumpSizeBytes = int64(len(fileData))
-			}
+		} else if len(data.Result.Data) > 0 {
+			payload.AudioDumpData = data.Result.Data
+			payload.AudioDumpFilename = data.Result.Filename
+			payload.AudioDumpSizeBytes = int64(len(data.Result.Data))
 		}
 	}
 

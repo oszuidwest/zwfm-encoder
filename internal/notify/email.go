@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"os"
 	"sync"
 
 	"github.com/oszuidwest/zw-graphmail"
@@ -200,16 +198,9 @@ func sendDumpReadyEmailWithClient(
 	}
 
 	var attachments []graphmail.Attachment
-	if data.Result != nil && data.Result.Error == nil && data.Result.FilePath != "" {
-		fileData, err := os.ReadFile(data.Result.FilePath)
-		if err != nil {
-			slog.Warn("audio dump file unreadable, sending email without attachment",
-				"path", data.Result.FilePath, "error", err)
-			body += fmt.Sprintf("\n\nAudio recording unavailable (file could not be read: %s).", err)
-		} else if len(fileData) > 0 {
-			attachments = []graphmail.Attachment{{Name: data.Result.Filename, ContentType: "audio/mpeg", Data: fileData}}
-			body += fmt.Sprintf("\n\nAudio recording attached (15s before and after the %s).", incidentNoun(data.Trigger))
-		}
+	if data.Result != nil && len(data.Result.Data) > 0 {
+		attachments = []graphmail.Attachment{{Name: data.Result.Filename, ContentType: "audio/mpeg", Data: data.Result.Data}}
+		body += fmt.Sprintf("\n\nAudio recording attached (15s before and after the %s).", incidentNoun(data.Trigger))
 	}
 
 	msg := &graphmail.Message{To: recipients, Subject: subject, Body: body, Attachments: attachments}

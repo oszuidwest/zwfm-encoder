@@ -41,10 +41,6 @@ var (
 	// not confirm the write or the runtime could not apply it. The change must
 	// not be rolled back in memory.
 	ErrSaveCommitted = errors.New("configuration was saved, but the change was not fully applied")
-
-	// ErrAudioInputUnchecked is returned when settings would switch to an
-	// audio input the caller did not check.
-	ErrAudioInputUnchecked = errors.New("audio input change was not checked")
 )
 
 // Variable so persistence tests can exercise a failure after the atomic rename.
@@ -995,19 +991,6 @@ func (c *Config) AudioInput() string {
 	return c.Audio.Input
 }
 
-// GraphConfig returns a copy of the current Graph/Email configuration.
-func (c *Config) GraphConfig() types.GraphConfig {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return types.GraphConfig{
-		TenantID:     c.Notifications.Email.TenantID,
-		ClientID:     c.Notifications.Email.ClientID,
-		ClientSecret: c.Notifications.Email.ClientSecret,
-		FromAddress:  c.Notifications.Email.FromAddress,
-		Recipients:   c.Notifications.Email.Recipients,
-	}
-}
-
 // RecordingAPIKey returns the API key for recording REST endpoints.
 func (c *Config) RecordingAPIKey() string {
 	c.mu.RLock()
@@ -1360,23 +1343,17 @@ func (s *SettingsUpdate) Validate() []string {
 	return errs
 }
 
-// ApplySettings validates and updates all settings atomically with a single
-// file write, and reports whether it changed the audio input. An empty webhook
-// URL or Graph client secret keeps the saved one unless its clear flag is set.
-// Switching the audio input fails with ErrAudioInputUnchecked unless
-// inputChecked reports that the caller checked s.AudioInput.
-func (c *Config) ApplySettings(s *SettingsUpdate, inputChecked bool) (inputChanged bool, err error) {
+// ApplySettings saves all settings atomically and reports whether it changed
+// the audio input. An empty input keeps the saved one, as does an empty webhook
+// URL or Graph client secret unless its clear flag is set.
+func (c *Config) ApplySettings(s *SettingsUpdate) (inputChanged bool, err error) {
 	if errs := s.Validate(); len(errs) > 0 {
 		return false, fmt.Errorf("invalid settings: %s", strings.Join(errs, "; "))
 	}
 
 	err = c.update(func(next *Config) error {
-		// Audio
-		inputChanged = s.AudioInput != next.Audio.Input
-		if inputChanged && !inputChecked {
-			return ErrAudioInputUnchecked
-		}
-		next.Audio.Input = s.AudioInput
+		inputChanged = s.AudioInput != "" && s.AudioInput != next.Audio.Input
+		next.Audio.Input = cmp.Or(s.AudioInput, next.Audio.Input)
 
 		// Silence detection
 		next.SilenceDetection.ThresholdDB = s.SilenceThreshold

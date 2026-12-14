@@ -48,11 +48,11 @@ var (
 	processKillTimeout = 2 * time.Second
 )
 
-// ClockSynced and clockSyncPoll gate the first file on a synchronized clock;
+// ClockSynced and ClockSyncPoll gate the first file on a synchronized clock;
 // tests replace them.
 var (
 	ClockSynced   = clockSynchronized
-	clockSyncPoll = time.Second
+	ClockSyncPoll = time.Second
 )
 
 // errRecorderStopped marks intentional stop/rotation cancellation.
@@ -123,7 +123,7 @@ func (r *GenericRecorder) waitForClock(job *prepareJob) bool {
 		if synced {
 			return true
 		}
-		time.Sleep(clockSyncPoll)
+		time.Sleep(ClockSyncPoll)
 	}
 }
 

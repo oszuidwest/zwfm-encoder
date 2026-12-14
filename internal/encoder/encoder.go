@@ -124,7 +124,6 @@ type source = audio.Source
 
 // New creates an Encoder with the given configuration and event log.
 func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, error) {
-	graphCfg := cfg.GraphConfig()
 	snap := cfg.Snapshot()
 	logger, err := eventlog.NewLogger(eventLogPath)
 	if err != nil {
@@ -174,7 +173,7 @@ func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, 
 		silenceDetect:       audio.NewSilenceDetector(),
 		imbalanceDetect:     audio.NewImbalanceDetector(),
 		alertOrchestrator:   orchestrator,
-		secretExpiryChecker: notify.NewSecretExpiryChecker(&graphCfg),
+		secretExpiryChecker: notify.NewSecretExpiryChecker(notify.BuildGraphConfig(&snap)),
 	}
 
 	streamMgr.SetEventCallback(e.onStreamEvent, e.getStreamName)
@@ -719,13 +718,23 @@ func (e *Encoder) RestartStream(streamID string) {
 // Detectors are not reset: they read their settings every metering window, and
 // a reset would open a second incident without ending the one in progress.
 func (e *Encoder) ApplySettingsEffects() {
-	// Each step reads config, then applies it; overlapping saves must not
-	// leave an older read applied last.
+	// Read after taking the lock so an older snapshot cannot be applied last.
 	e.settingsEffectsMu.Lock()
 	defer e.settingsEffectsMu.Unlock()
-	e.updateSilenceDumpConfig()
-	e.updateRecordingMaxDuration()
-	e.invalidateGraphSecretExpiryCache()
+	if e.config == nil {
+		return
+	}
+	snap := e.config.Snapshot()
+	if e.silenceDumpManager != nil {
+		e.silenceDumpManager.SetEnabled(snap.SilenceDumpEnabled)
+		e.silenceDumpManager.SetRetentionDays(snap.SilenceDumpRetentionDays)
+	}
+	if e.recordingManager != nil {
+		e.recordingManager.SetMaxDurationMinutes(snap.RecordingMaxDurationMinutes)
+	}
+	if e.secretExpiryChecker != nil {
+		e.secretExpiryChecker.UpdateConfig(notify.BuildGraphConfig(&snap))
+	}
 }
 
 // startStream uses runID zero for manual starts and otherwise requires that run.
@@ -780,29 +789,6 @@ func (e *Encoder) GraphSecretExpiry() types.SecretExpiryInfo {
 		return types.SecretExpiryInfo{}
 	}
 	return e.secretExpiryChecker.Info()
-}
-
-func (e *Encoder) invalidateGraphSecretExpiryCache() {
-	if e.secretExpiryChecker != nil {
-		graphCfg := e.config.GraphConfig()
-		e.secretExpiryChecker.UpdateConfig(&graphCfg)
-	}
-}
-
-func (e *Encoder) updateRecordingMaxDuration() {
-	if e.recordingManager == nil {
-		return
-	}
-	snap := e.config.Snapshot()
-	e.recordingManager.SetMaxDurationMinutes(snap.RecordingMaxDurationMinutes)
-}
-
-func (e *Encoder) updateSilenceDumpConfig() {
-	if e.silenceDumpManager != nil {
-		snap := e.config.Snapshot()
-		e.silenceDumpManager.SetEnabled(snap.SilenceDumpEnabled)
-		e.silenceDumpManager.SetRetentionDays(snap.SilenceDumpRetentionDays)
-	}
 }
 
 // isStopping reports whether shutdown has begun. The caller must hold e.mu.
@@ -874,7 +860,7 @@ func (e *Encoder) runSource() error {
 		return src.Wait()
 	}
 
-	e.resetAudioLevels()
+	e.audioLevels.Store(nil)
 	distributorDone := make(chan struct{})
 	go func() {
 		defer close(distributorDone)
@@ -1171,17 +1157,10 @@ func (e *Encoder) startEnabledStreams(runID uint64) {
 func (e *Encoder) runDistributor(runID uint64) {
 	buf := make([]byte, distributorBufferSize)
 
-	distributor := NewDistributor(DistributorConfig{
-		SilenceDetect:      e.silenceDetect,
-		ImbalanceDetect:    e.imbalanceDetect,
-		AlertOrchestrator:  e.alertOrchestrator,
-		SilenceDumpManager: e.silenceDumpManager,
-		Config:             e.config,
-		Callback:           e.updateAudioLevels,
-	})
+	var window audio.LevelData
 
 	// Publish silence from this goroutine so it wins after the last live level.
-	defer e.resetAudioLevels()
+	defer e.audioLevels.Store(nil)
 	defer e.endAudio(runID)
 	// Consumers get whole frames only. A pipe read can end inside one; its
 	// start waits for the next read, and is dropped with this run's source.
@@ -1220,7 +1199,7 @@ func (e *Encoder) runDistributor(runID uint64) {
 		}
 		chunk := buf[:n-held]
 
-		distributor.ProcessSamples(chunk)
+		e.processSamples(chunk, &window)
 		e.waveform.Write(chunk)
 
 		// Queue consumers share one immutable clone of the reused capture buffer.
@@ -1239,15 +1218,6 @@ func (e *Encoder) runDistributor(runID uint64) {
 		}
 		copy(buf, buf[n-held:n])
 	}
-}
-
-func (e *Encoder) updateAudioLevels(levels *audio.AudioLevels) {
-	e.audioLevels.Store(levels)
-}
-
-func (e *Encoder) resetAudioLevels() {
-	levels := silentAudioLevels
-	e.audioLevels.Store(&levels)
 }
 
 // lockRecorder serializes the saves of one recorder with their manager calls,

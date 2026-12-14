@@ -35,7 +35,6 @@ func TestStopCancelsDelayedProductionConsumerStarts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSourceLifecycleTestEncoder(t)
-			t.Cleanup(e.alertOrchestrator.Close)
 			e.state, e.sourceRunID = types.StateRunning, 1
 			e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
 			e.streamManager = failingStreams()
@@ -133,7 +132,6 @@ func TestConsumerStartAllowed(t *testing.T) {
 // A consumer stop that blocks must not keep capture running.
 func TestStopCancelsSourceBeforeStoppingConsumers(t *testing.T) {
 	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
 	e.state, e.sourceRunID = types.StateRunning, 1
 	e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
 	if err := e.recordingManager.Start(); err != nil {
@@ -165,7 +163,6 @@ func TestStopCancelsSourceBeforeStoppingConsumers(t *testing.T) {
 // Recordings finalize while the source tears down, not after it.
 func TestStopEndsRecordingsWhileSourceStops(t *testing.T) {
 	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
 	loopDone := make(chan struct{})
 	e.state, e.sourceRunID, e.sourceLoopDone = types.StateRunning, 1, loopDone
 	e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
@@ -204,16 +201,21 @@ func TestStopEndsRecordingsWhileSourceStops(t *testing.T) {
 // release and join run before the logger is restored.
 func holdLog(t *testing.T, message string) (entered <-chan struct{}, release func()) {
 	t.Helper()
-	previous := slog.Default()
-	previousOutput, previousFlags := log.Writer(), log.Flags()
+	reached, blocked := make(chan struct{}), make(chan struct{})
+	setLogHandler(t, &delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: message, entered: reached, blocked: blocked})
+	return reached, sync.OnceFunc(func() { close(blocked) })
+}
+
+// setLogHandler sends the default logger to h until the test ends.
+func setLogHandler(t *testing.T, h slog.Handler) {
+	t.Helper()
+	previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
 	t.Cleanup(func() {
 		slog.SetDefault(previous)
 		log.SetOutput(previousOutput)
 		log.SetFlags(previousFlags)
 	})
-	reached, blocked := make(chan struct{}), make(chan struct{})
-	slog.SetDefault(slog.New(&delayedStartLog{Handler: slog.NewTextHandler(io.Discard, nil), message: message, entered: reached, blocked: blocked}))
-	return reached, sync.OnceFunc(func() { close(blocked) })
+	slog.SetDefault(slog.New(h))
 }
 
 type delayedStartLog struct {
@@ -246,7 +248,6 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSourceLifecycleTestEncoder(t)
-			t.Cleanup(e.alertOrchestrator.Close)
 			runs := &encoderRuns{runs: map[int]*proctest.Fake{}}
 			e.streamManager = streaming.NewManagerWith(runs.start)
 			port := acceptingSRTServer(t)

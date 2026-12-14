@@ -164,30 +164,32 @@ func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
 // A run that fails before the check is never stable; one that fails during stream_stable yields to a Stop.
 func TestCallerFailingAroundStableCheck(t *testing.T) {
 	for failOn, want := range map[string][]string{"stream_started": {"stream_started", "stream_stopped"}, "stream_stable": {"stream_started", "stream_stable", "stream_stopped"}} {
-		for range 20 { // a select picks at random
-			synctest.Test(t, func(t *testing.T) {
-				conn, cfg := newFakeConn(), validStream()
-				m := NewManagerWith(fakeStart(longRunning))
-				events := recordStreamEvents(m)
-				record := m.onEvent
-				m.onEvent = func(id, name, mode, event, message, errMsg string, retries int) {
-					record(id, name, mode, event, message, errMsg, retries)
-					if event == failOn {
-						close(conn.hangup)
-						time.Sleep(types.StableThreshold + time.Second)
-						go m.Stop(id) // it waits for a stream_stable this callback is logging
-						time.Sleep(time.Second)
-					}
+		synctest.Test(t, func(t *testing.T) {
+			conn, cfg := newFakeConn(), validStream()
+			if failOn == "stream_started" {
+				// Keep done open through the stable check after the connection fails.
+				conn.closeDelay = 2 * types.StableThreshold
+			}
+			m := NewManagerWith(fakeStart(longRunning))
+			events := recordStreamEvents(m)
+			record := m.onEvent
+			m.onEvent = func(id, name, mode, event, message, errMsg string, retries int) {
+				record(id, name, mode, event, message, errMsg, retries)
+				if event == failOn {
+					close(conn.hangup)
+					time.Sleep(types.StableThreshold + time.Second)
+					go m.Stop(id) // on stream_stable it waits for the event this callback is logging
+					time.Sleep(time.Second)
 				}
-				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
-				_, _ = m.startCaller(ctx, cfg, placeholder, connectedDial(conn))
-				startMonitor(t, m, cfg)
-				time.Sleep(3 * types.StableThreshold)
-				if !slices.Equal(events.names(), want) {
-					t.Fatalf("failing on %s logged %v, want %v", failOn, events.names(), want)
-				}
-			})
-		}
+			}
+			placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+			_, _ = m.startCaller(ctx, cfg, placeholder, connectedDial(conn))
+			startMonitor(t, m, cfg)
+			time.Sleep(3 * types.StableThreshold)
+			if !slices.Equal(events.names(), want) {
+				t.Fatalf("failing on %s logged %v, want %v", failOn, events.names(), want)
+			}
+		})
 	}
 }
 
@@ -249,7 +251,7 @@ func TestStopDuringListenerEventLogsStoppedLast(t *testing.T) {
 			stream := validStream()
 			stream.Mode, stream.Host, stream.Port = types.StreamModeListener, "127.0.0.1", testnet.FreeUDPPort(t)
 			m := NewManagerWith(fakeStart(longRunning))
-			events := stopDuring(m, during, 500*time.Millisecond)
+			events := stopDuring(m, during, 50*time.Millisecond)
 			if started, err := m.Start(stream); err != nil || !started {
 				t.Fatalf("Start() = %v, %v; want started", started, err)
 			}

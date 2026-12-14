@@ -37,7 +37,7 @@ func (m *Manager) StorageStatuses() []types.RecordingStorageStatus {
 // restores the incident, and its storage check closes it.
 func SpoolUnavailable(spoolDir string, cause error, eventLogger *eventlog.Logger) []types.RecordingStorageStatus {
 	spool := []types.RecordingStorageStatus{{Path: spoolDir, Error: cause.Error(), CheckedAt: time.Now()}}
-	(&Manager{eventLogger: eventLogger}).logStorageChanges(nil, spool)
+	logStorageChanges(eventLogger, nil, spool)
 	return spool
 }
 
@@ -70,7 +70,7 @@ func (m *Manager) checkStorage(stop <-chan struct{}) {
 	cb := m.onStorageChange
 	m.mu.Unlock()
 	// Logging and delivery run outside status locks (and never on capture).
-	if m.logStorageChanges(previous, observations) && cb != nil {
+	if logStorageChanges(m.eventLogger, previous, observations) && cb != nil {
 		cb(slices.Clone(observations))
 	}
 }
@@ -184,7 +184,7 @@ func holdLowUntilRecovered(previous, current []types.RecordingStorageStatus) {
 // logStorageChanges logs per-path health transitions, including paths that left
 // monitoring while unhealthy and switches between low and unavailable (the
 // operator then has to act differently), and reports whether any happened.
-func (m *Manager) logStorageChanges(previous, current []types.RecordingStorageStatus) bool {
+func logStorageChanges(eventLogger *eventlog.Logger, previous, current []types.RecordingStorageStatus) bool {
 	was := make(map[string]types.RecordingStorageStatus, len(previous))
 	for _, p := range previous {
 		was[p.Path] = p
@@ -210,8 +210,8 @@ func (m *Manager) logStorageChanges(previous, current []types.RecordingStorageSt
 		} else {
 			slog.Info(message, "path", p.Path, "available_bytes", p.AvailableBytes)
 		}
-		if m.eventLogger != nil {
-			if err := m.eventLogger.Log(&eventlog.Event{Type: t, Message: message, Details: p}); err != nil {
+		if eventLogger != nil {
+			if err := eventLogger.Log(&eventlog.Event{Type: t, Message: message, Details: p}); err != nil {
 				slog.Warn("failed to log recording storage event", "error", err)
 			}
 		}

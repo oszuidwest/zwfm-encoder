@@ -83,11 +83,12 @@ func (e *fakeEncoder) write(t *testing.T, chunks ...[]byte) {
 
 type fakeConn struct {
 	srt.Conn
-	writeErr error
-	hangup   chan struct{}
-	closed   chan struct{}
-	reading  chan struct{}
-	once     sync.Once
+	closeDelay time.Duration
+	writeErr   error
+	hangup     chan struct{}
+	closed     chan struct{}
+	reading    chan struct{}
+	once       sync.Once
 
 	mu   sync.Mutex
 	msgs [][]byte
@@ -132,6 +133,7 @@ func (c *fakeConn) Read([]byte) (int, error) {
 }
 
 func (c *fakeConn) Close() error {
+	time.Sleep(c.closeDelay)
 	c.once.Do(func() { close(c.closed) })
 	return nil
 }

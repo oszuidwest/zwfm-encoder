@@ -413,7 +413,7 @@ func TestApplySettingsValidatesInput(t *testing.T) {
 		SilenceThreshold:  0,
 		SilenceDurationMs: 15000,
 		SilenceRecoveryMs: 5000,
-	}, true)
+	})
 	if err == nil {
 		t.Fatal("ApplySettings() error = nil, want validation error")
 	}
@@ -559,7 +559,7 @@ func minimalValidUpdate() *SettingsUpdate {
 
 func TestApplySettingsPersists(t *testing.T) {
 	cfg, configPath := newLoadedConfig(t)
-	if _, err := cfg.ApplySettings(minimalValidUpdate(), true); err != nil {
+	if _, err := cfg.ApplySettings(minimalValidUpdate()); err != nil {
 		t.Fatalf("ApplySettings() error = %v", err)
 	}
 	reloaded := New(configPath)

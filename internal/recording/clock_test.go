@@ -16,8 +16,8 @@ func fakeClockSync(t *testing.T) *atomic.Bool {
 	t.Helper()
 	var synced atomic.Bool
 	previous := ClockSynced
-	ClockSynced, clockSyncPoll = synced.Load, 10*time.Millisecond
-	t.Cleanup(func() { ClockSynced, clockSyncPoll = previous, time.Second })
+	ClockSynced, ClockSyncPoll = synced.Load, 10*time.Millisecond
+	t.Cleanup(func() { ClockSynced, ClockSyncPoll = previous, time.Second })
 	return &synced
 }
 
@@ -57,7 +57,7 @@ func TestStopRecorderCancelsClockWait(t *testing.T) {
 			t.Fatalf("StopRecorder while waiting for the clock = %v", err)
 		}
 		synced.Store(true)
-		time.Sleep(clockSyncPoll)
+		time.Sleep(ClockSyncPoll)
 		synctest.Wait() // The cancelled start has polled again; synctest fails if it never returns.
 		if state := m.recorders[cfg.ID].Status().State; state != types.ProcessStopped {
 			t.Fatalf("state after a cancelled start = %q, want stopped", state)

@@ -25,8 +25,8 @@ func TestRunDistributorPublishesSilenceOnExit(t *testing.T) {
 		sourceStdout: io.NopCloser(strings.NewReader("")), // First Read returns EOF.
 		sourceRunID:  1,
 	}
-	e.updateAudioLevels(&audio.AudioLevels{Left: -3, Right: -3, PeakLeft: -1, PeakRight: -1})
-	e.runDistributor(1) // Returns on EOF; the deferred resetAudioLevels runs.
+	e.audioLevels.Store(&audio.AudioLevels{Left: -3, Right: -3, PeakLeft: -1, PeakRight: -1})
+	e.runDistributor(1)
 	if got := e.AudioLevels(); got != silentAudioLevels {
 		t.Errorf("AudioLevels() after distributor exit = %+v, want silence %+v", got, silentAudioLevels)
 	}
@@ -36,7 +36,6 @@ func TestRunDistributorPublishesSilenceOnExit(t *testing.T) {
 // cannot swap the channels for its consumers.
 func TestRunDistributorKeepsFramesWhole(t *testing.T) {
 	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
 	e.state, e.sourceRunID, e.stopChan = types.StateRunning, 1, make(chan struct{})
 	pcm := make([]byte, LevelUpdateSamples*4)
 	pcm[480*4+1] = 0x7f // One loud left sample: the one carried to the third read.

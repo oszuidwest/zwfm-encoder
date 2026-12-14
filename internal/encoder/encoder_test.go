@@ -29,7 +29,7 @@ var clockSynced atomic.Bool
 
 func init() {
 	clockSynced.Store(true)
-	recording.ClockSynced = clockSynced.Load
+	recording.ClockSynced, recording.ClockSyncPoll = clockSynced.Load, 10*time.Millisecond
 }
 
 const testStreamRestartDelay = 200 * time.Millisecond
@@ -144,7 +144,7 @@ func TestStartRejectsStateStopping(t *testing.T) {
 		ChannelImbalanceDurationMs:  config.DefaultChannelImbalanceDurationMs,
 		ChannelImbalanceRecoveryMs:  config.DefaultChannelImbalanceRecoveryMs,
 		RecordingMaxDurationMinutes: config.DefaultRecordingMaxDurationMinutes,
-	}, true); err != nil {
+	}); err != nil {
 		t.Fatalf("ApplySettings: %v", err)
 	}
 	e := &Encoder{
@@ -372,6 +372,7 @@ func TestApplySettingsEffectsKeepsOpenIncidents(t *testing.T) {
 			t.Parallel()
 
 			e := &Encoder{
+				config:          config.New(""),
 				silenceDetect:   audio.NewSilenceDetector(),
 				imbalanceDetect: audio.NewImbalanceDetector(),
 			}
@@ -426,13 +427,10 @@ func newTestEncoderAt(t *testing.T, configPath, spool string) *Encoder {
 	}
 	t.Cleanup(func() {
 		_ = e.Stop()
-		if e.recordingManager != nil {
-			_ = e.recordingManager.Stop()
-			e.recordingManager.Close()
-		}
 		if e.silenceDumpManager != nil {
 			e.silenceDumpManager.Stop()
 		}
+		_ = e.Close()
 	})
 	return e
 }

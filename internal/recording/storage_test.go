@@ -14,14 +14,15 @@ import (
 )
 
 // storageTestManager enables explicit synchronous checks without schedulers.
-func storageTestManager(t *testing.T, spool string) *Manager {
+func storageTestManager(t *testing.T, spool string, logger *eventlog.Logger) *Manager {
 	t.Helper()
-	m, err := NewManager(spool, 0, nil)
+	m, err := NewManager(spool, 0, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.running, m.cleanupStopCh = true, make(chan struct{})
 	m.diskSpace = func(string) (uint64, uint64, error) { return 10 << 30, 20 << 30, nil }
+	t.Cleanup(m.Close)
 	return m
 }
 
@@ -98,17 +99,17 @@ func TestStorageWarningsThresholdsDedupAndRecovery(t *testing.T) {
 // logs to the returned event log path.
 func localStorageManager(t *testing.T) (m *Manager, cfg *types.Recorder, logPath string) {
 	t.Helper()
-	m = storageTestManager(t, t.TempDir())
-	cfg = localOnDemandRecorder(t, "local")
-	if err := m.AddRecorder(cfg); err != nil {
-		t.Fatal(err)
-	}
 	logPath = filepath.Join(t.TempDir(), "events.jsonl")
 	logger, err := eventlog.NewLogger(logPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = logger.Close() })
+	m = storageTestManager(t, t.TempDir(), nil)
+	cfg = localOnDemandRecorder(t, "local")
+	if err := m.AddRecorder(cfg); err != nil {
+		t.Fatal(err)
+	}
 	m.eventLogger = logger
 	return m, cfg, logPath
 }
@@ -283,7 +284,6 @@ func TestHangingPathDoesNotHoldBackOtherPaths(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m, cfg, _ := localStorageManager(t)
-		defer m.Close()
 		m.diskSpace = func(p string) (uint64, uint64, error) {
 			time.Sleep(time.Second) // Serial probes would take 11 seconds.
 			if p == cfg.LocalPath {
@@ -363,7 +363,7 @@ func TestRemovedLowPathClosesIncident(t *testing.T) {
 
 func TestSpoolIsNotMonitoredWithoutRecorders(t *testing.T) {
 	t.Parallel()
-	m := storageTestManager(t, t.TempDir())
+	m := storageTestManager(t, t.TempDir(), nil)
 	m.diskSpace = func(string) (uint64, uint64, error) { return 0, 10 << 30, nil }
 	m.checkStorage(m.cleanupStopCh)
 	if got := m.StorageStatuses(); len(got) != 0 {
@@ -408,8 +408,8 @@ func TestRestartClosesStorageIncidentLeftOpen(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = logger.Close() }()
-			old := storageTestManager(t, spool)
+			t.Cleanup(func() { _ = logger.Close() })
+			old := storageTestManager(t, spool, nil)
 			old.eventLogger = logger
 			if err := old.AddRecorder(cfg); err != nil {
 				t.Fatal(err)
@@ -444,11 +444,7 @@ func TestRestartClosesStorageIncidentLeftOpen(t *testing.T) {
 				}
 				_ = logger.Log(&eventlog.Event{Type: eventlog.RecordingStorageRestored, Details: types.RecordingStorageStatus{Path: "/other"}})
 			}
-			fresh, err := NewManager(spool, 0, logger)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fresh.running, fresh.cleanupStopCh = true, make(chan struct{})
+			fresh := storageTestManager(t, spool, logger)
 			fresh.diskSpace = tt.after
 			if err := fresh.AddRecorder(cfg); err != nil {
 				t.Fatal(err)

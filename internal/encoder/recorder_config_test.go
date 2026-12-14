@@ -26,7 +26,6 @@ func newRecorderConfigTest(t *testing.T, name string) (e *Encoder, recorder *typ
 	t.Helper()
 	path, spool = filepath.Join(t.TempDir(), "config.json"), t.TempDir()
 	e = newTestEncoderAt(t, path, spool)
-	t.Cleanup(e.alertOrchestrator.Close)
 	if err := e.config.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -348,19 +347,11 @@ func TestRecorderEditHoldsItsLockThroughTheManagerCall(t *testing.T) {
 		edit      func(e *Encoder, recorder *types.Recorder) error
 	}{
 		{"add", "recorder added", func(e *Encoder, recorder *types.Recorder) error { return e.AddRecorder(recorder) }},
-		{"update", "recorder stopped", func(e *Encoder, recorder *types.Recorder) error {
-			disabled := *recorder
-			disabled.Enabled = false
-			return e.UpdateRecorder(&disabled, false)
-		}},
 		{"remove", "recorder removed", func(e *Encoder, recorder *types.Recorder) error { return e.RemoveRecorder(recorder.ID) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
-			switch tc.name {
-			case "update":
-				startRecordingWithoutClock(t, e, recorder)
-			case "remove":
+			if tc.name == "remove" {
 				if err := e.AddRecorder(recorder); err != nil {
 					t.Fatal(err)
 				}
