@@ -127,10 +127,12 @@ func saveRotationThenKeep(t *testing.T, rotated string, save func(value string) 
 	}
 }
 
-func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
+func TestKeptPasswordAndS3SecretAreTheOnesSavedLast(t *testing.T) {
 	cfg, _ := newLoadedConfig(t)
 	stream := &types.Stream{Host: "localhost", Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
-	if err := cfg.AddStream(stream); err != nil {
+	recorder := newNamedRecorder(t, "Studio")
+	recorder.S3SecretAccessKey = "saved-secret-1"
+	if err := errors.Join(cfg.AddStream(stream), cfg.AddRecorder(recorder)); err != nil {
 		t.Fatal(err)
 	}
 	saveRotationThenKeep(t, "rotated-secret", func(password string) error {
@@ -138,16 +140,21 @@ func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
 		edited.Password = password
 		return cfg.UpdateStream(&edited, false)
 	})
-	if got := cfg.Stream(stream.ID).Password; got != "rotated-secret" {
-		t.Fatalf("password = %q, want the rotation saved before the edit that kept it", got)
+	saveRotationThenKeep(t, "rotated-secret", func(secret string) error {
+		edited := *recorder
+		edited.S3SecretAccessKey = secret
+		return cfg.UpdateRecorder(&edited, false)
+	})
+	if password, secret := cfg.Stream(stream.ID).Password, cfg.Recorder(recorder.ID).S3SecretAccessKey; password != "rotated-secret" || secret != "rotated-secret" {
+		t.Fatalf("password %q, S3 secret %q, want the rotations saved before the edits that kept them", password, secret)
 	}
 }
 
-func TestKeptWebhookIsTheOneSavedLast(t *testing.T) {
+func TestKeptWebhookAndGraphSecretAreTheOnesSavedLast(t *testing.T) {
 	cfg, _ := newLoadedConfig(t)
-	save := func(webhookURL string) error {
+	save := func(secret string) error {
 		update := minimalValidUpdate()
-		update.WebhookURL = webhookURL
+		update.WebhookURL, update.GraphClientSecret = secret, secret
 		_, err := cfg.ApplySettings(update, false)
 		return err
 	}
@@ -156,7 +163,7 @@ func TestKeptWebhookIsTheOneSavedLast(t *testing.T) {
 	}
 	const rotated = "https://hooks.example.com/rotated-token"
 	saveRotationThenKeep(t, rotated, save)
-	if got := cfg.Snapshot().WebhookURL; got != rotated {
-		t.Fatalf("webhook URL = %q, want the rotation saved before the save that kept it", got)
+	if got := cfg.Snapshot(); got.WebhookURL != rotated || got.GraphClientSecret != rotated {
+		t.Fatalf("webhook URL %q, Graph secret %q, want the rotation saved before the save that kept it", got.WebhookURL, got.GraphClientSecret)
 	}
 }

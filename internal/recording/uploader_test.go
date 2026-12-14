@@ -390,6 +390,15 @@ func TestCloseAbortsMultipartUpload(t *testing.T) {
 	}
 }
 
+func TestUploadBackoffDoublesUpToAnHour(t *testing.T) {
+	t.Parallel()
+	for attempts, want := range map[int]time.Duration{2: 2 * time.Minute, 7: time.Hour} {
+		if got := uploadBackoff(attempts); got != want {
+			t.Errorf("uploadBackoff(%d) = %v, want %v", attempts, got, want)
+		}
+	}
+}
+
 // I10 across a restart: a recovered upload keeps its age and backoff, so it is
 // overdue at once, waits for its next attempt and clears the alert on delivery.
 func TestRecoveredUploadKeepsAgeAndBackoff(t *testing.T) {
