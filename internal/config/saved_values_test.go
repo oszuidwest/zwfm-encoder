@@ -8,33 +8,16 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-func TestApplySettingsResolvesAgainstSavedSettings(t *testing.T) {
+// Keeping and clearing the hidden settings is tested through the API handler.
+func TestApplySettingsReportsAnInputChange(t *testing.T) {
 	t.Parallel()
 	cfg, _ := newLoadedConfig(t)
-	seed := minimalValidUpdate()
-	seed.AudioInput = "saved-input"
-	seed.WebhookURL = "https://hooks.example.com/saved"
-	seed.GraphClientSecret = "saved-secret"
-	if _, err := cfg.ApplySettings(seed); err != nil {
-		t.Fatal(err)
-	}
-
 	update := minimalValidUpdate()
 	update.AudioInput = "new-input"
-	if changed, err := cfg.ApplySettings(update); err != nil || !changed {
-		t.Fatalf("input change = (%v, %v), want a reported change", changed, err)
-	}
-	snap := cfg.Snapshot()
-	if snap.WebhookURL != seed.WebhookURL || snap.GraphClientSecret != seed.GraphClientSecret {
-		t.Fatalf("empty hidden values replaced the saved ones: webhook %q, secret %q", snap.WebhookURL, snap.GraphClientSecret)
-	}
-
-	update.ClearWebhookURL, update.ClearGraphClientSecret = true, true
-	if changed, err := cfg.ApplySettings(update); err != nil || changed {
-		t.Fatalf("unchanged input = (%v, %v), want no change", changed, err)
-	}
-	if snap := cfg.Snapshot(); snap.WebhookURL != "" || snap.GraphClientSecret != "" {
-		t.Fatalf("clear flags kept webhook %q, secret %q", snap.WebhookURL, snap.GraphClientSecret)
+	for _, want := range []bool{true, false} {
+		if changed, err := cfg.ApplySettings(update); err != nil || changed != want {
+			t.Fatalf("ApplySettings() = (%v, %v), want changed %v", changed, err, want)
+		}
 	}
 }
 
