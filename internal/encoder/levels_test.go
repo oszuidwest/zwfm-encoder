@@ -1,7 +1,6 @@
 package encoder
 
 import (
-	"bytes"
 	"io"
 	"strings"
 	"testing"
@@ -39,7 +38,8 @@ func TestRunDistributorKeepsFramesWhole(t *testing.T) {
 	e := newSourceLifecycleTestEncoder(t)
 	t.Cleanup(e.alertOrchestrator.Close)
 	e.state, e.sourceRunID, e.stopChan = types.StateRunning, 1, make(chan struct{})
-	pcm := bytes.Repeat([]byte{0xff, 0x7f, 0, 0}, LevelUpdateSamples) // Left loud, right silent.
+	pcm := make([]byte, LevelUpdateSamples*4)
+	pcm[480*4+1] = 0x7f // One loud left sample: the one carried to the third read.
 	reads := [][]byte{pcm[:2], pcm[2 : 480*4+2], pcm[480*4+2:]}
 	var levels audio.AudioLevels
 	var waveform []byte
