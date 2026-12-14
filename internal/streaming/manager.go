@@ -79,7 +79,7 @@ type Stream struct {
 	audioCh    chan []byte
 	closeOnce  sync.Once
 	writerWg   sync.WaitGroup
-	stableLog  sync.WaitGroup // a stream_stable on its way to the event log
+	inFlight   sync.WaitGroup // events on their way to the event log; Stop logs after them
 	audioDrops atomic.Int64
 
 	fanout         *srtfanout.Server
@@ -174,8 +174,8 @@ func (m *Manager) maybeEmitStable(id string, started *Stream, failed context.Con
 	stable := m.streams[id] == started && started.state == types.ProcessRunning && failed.Err() == nil
 	started.stable = stable
 	if stable {
-		started.stableLog.Add(1)
-		defer started.stableLog.Done()
+		started.inFlight.Add(1)
+		defer started.inFlight.Done()
 	}
 	m.mu.Unlock()
 	if stable {
@@ -623,7 +623,7 @@ func (m *Manager) Stop(streamID string) {
 		delete(m.streams, streamID)
 		m.mu.Unlock()
 		m.stopStreamResources(streamID, stream)
-		m.emitStopped(streamID, stream.mode)
+		m.emitStopped(streamID, stream)
 		return
 	}
 
@@ -647,7 +647,7 @@ func (m *Manager) Stop(streamID string) {
 
 	// Stop owns the terminal event: the retry monitor exits on a
 	// ProcessStopping entry without emitting anything.
-	m.emitStopped(streamID, stream.mode)
+	m.emitStopped(streamID, stream)
 
 	m.mu.Lock()
 	if m.streams[streamID] == stream {
@@ -656,8 +656,9 @@ func (m *Manager) Stop(streamID string) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) emitStopped(streamID string, mode types.StreamMode) {
-	m.emitEventWithMode(streamID, mode, "stream_stopped", "Stream stopped by user", "", 0)
+func (m *Manager) emitStopped(streamID string, stream *Stream) {
+	stream.inFlight.Wait()
+	m.emitEventWithMode(streamID, stream.mode, "stream_stopped", "Stream stopped by user", "", 0)
 }
 
 // StopAll stops streams concurrently so a stalled encoder cannot delay the others.
@@ -801,6 +802,26 @@ func (m *Manager) ownsLocked(streamID string, stream *Stream) bool {
 	return exists && cur == stream && cur.state != types.ProcessStopping
 }
 
+// admitEvent reports whether stream still owns streamID. If so, a Stop logs
+// stream_stopped only after the caller logs its event and calls inFlight.Done.
+func (m *Manager) admitEvent(streamID string, stream *Stream) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	owns := m.ownsLocked(streamID, stream)
+	if owns {
+		stream.inFlight.Add(1)
+	}
+	return owns
+}
+
+// emitIfOwned logs event unless a Stop already began, in which case Stop logs the end.
+func (m *Manager) emitIfOwned(streamID string, stream *Stream, event, message, errMsg string, retries int) {
+	if m.admitEvent(streamID, stream) {
+		defer stream.inFlight.Done()
+		m.emitEventWithMode(streamID, stream.mode, event, message, errMsg, retries)
+	}
+}
+
 // removeIfOwned deletes stream from the manager and cleans up its resources,
 // unless it was replaced or a Stop already owns its shutdown.
 func (m *Manager) removeIfOwned(streamID string, stream *Stream) {
@@ -889,10 +910,11 @@ func (m *Manager) handleStreamExit(
 		owned.backoff.Next()
 	}
 	m.mu.Unlock()
-	owned.stableLog.Wait() // a stream_stable admitted before the exit is logged first
-	if !m.owns(streamID, owned) {
+	owned.inFlight.Wait() // a stream_stable admitted before the exit is logged first
+	if !m.admitEvent(streamID, owned) {
 		return false // stopped during the wait
 	}
+	defer owned.inFlight.Done()
 
 	if class == streamExitNormalStop {
 		m.emitEventWithMode(streamID, owned.mode, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0)
@@ -948,7 +970,7 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		if owned.backoff == nil {
 			return
 		}
-		backoff, mode := owned.backoff, owned.mode
+		backoff := owned.backoff
 
 		// An entry without a process failed to start and is already in error.
 		if result := owned.result; result != nil {
@@ -970,7 +992,7 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 		retryCount := m.RetryCount(streamID)
 		slog.Info("stream stopped, waiting before retry",
 			"stream_id", streamID, "delay", retryDelay, "retry", retryCount)
-		m.emitEventWithMode(streamID, mode, "stream_retry",
+		m.emitIfOwned(streamID, owned, "stream_retry",
 			fmt.Sprintf("Retrying in %s", retryDelay.Round(time.Second)),
 			"", retryCount)
 
@@ -1058,7 +1080,7 @@ monitor:
 			retryCount := m.RetryCount(streamID)
 			slog.Info("listener encoder stopped, waiting before retry",
 				"stream_id", streamID, "delay", retryDelay, "retry", retryCount)
-			m.emitEventWithMode(streamID, types.StreamModeListener, "stream_retry",
+			m.emitIfOwned(streamID, stream, "stream_retry",
 				fmt.Sprintf("Retrying encoder in %s", retryDelay.Round(time.Second)),
 				"", retryCount)
 
@@ -1161,7 +1183,7 @@ func (m *Manager) recordListenerEncoderFailure(
 	stream.encoderMu.Unlock()
 
 	slog.Error("listener encoder error", "stream_id", streamID, "error", errMsg)
-	m.emitEventWithMode(streamID, stream.mode, "stream_error", "Listener encoder failed", errMsg, 0)
+	m.emitIfOwned(streamID, stream, "stream_error", "Listener encoder failed", errMsg, 0)
 
 	m.mu.Lock()
 	if cur, exists := m.streams[streamID]; exists && cur == stream {

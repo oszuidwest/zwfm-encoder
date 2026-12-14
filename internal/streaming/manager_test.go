@@ -175,7 +175,8 @@ func TestCallerFailingAroundStableCheck(t *testing.T) {
 					if event == failOn {
 						close(conn.hangup)
 						time.Sleep(types.StableThreshold + time.Second)
-						m.Stop(id)
+						go m.Stop(id) // it waits for a stream_stable this callback is logging
+						time.Sleep(time.Second)
 					}
 				}
 				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
@@ -187,6 +188,76 @@ func TestCallerFailingAroundStableCheck(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A Stop logs stream_stopped after an event already on its way to the event log.
+func TestStopDuringEventLogsStoppedLast(t *testing.T) {
+	for _, during := range []string{"stream_stable", "stream_error", "stream_retry"} {
+		t.Run(during, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				conn, cfg := newFakeConn(), validStream()
+				m := NewManagerWith(fakeStart(longRunning))
+				events := recordStreamEvents(m)
+				record := m.onEvent
+				m.onEvent = func(id, name, mode, event, message, errMsg string, retries int) {
+					if event == "stream_started" && during != "stream_stable" {
+						close(conn.hangup)
+					}
+					if event == during {
+						go m.Stop(id)
+						time.Sleep(time.Minute)
+					}
+					record(id, name, mode, event, message, errMsg, retries)
+				}
+				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+				_, _ = m.startCaller(ctx, cfg, placeholder, connectedDial(conn))
+				startMonitor(t, m, cfg)
+				time.Sleep(3 * time.Minute)
+				want := []string{"stream_started", during, "stream_stopped"}
+				if during == "stream_retry" {
+					want = []string{"stream_started", "stream_error", during, "stream_stopped"}
+				}
+				if !slices.Equal(events.names(), want) {
+					t.Fatalf("Stop during %s logged %v, want %v", during, events.names(), want)
+				}
+			})
+		})
+	}
+}
+
+func TestStopDuringListenerEventLogsStoppedLast(t *testing.T) {
+	for _, want := range [][]string{
+		{"stream_started", "stream_error", "stream_stopped"},
+		{"stream_started", "stream_error", "stream_retry", "stream_stopped"},
+	} {
+		during := want[len(want)-2]
+		t.Run(during, func(t *testing.T) {
+			stream := validStream()
+			stream.Mode, stream.Host, stream.Port = types.StreamModeListener, "127.0.0.1", testnet.FreeUDPPort(t)
+			m := NewManagerWith(fakeStart(longRunning))
+			events := recordStreamEvents(m)
+			record := m.onEvent
+			m.onEvent = func(id, name, mode, event, message, errMsg string, retries int) {
+				if event == during {
+					go m.Stop(id)
+					time.Sleep(500 * time.Millisecond)
+				}
+				record(id, name, mode, event, message, errMsg, retries)
+			}
+			if started, err := m.Start(stream); err != nil || !started {
+				t.Fatalf("Start() = %v, %v; want started", started, err)
+			}
+			done := startMonitor(t, m, stream)
+			if err := waitListenerRun(t, m, stream.ID, nil).result.Kill(); err != nil {
+				t.Fatalf("encoder Kill() error = %v", err)
+			}
+			waitMonitorDone(t, done)
+			events.waitFor(t, "stream_stopped", 1)
+			if got := events.names(); !slices.Equal(got, want) {
+				t.Fatalf("Stop during %s logged %v, want %v", during, got, want)
+			}
+		})
 	}
 }
 
