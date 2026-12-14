@@ -357,9 +357,6 @@ func (m *StorageMode) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DefaultRetentionDays is the default number of days to keep recordings.
-const DefaultRetentionDays = 90
-
 // DefaultSilenceDumpRetentionDays is the default number of days to keep audio incident dumps.
 const DefaultSilenceDumpRetentionDays = 7
 

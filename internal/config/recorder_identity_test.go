@@ -60,3 +60,13 @@ func TestRecorderFilePrefixesMustDifferIgnoringCase(t *testing.T) {
 		t.Fatalf("Load() error = %v, want a duplicate file_prefix error", err)
 	}
 }
+
+func TestAddRecorderKeepsRetentionForever(t *testing.T) {
+	t.Parallel()
+	cfg, _ := newLoadedConfig(t)
+	recorder := newNamedRecorder(t, "Studio") // Retention 0 keeps recordings forever.
+	if err := cfg.AddRecorder(recorder); err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, "saved retention_days", cfg.Recorder(recorder.ID).RetentionDays, 0)
+}
