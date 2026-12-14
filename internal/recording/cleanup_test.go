@@ -1,10 +1,7 @@
 package recording
 
 import (
-	"context"
 	"fmt"
-	"log"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,67 +190,12 @@ func TestCleanupS3FilesDeletesOnlyObjectsExpiredByNameAndUploadTime(t *testing.T
 	if err := recorder.UpdateConfig(&updated); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := recorder.Config()
-	(&Manager{}).cleanupS3Files(&snapshot)
+	(&Manager{}).cleanupS3Files(recorder)
 
 	mu.Lock()
 	defer mu.Unlock()
 	want := []string{"recordings/Test/Test-2000-01-01-00-00.mp3", "recordings/Test/Test-2000-01-01-02-00.mp3"}
 	if !slices.Equal(listed, []string{"recordings/Test/"}) || !slices.Equal(deleted, want) {
 		t.Fatalf("listed = %v, deleted = %v; want [recordings/Test/], %v", listed, deleted, want)
-	}
-}
-
-// onLog runs fn when a record with message is logged.
-type onLog struct {
-	slog.Handler
-	message string
-	fn      func()
-}
-
-func (h onLog) Handle(_ context.Context, r slog.Record) error { //nolint:gocritic // slog.Handler takes the record by value
-	if r.Message == h.message {
-		h.fn()
-	}
-	return nil
-}
-
-// An edit saved between the cleanup's check and its S3 step, here retention 0
-// (keep forever), skips that step. Not parallel: it swaps the default logger.
-func TestCleanupSkipsAStepWhoseConfigChanged(t *testing.T) {
-	for _, tc := range []struct {
-		edit  bool
-		lists int32
-	}{{false, 1}, {true, 0}} {
-		var lists atomic.Int32
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			lists.Add(1)
-			_, _ = fmt.Fprint(w, `<ListBucketResult><Name>bucket</Name><IsTruncated>false</IsTruncated></ListBucketResult>`)
-		}))
-		t.Cleanup(server.Close)
-
-		cfg := testS3Recorder()
-		cfg.S3Endpoint, cfg.StorageMode, cfg.RetentionDays = server.URL, types.StorageBoth, 1
-		cfg.LocalPath = filepath.Join(t.TempDir(), "missing")
-		recorder := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
-		keepForever := func() {
-			updated := recorder.Config()
-			updated.RetentionDays = 0
-			if err := recorder.UpdateConfig(&updated); err != nil {
-				t.Error(err)
-			}
-		}
-		previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
-		if tc.edit {
-			slog.SetDefault(slog.New(onLog{slog.Default().Handler(), "cleanup: failed to read local directory", keepForever}))
-		}
-		(&Manager{outbox: recorder.outbox, recorders: map[string]*GenericRecorder{cfg.ID: recorder}}).runCleanup()
-		slog.SetDefault(previous)
-		log.SetOutput(previousOutput)
-		log.SetFlags(previousFlags)
-
-		if lists.Load() != tc.lists {
-			t.Fatalf("edit during cleanup = %v: S3 lists = %d, want %d", tc.edit, lists.Load(), tc.lists)
-		}
 	}
 }

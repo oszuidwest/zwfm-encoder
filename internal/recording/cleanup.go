@@ -47,13 +47,12 @@ func (m *Manager) runCleanup() {
 			continue
 		}
 
-		// A step runs only on the config checked above; after an edit the next pass cleans up.
-		if (cfg.StorageMode == types.StorageLocal || cfg.StorageMode == types.StorageBoth) && recorder.Config() == cfg {
-			m.cleanupLocalFiles(&cfg)
+		if cfg.StorageMode == types.StorageLocal || cfg.StorageMode == types.StorageBoth {
+			m.cleanupLocalFiles(recorder)
 		}
 
-		if (cfg.StorageMode == types.StorageS3 || cfg.StorageMode == types.StorageBoth) && recorder.Config() == cfg {
-			m.cleanupS3Files(&cfg)
+		if cfg.StorageMode == types.StorageS3 || cfg.StorageMode == types.StorageBoth {
+			m.cleanupS3Files(recorder)
 		}
 	}
 
@@ -61,7 +60,8 @@ func (m *Manager) runCleanup() {
 }
 
 // cleanupLocalFiles removes local files older than retention days.
-func (m *Manager) cleanupLocalFiles(cfg *types.Recorder) {
+func (m *Manager) cleanupLocalFiles(recorder *GenericRecorder) {
+	cfg := recorder.Config()
 	if cfg.LocalPath == "" {
 		return
 	}
@@ -120,7 +120,8 @@ func (m *Manager) cleanupLocalFiles(cfg *types.Recorder) {
 }
 
 // cleanupS3Files removes S3 objects older than retention days using pagination.
-func (m *Manager) cleanupS3Files(cfg *types.Recorder) {
+func (m *Manager) cleanupS3Files(recorder *GenericRecorder) {
+	cfg := recorder.Config()
 	if cfg.S3Bucket == "" {
 		return
 	}
@@ -130,7 +131,7 @@ func (m *Manager) cleanupS3Files(cfg *types.Recorder) {
 		return
 	}
 
-	client := createS3Client(RecorderToS3Config(cfg))
+	client := createS3Client(RecorderToS3Config(&cfg))
 	cutoff := util.OldestToKeep(cfg.RetentionDays, time.Now())
 
 	ctx, cancel := context.WithTimeoutCause(
@@ -140,7 +141,7 @@ func (m *Manager) cleanupS3Files(cfg *types.Recorder) {
 	)
 	defer cancel()
 
-	deleted, err := cleanupS3Namespace(ctx, client, cfg, s3Namespace(cfg.FilePrefix), cutoff)
+	deleted, err := cleanupS3Namespace(ctx, client, &cfg, s3Namespace(cfg.FilePrefix), cutoff)
 	if err != nil {
 		slog.Warn("cleanup: failed to list S3 objects", "id", cfg.ID, "bucket", cfg.S3Bucket, "prefix", s3Namespace(cfg.FilePrefix), "error", err)
 	}

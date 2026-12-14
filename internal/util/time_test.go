@@ -25,3 +25,11 @@ func TestFormatDurationUnitBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestOldestToKeepZeroKeepsEverything(t *testing.T) {
+	t.Parallel()
+
+	if got := OldestToKeep(0, time.Now()); !got.IsZero() {
+		t.Fatalf("OldestToKeep(0) = %v, want the zero time", got)
+	}
+}
