@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -204,6 +206,28 @@ func TestWebhookChannelSubscribesOnlyToEnabledEvents(t *testing.T) {
 			cfg.WebhookURL = "http://127.0.0.1/webhook"
 		}
 		return cfg
+	})
+}
+
+func TestWebhookDumpPayloadSendsRecording(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "dump.mp3")
+	// FileSize is stale on purpose: the size must match what is sent.
+	data := &AudioDumpData{Result: &silencedump.EncodeResult{FilePath: path, Filename: "dump.mp3", FileSize: 99}}
+	send := func(contents string) map[string]any {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return captureWebhookPayload(t, func(webhookURL string) error {
+			return sendWebhookDumpReady(t.Context(), webhookURL, data)
+		})
+	}
+	assertWebhookPayload(t, send("m"), map[string]any{
+		"audio_dump_base64": "bQ==", "audio_dump_filename": "dump.mp3", "audio_dump_size_bytes": float64(1),
+	})
+	assertWebhookPayload(t, send(""), map[string]any{
+		"audio_dump_base64": nil, "audio_dump_filename": nil, "audio_dump_size_bytes": nil, "audio_dump_error": nil,
 	})
 }
 
