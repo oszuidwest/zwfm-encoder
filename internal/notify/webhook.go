@@ -176,11 +176,10 @@ func sendWebhookDumpReady(ctx context.Context, webhookURL string, data *AudioDum
 		if data.Result.Error != nil {
 			payload.AudioDumpError = data.Result.Error.Error()
 		} else if data.Result.FilePath != "" {
-			// Read and encode the dump file
 			fileData, err := os.ReadFile(data.Result.FilePath)
 			if err != nil {
 				payload.AudioDumpError = err.Error()
-			} else if len(fileData) > 0 { // Like the email: an empty file is not announced.
+			} else if len(fileData) > 0 {
 				payload.AudioDumpBase64 = base64.StdEncoding.EncodeToString(fileData)
 				payload.AudioDumpFilename = data.Result.Filename
 				payload.AudioDumpSizeBytes = int64(len(fileData))

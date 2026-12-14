@@ -226,7 +226,6 @@ func TestWebhookDumpPayloadSendsRecording(t *testing.T) {
 	assertWebhookPayload(t, send("m"), map[string]any{
 		"audio_dump_base64": "bQ==", "audio_dump_filename": "dump.mp3", "audio_dump_size_bytes": float64(1),
 	})
-	// Like the email, an empty file is not announced.
 	assertWebhookPayload(t, send(""), map[string]any{
 		"audio_dump_base64": nil, "audio_dump_filename": nil, "audio_dump_size_bytes": nil, "audio_dump_error": nil,
 	})
