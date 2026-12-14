@@ -19,7 +19,6 @@ type Distributor struct {
 	imbalanceDetect    *audio.ImbalanceDetector
 	alertOrchestrator  *notify.AlertOrchestrator
 	silenceDumpManager *silencedump.Manager
-	peakHolder         *audio.PeakHolder
 	config             *config.Config
 	callback           AudioLevelCallback
 }
@@ -30,7 +29,6 @@ type DistributorConfig struct {
 	ImbalanceDetect    *audio.ImbalanceDetector
 	AlertOrchestrator  *notify.AlertOrchestrator
 	SilenceDumpManager *silencedump.Manager
-	PeakHolder         *audio.PeakHolder
 	Config             *config.Config
 	Callback           AudioLevelCallback
 }
@@ -43,7 +41,6 @@ func NewDistributor(cfg DistributorConfig) *Distributor {
 		imbalanceDetect:    cfg.ImbalanceDetect,
 		alertOrchestrator:  cfg.AlertOrchestrator,
 		silenceDumpManager: cfg.SilenceDumpManager,
-		peakHolder:         cfg.PeakHolder,
 		config:             cfg.Config,
 		callback:           cfg.Callback,
 	}
@@ -65,9 +62,6 @@ func (d *Distributor) ProcessSamples(buf []byte) {
 
 		// Refresh settings each metering window so edits apply during capture.
 		cfg := d.config.DetectorSettings()
-		d.peakHolder.SetHoldDuration(time.Duration(cfg.PeakHoldMs) * time.Millisecond)
-
-		heldPeakL, heldPeakR := d.peakHolder.Update(levels.PeakLeft, levels.PeakRight, now)
 
 		silenceCfg := audio.SilenceConfig{
 			Threshold:  cfg.SilenceThreshold,
@@ -99,8 +93,8 @@ func (d *Distributor) ProcessSamples(buf []byte) {
 			d.callback(&audio.AudioLevels{
 				Left:                       levels.RMSLeft,
 				Right:                      levels.RMSRight,
-				PeakLeft:                   heldPeakL,
-				PeakRight:                  heldPeakR,
+				PeakLeft:                   levels.PeakLeft,
+				PeakRight:                  levels.PeakRight,
 				Silence:                    silenceEvent.InSilence,
 				SilenceDurationMs:          silenceEvent.DurationMs,
 				SilenceLevel:               silenceEvent.Level,

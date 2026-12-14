@@ -1108,7 +1108,8 @@ type Snapshot struct {
 	Recorders []types.Recorder
 }
 
-// DetectorSettingsSnapshot is the subset of config read on the PCM metering path.
+// DetectorSettingsSnapshot is the subset of config read on the PCM metering path,
+// plus the peak hold that only the dashboard reads.
 type DetectorSettingsSnapshot struct {
 	// SilenceThreshold is the audio level in dB below which silence is detected.
 	SilenceThreshold float64
@@ -1116,7 +1117,7 @@ type DetectorSettingsSnapshot struct {
 	SilenceDurationMs int64
 	// SilenceRecoveryMs is how long audio must be above threshold before clearing the alert.
 	SilenceRecoveryMs int64
-	// PeakHoldMs is how long the VU meter holds peak values before decay.
+	// PeakHoldMs is how long the VU meter's peak marker holds before decay.
 	PeakHoldMs int64
 
 	// ChannelImbalanceThreshold is the strict L/R difference threshold in dB.

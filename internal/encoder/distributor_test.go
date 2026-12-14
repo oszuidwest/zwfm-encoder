@@ -2,6 +2,7 @@ package encoder
 
 import (
 	"encoding/binary"
+	"math"
 	"path/filepath"
 	"testing"
 
@@ -10,9 +11,10 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/notify"
 )
 
-func singleChannelPCM(frames int, left, right uint16) []byte {
-	buf := make([]byte, frames*4)
-	for i := range frames {
+// singleChannelPCM returns one metering window of constant samples.
+func singleChannelPCM(left, right uint16) []byte {
+	buf := make([]byte, LevelUpdateSamples*4)
+	for i := range LevelUpdateSamples {
 		binary.LittleEndian.PutUint16(buf[i*4:], left)
 		binary.LittleEndian.PutUint16(buf[i*4+2:], right)
 	}
@@ -48,12 +50,11 @@ func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {
 				SilenceDetect:     audio.NewSilenceDetector(),
 				ImbalanceDetect:   audio.NewImbalanceDetector(),
 				AlertOrchestrator: orchestrator,
-				PeakHolder:        audio.NewPeakHolder(),
 				Config:            cfg,
 				Callback:          func(l *audio.AudioLevels) { got = l },
 			})
 
-			d.ProcessSamples(singleChannelPCM(LevelUpdateSamples, tt.left, tt.right))
+			d.ProcessSamples(singleChannelPCM(tt.left, tt.right))
 
 			if got == nil {
 				t.Fatal("level callback not invoked; metering window not filled")
@@ -68,5 +69,34 @@ func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {
 				t.Fatalf("BalanceDB = %v, want < 0 when right is louder", got.BalanceDB)
 			}
 		})
+	}
+}
+
+// The dashboard holds the peak marker itself, so each window must carry its own peak.
+func TestDistributorSendsEachWindowPeak(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
+	if err := cfg.Load(); err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	orchestrator := notify.NewAlertOrchestrator(cfg, notify.NewDispatcher())
+	t.Cleanup(orchestrator.Close)
+	var got *audio.AudioLevels
+	d := NewDistributor(DistributorConfig{
+		SilenceDetect:     audio.NewSilenceDetector(),
+		ImbalanceDetect:   audio.NewImbalanceDetector(),
+		AlertOrchestrator: orchestrator,
+		Config:            cfg,
+		Callback:          func(l *audio.AudioLevels) { got = l },
+	})
+
+	d.ProcessSamples(singleChannelPCM(16384, 16384))    // -6 dBFS
+	quiet := singleChannelPCM(1036, 1036)               // -30 dBFS
+	binary.LittleEndian.PutUint32(quiet, 2068<<16|4119) // one -18/-24 dBFS peak
+	d.ProcessSamples(quiet)
+
+	if math.Round(got.PeakLeft) != -18 || math.Round(got.PeakRight) != -24 {
+		t.Fatalf("peaks = %.1f/%.1f dB in a quieter window, want -18/-24", got.PeakLeft, got.PeakRight)
 	}
 }
