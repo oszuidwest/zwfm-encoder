@@ -427,13 +427,10 @@ func newTestEncoderAt(t *testing.T, configPath, spool string) *Encoder {
 	}
 	t.Cleanup(func() {
 		_ = e.Stop()
-		if e.recordingManager != nil {
-			_ = e.recordingManager.Stop()
-			e.recordingManager.Close()
-		}
 		if e.silenceDumpManager != nil {
 			e.silenceDumpManager.Stop()
 		}
+		_ = e.Close()
 	})
 	return e
 }

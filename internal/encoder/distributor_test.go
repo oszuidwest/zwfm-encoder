@@ -21,8 +21,7 @@ func singleChannelPCM(left, right uint16) []byte {
 	return buf
 }
 
-// newTestDistributor returns a Distributor on default config that reports to callback.
-func newTestDistributor(t *testing.T, callback AudioLevelCallback) *Distributor {
+func newMeteringTestEncoder(t *testing.T) *Encoder {
 	t.Helper()
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
 	if err := cfg.Load(); err != nil {
@@ -30,16 +29,15 @@ func newTestDistributor(t *testing.T, callback AudioLevelCallback) *Distributor 
 	}
 	orchestrator := notify.NewAlertOrchestrator(cfg, notify.NewDispatcher())
 	t.Cleanup(orchestrator.Close)
-	return &Distributor{
+	return &Encoder{
 		silenceDetect:     audio.NewSilenceDetector(),
 		imbalanceDetect:   audio.NewImbalanceDetector(),
 		alertOrchestrator: orchestrator,
 		config:            cfg,
-		callback:          callback,
 	}
 }
 
-func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {
+func TestDistributorPreservesChannelOrientation(t *testing.T) {
 	t.Parallel()
 
 	const amplitude = 16384
@@ -57,12 +55,13 @@ func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var got *audio.AudioLevels
-			d := newTestDistributor(t, func(l *audio.AudioLevels) { got = l })
-			d.ProcessSamples(singleChannelPCM(tt.left, tt.right))
+			e := newMeteringTestEncoder(t)
+			var window audio.LevelData
+			e.processSamples(singleChannelPCM(tt.left, tt.right), &window)
+			got := e.audioLevels.Load()
 
 			if got == nil {
-				t.Fatal("level callback not invoked; metering window not filled")
+				t.Fatal("no levels published for a full metering window")
 			}
 			if got.ImbalanceDB <= 0 {
 				t.Fatalf("ImbalanceDB = %v, want > 0 for a single-channel signal", got.ImbalanceDB)
@@ -81,12 +80,13 @@ func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {
 func TestDistributorSendsEachWindowPeak(t *testing.T) {
 	t.Parallel()
 
-	var got *audio.AudioLevels
-	d := newTestDistributor(t, func(l *audio.AudioLevels) { got = l })
-	d.ProcessSamples(singleChannelPCM(16384, 16384))    // -6 dBFS
-	quiet := singleChannelPCM(1036, 1036)               // -30 dBFS
-	binary.LittleEndian.PutUint32(quiet, 2068<<16|4119) // one -18/-24 dBFS peak
-	d.ProcessSamples(quiet)
+	e := newMeteringTestEncoder(t)
+	var window audio.LevelData
+	e.processSamples(singleChannelPCM(16384, 16384), &window) // -6 dBFS
+	quiet := singleChannelPCM(1036, 1036)                     // -30 dBFS
+	binary.LittleEndian.PutUint32(quiet, 2068<<16|4119)       // one -18/-24 dBFS peak
+	e.processSamples(quiet, &window)
+	got := e.AudioLevels()
 
 	if math.Round(got.PeakLeft) != -18 || math.Round(got.PeakRight) != -24 {
 		t.Fatalf("peaks = %.1f/%.1f dB in a quieter window, want -18/-24", got.PeakLeft, got.PeakRight)

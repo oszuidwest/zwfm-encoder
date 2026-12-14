@@ -178,7 +178,7 @@ func TestCallerFailingAroundStableCheck(t *testing.T) {
 				if event == failOn {
 					close(conn.hangup)
 					time.Sleep(types.StableThreshold + time.Second)
-					go m.Stop(id) // it waits for a stream_stable this callback is logging
+					go m.Stop(id) // on stream_stable it waits for the event this callback is logging
 					time.Sleep(time.Second)
 				}
 			}

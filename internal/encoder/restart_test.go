@@ -25,7 +25,6 @@ import (
 func startDanteEncoder(t *testing.T, firstDone func(context.Context) <-chan struct{}) (*Encoder, *atomic.Int32) {
 	t.Helper()
 	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
 	e.config.Audio.Input = "dante://tx/Left/Right"
 	opens := new(atomic.Int32)
 	e.openDanteSource = func(ctx context.Context, _ string) (source, error) {
@@ -102,7 +101,6 @@ func TestRestartWaitsForAnAlreadyRunningStop(t *testing.T) {
 func TestRestartFailureIsPublishedToStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newSourceLifecycleTestEncoder(t)
-		t.Cleanup(e.alertOrchestrator.Close)
 		e.config.Audio.Input = ""
 		if err := e.Restart(); !errors.Is(err, ErrNoAudioInput) {
 			t.Fatalf("Restart = %v, want no audio input", err)
@@ -353,7 +351,6 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 		return bytes.Equal(data, pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes]))
 	}
 	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
 	e.recordingManager.SetMaxDurationMinutes(0)
 	e.config.Audio.Input = "dante://tx/Left/Right"
 	sources := make(chan *io.PipeWriter, 1)

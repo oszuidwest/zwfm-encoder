@@ -1157,14 +1157,7 @@ func (e *Encoder) startEnabledStreams(runID uint64) {
 func (e *Encoder) runDistributor(runID uint64) {
 	buf := make([]byte, distributorBufferSize)
 
-	distributor := &Distributor{
-		silenceDetect:      e.silenceDetect,
-		imbalanceDetect:    e.imbalanceDetect,
-		alertOrchestrator:  e.alertOrchestrator,
-		silenceDumpManager: e.silenceDumpManager,
-		config:             e.config,
-		callback:           e.updateAudioLevels,
-	}
+	var window audio.LevelData
 
 	// Publish silence from this goroutine so it wins after the last live level.
 	defer e.resetAudioLevels()
@@ -1206,7 +1199,7 @@ func (e *Encoder) runDistributor(runID uint64) {
 		}
 		chunk := buf[:n-held]
 
-		distributor.ProcessSamples(chunk)
+		e.processSamples(chunk, &window)
 		e.waveform.Write(chunk)
 
 		// Queue consumers share one immutable clone of the reused capture buffer.
@@ -1225,10 +1218,6 @@ func (e *Encoder) runDistributor(runID uint64) {
 		}
 		copy(buf, buf[n-held:n])
 	}
-}
-
-func (e *Encoder) updateAudioLevels(levels *audio.AudioLevels) {
-	e.audioLevels.Store(levels)
 }
 
 func (e *Encoder) resetAudioLevels() {

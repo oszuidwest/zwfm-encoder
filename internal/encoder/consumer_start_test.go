@@ -35,7 +35,6 @@ func TestStopCancelsDelayedProductionConsumerStarts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSourceLifecycleTestEncoder(t)
-			t.Cleanup(e.alertOrchestrator.Close)
 			e.state, e.sourceRunID = types.StateRunning, 1
 			e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
 			e.streamManager = failingStreams()
@@ -133,7 +132,6 @@ func TestConsumerStartAllowed(t *testing.T) {
 // A consumer stop that blocks must not keep capture running.
 func TestStopCancelsSourceBeforeStoppingConsumers(t *testing.T) {
 	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
 	e.state, e.sourceRunID = types.StateRunning, 1
 	e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
 	if err := e.recordingManager.Start(); err != nil {
@@ -165,7 +163,6 @@ func TestStopCancelsSourceBeforeStoppingConsumers(t *testing.T) {
 // Recordings finalize while the source tears down, not after it.
 func TestStopEndsRecordingsWhileSourceStops(t *testing.T) {
 	e := newSourceLifecycleTestEncoder(t)
-	t.Cleanup(e.alertOrchestrator.Close)
 	loopDone := make(chan struct{})
 	e.state, e.sourceRunID, e.sourceLoopDone = types.StateRunning, 1, loopDone
 	e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
@@ -251,7 +248,6 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSourceLifecycleTestEncoder(t)
-			t.Cleanup(e.alertOrchestrator.Close)
 			runs := &encoderRuns{runs: map[int]*proctest.Fake{}}
 			e.streamManager = streaming.NewManagerWith(runs.start)
 			port := acceptingSRTServer(t)

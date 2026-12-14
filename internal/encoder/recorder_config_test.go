@@ -26,7 +26,6 @@ func newRecorderConfigTest(t *testing.T, name string) (e *Encoder, recorder *typ
 	t.Helper()
 	path, spool = filepath.Join(t.TempDir(), "config.json"), t.TempDir()
 	e = newTestEncoderAt(t, path, spool)
-	t.Cleanup(e.alertOrchestrator.Close)
 	if err := e.config.Load(); err != nil {
 		t.Fatal(err)
 	}
