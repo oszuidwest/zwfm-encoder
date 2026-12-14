@@ -40,8 +40,7 @@ func (m *Manager) runCleanup() {
 	slog.Info("cleanup: starting", "recorders", len(recorders))
 
 	for _, recorder := range recorders {
-		// Each step checks retention 0 (keep forever) and its storage mode on the
-		// config it cleans with, so an edit cannot come between check and deletion.
+		// Each step checks keep-forever and its storage mode on the copy it cleans with.
 		m.cleanupLocalFiles(recorder)
 		m.cleanupS3Files(recorder)
 	}

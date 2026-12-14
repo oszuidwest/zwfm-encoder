@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,13 +119,12 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keeper := *cfg
-	keeper.ID, keeper.FilePrefix, keeper.RetentionDays = "Studio-B", "Studio-B", 0
-	recorders := map[string]*GenericRecorder{cfg.ID: recorder, keeper.ID: newTestRecorder(t, GenericRecorderConfig{Recorder: &keeper})}
+	keeper := testS3Recorder()
+	keeper.LocalPath, keeper.FilePrefix, keeper.RetentionDays = directory, "Studio-B", 1
+	(&Manager{outbox: restarted}).cleanupLocalFiles(newTestRecorder(t, GenericRecorderConfig{Recorder: keeper}))
+	keeper.StorageMode, keeper.RetentionDays = types.StorageLocal, 0
+	recorders := map[string]*GenericRecorder{cfg.ID: recorder, keeper.ID: newTestRecorder(t, GenericRecorderConfig{Recorder: keeper})}
 	(&Manager{outbox: restarted, recorders: recorders}).runCleanup()
-	s3Only := testS3Recorder()
-	s3Only.LocalPath, s3Only.FilePrefix, s3Only.RetentionDays = directory, keeper.FilePrefix, 1
-	(&Manager{outbox: restarted}).cleanupLocalFiles(newTestRecorder(t, GenericRecorderConfig{Recorder: s3Only}))
 
 	for _, file := range files {
 		path := filepath.Join(directory, file.name)
@@ -185,8 +183,7 @@ func TestCleanupS3FilesDeletesOnlyObjectsExpiredByNameAndUploadTime(t *testing.T
 	t.Cleanup(server.Close)
 
 	cfg := testS3Recorder()
-	cfg.S3Endpoint = server.URL
-	cfg.RetentionDays = 1
+	cfg.S3Endpoint, cfg.RetentionDays = server.URL, 1
 	recorder := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	// A rename keeps the file prefix, so the old objects stay owned.
 	updated := *cfg
@@ -195,29 +192,15 @@ func TestCleanupS3FilesDeletesOnlyObjectsExpiredByNameAndUploadTime(t *testing.T
 		t.Fatal(err)
 	}
 	(&Manager{}).cleanupS3Files(recorder)
+	cfg.StorageMode, cfg.LocalPath, cfg.FilePrefix = types.StorageLocal, t.TempDir(), "LocalOnly"
+	(&Manager{}).cleanupS3Files(newTestRecorder(t, GenericRecorderConfig{Recorder: cfg}))
+	cfg.StorageMode, cfg.RetentionDays, cfg.FilePrefix = types.StorageS3, 0, "KeepForever"
+	(&Manager{}).cleanupS3Files(newTestRecorder(t, GenericRecorderConfig{Recorder: cfg}))
 
 	mu.Lock()
 	defer mu.Unlock()
 	want := []string{"recordings/Test/Test-2000-01-01-00-00.mp3", "recordings/Test/Test-2000-01-01-02-00.mp3"}
 	if !slices.Equal(listed, []string{"recordings/Test/"}) || !slices.Equal(deleted, want) {
 		t.Fatalf("listed = %v, deleted = %v; want [recordings/Test/], %v", listed, deleted, want)
-	}
-}
-
-func TestCleanupS3FilesSkipsRetentionZeroAndLocalOnly(t *testing.T) {
-	t.Parallel()
-
-	var lists atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { lists.Add(1) }))
-	t.Cleanup(server.Close)
-
-	keepForever, localOnly := testS3Recorder(), testS3Recorder()
-	keepForever.S3Endpoint, localOnly.S3Endpoint, localOnly.RetentionDays = server.URL, server.URL, 1
-	localOnly.StorageMode, localOnly.LocalPath = types.StorageLocal, t.TempDir()
-	for _, cfg := range []*types.Recorder{keepForever, localOnly} {
-		(&Manager{}).cleanupS3Files(newTestRecorder(t, GenericRecorderConfig{Recorder: cfg}))
-	}
-	if lists.Load() != 0 {
-		t.Fatalf("S3 lists = %d, want 0", lists.Load())
 	}
 }
