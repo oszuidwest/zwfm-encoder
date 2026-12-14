@@ -191,59 +191,52 @@ func TestCallerFailingAroundStableCheck(t *testing.T) {
 	}
 }
 
+// stopDuring records m's events. The callback of event starts a Stop and records
+// event only after pause, so a Stop that does not wait for it logs first.
+func stopDuring(m *Manager, event string, pause time.Duration) *streamEventRecorder {
+	events := recordStreamEvents(m)
+	record := m.onEvent
+	m.onEvent = func(id, name, mode, ev, message, errMsg string, retries int) {
+		if ev == event {
+			go m.Stop(id)
+			time.Sleep(pause)
+		}
+		record(id, name, mode, ev, message, errMsg, retries)
+	}
+	return events
+}
+
 // A Stop logs stream_stopped after an event already on its way to the event log.
 func TestStopDuringEventLogsStoppedLast(t *testing.T) {
-	for _, during := range []string{"stream_stable", "stream_error", "stream_retry"} {
-		t.Run(during, func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start StartEncoderFunc
+		want  []string
+	}{
+		{"stream_stable", fakeStart(longRunning), []string{"stream_started", "stream_stable", "stream_stopped"}},
+		{"stream_error", fakeStart(longRunning), []string{"stream_started", "stream_error", "stream_stopped"}},
+		{"stream_retry", fakeStart(longRunning), []string{"stream_started", "stream_error", "stream_retry", "stream_stopped"}},
+		{"failed start", failingStart, []string{"stream_error", "stream_stopped"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				conn, cfg := newFakeConn(), validStream()
-				m := NewManagerWith(fakeStart(longRunning))
-				events := recordStreamEvents(m)
-				record := m.onEvent
-				m.onEvent = func(id, name, mode, event, message, errMsg string, retries int) {
-					if event == "stream_started" && during != "stream_stable" {
-						close(conn.hangup)
-					}
-					if event == during {
-						go m.Stop(id)
-						time.Sleep(time.Minute)
-					}
-					record(id, name, mode, event, message, errMsg, retries)
-				}
+				m := NewManagerWith(tc.start)
+				during := tc.want[len(tc.want)-2]
+				events := stopDuring(m, during, time.Minute)
 				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
 				_, _ = m.startCaller(ctx, cfg, placeholder, connectedDial(conn))
+				if during != "stream_stable" {
+					close(conn.hangup)
+				}
 				startMonitor(t, m, cfg)
 				time.Sleep(3 * time.Minute)
-				want := []string{"stream_started", during, "stream_stopped"}
-				if during == "stream_retry" {
-					want = []string{"stream_started", "stream_error", during, "stream_stopped"}
-				}
-				if !slices.Equal(events.names(), want) {
-					t.Fatalf("Stop during %s logged %v, want %v", during, events.names(), want)
+				if got := events.names(); !slices.Equal(got, tc.want) {
+					t.Fatalf("Stop during %s logged %v, want %v", tc.name, got, tc.want)
 				}
 			})
 		})
 	}
-}
-
-func TestStopDuringFailedStartLogsStoppedLast(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m := NewManagerWith(failingStart)
-		events := recordStreamEvents(m)
-		record := m.onEvent
-		m.onEvent = func(id, name, mode, event, message, errMsg string, retries int) {
-			if event == "stream_error" {
-				go m.Stop(id)
-				time.Sleep(time.Minute)
-			}
-			record(id, name, mode, event, message, errMsg, retries)
-		}
-		_, _ = m.Start(validStream())
-		time.Sleep(time.Minute)
-		if want := []string{"stream_error", "stream_stopped"}; !slices.Equal(events.names(), want) {
-			t.Fatalf("Stop during a failed start logged %v, want %v", events.names(), want)
-		}
-	})
 }
 
 func TestStopDuringListenerEventLogsStoppedLast(t *testing.T) {
@@ -256,15 +249,7 @@ func TestStopDuringListenerEventLogsStoppedLast(t *testing.T) {
 			stream := validStream()
 			stream.Mode, stream.Host, stream.Port = types.StreamModeListener, "127.0.0.1", testnet.FreeUDPPort(t)
 			m := NewManagerWith(fakeStart(longRunning))
-			events := recordStreamEvents(m)
-			record := m.onEvent
-			m.onEvent = func(id, name, mode, event, message, errMsg string, retries int) {
-				if event == during {
-					go m.Stop(id)
-					time.Sleep(500 * time.Millisecond)
-				}
-				record(id, name, mode, event, message, errMsg, retries)
-			}
+			events := stopDuring(m, during, 500*time.Millisecond)
 			if started, err := m.Start(stream); err != nil || !started {
 				t.Fatalf("Start() = %v, %v; want started", started, err)
 			}

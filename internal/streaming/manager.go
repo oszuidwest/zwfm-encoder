@@ -804,24 +804,19 @@ func (m *Manager) ownsLocked(streamID string, stream *Stream) bool {
 	return exists && cur == stream && cur.state != types.ProcessStopping
 }
 
-// admitEvent reports whether stream still owns streamID. If so, a Stop logs
-// stream_stopped only after the caller logs its event and calls inFlight.Done.
-func (m *Manager) admitEvent(streamID string, stream *Stream) bool {
+// emitIfOwned logs event and reports true while stream owns streamID. Once a
+// Stop began it reports false and Stop logs the end; a later Stop logs it after event.
+func (m *Manager) emitIfOwned(streamID string, stream *Stream, event, message, errMsg string, retries int) bool {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	owns := m.ownsLocked(streamID, stream)
-	if owns {
-		stream.inFlight.Add(1)
+	if !m.ownsLocked(streamID, stream) {
+		m.mu.Unlock()
+		return false
 	}
-	return owns
-}
-
-// emitIfOwned logs event unless a Stop already began, in which case Stop logs the end.
-func (m *Manager) emitIfOwned(streamID string, stream *Stream, event, message, errMsg string, retries int) {
-	if m.admitEvent(streamID, stream) {
-		defer stream.inFlight.Done()
-		m.emitEventWithMode(streamID, stream.mode, event, message, errMsg, retries)
-	}
+	stream.inFlight.Add(1)
+	m.mu.Unlock()
+	defer stream.inFlight.Done()
+	m.emitEventWithMode(streamID, stream.mode, event, message, errMsg, retries)
+	return true
 }
 
 // removeIfOwned deletes stream from the manager and cleans up its resources,
@@ -918,17 +913,13 @@ func (m *Manager) handleStreamExit(
 		slog.Error("stream error", "stream_id", streamID, "error", errMsg)
 	}
 	owned.inFlight.Wait() // a stream_stable admitted before the exit is logged first
-	if !m.admitEvent(streamID, owned) {
-		return false // stopped during the wait
+	switch {
+	case class == streamExitNormalStop:
+		return m.emitIfOwned(streamID, owned, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0)
+	case failed:
+		return m.emitIfOwned(streamID, owned, "stream_error", "Stream failed", errMsg, 0)
 	}
-	defer owned.inFlight.Done()
-
-	if class == streamExitNormalStop {
-		m.emitEventWithMode(streamID, owned.mode, "stream_stopped", eventlog.StreamEndedNormallyMessage, "", 0)
-	} else if failed {
-		m.emitEventWithMode(streamID, owned.mode, "stream_error", "Stream failed", errMsg, 0)
-	}
-	return true
+	return m.owns(streamID, owned) // false when stopped during the wait
 }
 
 // shouldContinueRetry returns the stream config to retry with, or nil and the
