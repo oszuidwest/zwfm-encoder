@@ -51,7 +51,7 @@ type EncodeResult struct {
 	IncidentID audio.IncidentID
 	FilePath   string
 	Filename   string
-	FileSize   int64
+	Data       []byte // the MP3 as written to FilePath
 	Duration   time.Duration
 	DumpStart  time.Time
 	Error      error
@@ -324,13 +324,13 @@ func encodeToMP3(
 		return result
 	}
 
-	result.FileSize = int64(len(mp3))
+	result.Data = mp3
 
 	slog.Info("audio dump encoded",
 		"trigger", trigger,
 		"incident_id", incidentID,
 		"file", result.Filename,
-		"size", result.FileSize,
+		"size", len(mp3),
 		"duration", duration,
 	)
 

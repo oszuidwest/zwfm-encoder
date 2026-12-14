@@ -3,12 +3,10 @@ package notify
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/oszuidwest/zw-graphmail"
+	graphmail "github.com/oszuidwest/zw-graphmail"
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/silencedump"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -45,18 +43,14 @@ func TestSendDumpReadyEmailAttachesRecording(t *testing.T) {
 		want int
 	}{
 		{name: "recording attached", data: []byte("mp3"), want: 1},
-		{name: "empty file skipped", data: nil, want: 0},
+		{name: "empty dump skipped", data: nil, want: 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(t.TempDir(), "dump.mp3")
-			if err := os.WriteFile(path, tt.data, 0o600); err != nil {
-				t.Fatal(err)
-			}
 			client := &fakeMailer{}
 			cfg := &GraphConfig{Recipients: "a@example.com, b@example.com"}
-			data := &AudioDumpData{Result: &silencedump.EncodeResult{FilePath: path, Filename: "dump.mp3"}}
+			data := &AudioDumpData{Result: &silencedump.EncodeResult{Filename: "dump.mp3", Data: tt.data}}
 			if err := sendDumpReadyEmailWithClient(context.Background(), cfg, client, "Station", data); err != nil {
 				t.Fatalf("sendDumpReadyEmailWithClient() error = %v", err)
 			}

@@ -637,7 +637,7 @@ func (o *AlertOrchestrator) logAudioDumpReady(t time.Time, data *AudioDumpData) 
 	} else {
 		details.DumpPath = data.Result.FilePath
 		details.DumpFilename = data.Result.Filename
-		details.DumpSizeBytes = data.Result.FileSize
+		details.DumpSizeBytes = int64(len(data.Result.Data))
 	}
 	if err := o.eventLogger.LogAudioDumpReady(t, details); err != nil {
 		slog.Warn("failed to log audio dump ready", "error", err)

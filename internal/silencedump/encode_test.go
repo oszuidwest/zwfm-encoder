@@ -1,6 +1,7 @@
 package silencedump
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,8 +28,8 @@ func TestEncodeToMP3WritesDump(t *testing.T) {
 		t.Fatalf("dump starts with % x, want a 64 kbit/s 48 kHz MP3 frame", data[:min(4, len(data))])
 	}
 	// Allow for encoder delay and padding in the final MP3 frames.
-	if want := 2 * 64000 / 8; int64(len(data)) != result.FileSize || len(data) < want || len(data) > want+2000 {
-		t.Fatalf("dump is %d bytes, FileSize %d; want about %d", len(data), result.FileSize, want)
+	if want := 2 * 64000 / 8; !bytes.Equal(data, result.Data) || len(data) < want || len(data) > want+2000 {
+		t.Fatalf("dump is %d bytes, Data %d; want about %d", len(data), len(result.Data), want)
 	}
 }
 

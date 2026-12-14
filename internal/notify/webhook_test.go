@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -211,14 +209,9 @@ func TestWebhookChannelSubscribesOnlyToEnabledEvents(t *testing.T) {
 
 func TestWebhookDumpPayloadSendsRecording(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "dump.mp3")
-	// FileSize is stale on purpose: the size must match what is sent.
-	data := &AudioDumpData{Result: &silencedump.EncodeResult{FilePath: path, Filename: "dump.mp3", FileSize: 99}}
 	send := func(contents string) map[string]any {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		data := &AudioDumpData{Result: &silencedump.EncodeResult{Filename: "dump.mp3", Data: []byte(contents)}}
 		return captureWebhookPayload(t, func(webhookURL string) error {
 			return sendWebhookDumpReady(t.Context(), webhookURL, data)
 		})
