@@ -1343,18 +1343,17 @@ func (s *SettingsUpdate) Validate() []string {
 	return errs
 }
 
-// ApplySettings validates and updates all settings atomically with a single
-// file write, and reports whether it changed the audio input. An empty webhook
-// URL or Graph client secret keeps the saved one unless its clear flag is set.
+// ApplySettings saves all settings atomically and reports whether it changed
+// the audio input. An empty input keeps the saved one, as does an empty webhook
+// URL or Graph client secret unless its clear flag is set.
 func (c *Config) ApplySettings(s *SettingsUpdate) (inputChanged bool, err error) {
 	if errs := s.Validate(); len(errs) > 0 {
 		return false, fmt.Errorf("invalid settings: %s", strings.Join(errs, "; "))
 	}
 
 	err = c.update(func(next *Config) error {
-		// Audio
-		inputChanged = s.AudioInput != next.Audio.Input
-		next.Audio.Input = s.AudioInput
+		inputChanged = s.AudioInput != "" && s.AudioInput != next.Audio.Input
+		next.Audio.Input = cmp.Or(s.AudioInput, next.Audio.Input)
 
 		// Silence detection
 		next.SilenceDetection.ThresholdDB = s.SilenceThreshold

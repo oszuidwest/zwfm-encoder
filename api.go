@@ -227,6 +227,8 @@ func (s *Server) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		if !slices.ContainsFunc(devices, func(d audio.Device) bool { return d.ID == req.AudioInput }) {
 			errs = append(errs, "audio_input: must be a listed audio device")
 		}
+	} else {
+		req.AudioInput = "" // Preserve any input committed by a concurrent save.
 	}
 	if len(errs) > 0 {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{

@@ -13,10 +13,10 @@ func TestApplySettingsReportsAnInputChange(t *testing.T) {
 	t.Parallel()
 	cfg, _ := newLoadedConfig(t)
 	update := minimalValidUpdate()
-	update.AudioInput = "new-input"
-	for _, want := range []bool{true, false} {
-		if changed, err := cfg.ApplySettings(update); err != nil || changed != want {
-			t.Fatalf("ApplySettings() = (%v, %v), want changed %v", changed, err, want)
+	for i, input := range []string{"new-input", "new-input", ""} {
+		update.AudioInput = input
+		if changed, err := cfg.ApplySettings(update); err != nil || changed != (i == 0) || cfg.AudioInput() != "new-input" {
+			t.Fatalf("save %d (%q): changed=%v, err=%v, saved input=%q", i, input, changed, err, cfg.AudioInput())
 		}
 	}
 }
