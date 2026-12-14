@@ -116,7 +116,6 @@ type Encoder struct {
 	silenceDetect       *audio.SilenceDetector
 	imbalanceDetect     *audio.ImbalanceDetector
 	alertOrchestrator   *notify.AlertOrchestrator
-	peakHolder          *audio.PeakHolder
 	secretExpiryChecker *notify.SecretExpiryChecker
 }
 
@@ -175,7 +174,6 @@ func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, 
 		silenceDetect:       audio.NewSilenceDetector(),
 		imbalanceDetect:     audio.NewImbalanceDetector(),
 		alertOrchestrator:   orchestrator,
-		peakHolder:          audio.NewPeakHolder(),
 		secretExpiryChecker: notify.NewSecretExpiryChecker(&graphCfg),
 	}
 
@@ -433,7 +431,6 @@ func (e *Encoder) start(expectedGeneration *uint64) error {
 	e.silenceDetect.Reset()
 	e.imbalanceDetect.Reset()
 	e.alertOrchestrator.Reset()
-	e.peakHolder.Reset()
 
 	go e.runSourceLoop(e.stopChan, e.sourceLoopDone)
 
@@ -1179,7 +1176,6 @@ func (e *Encoder) runDistributor(runID uint64) {
 		ImbalanceDetect:    e.imbalanceDetect,
 		AlertOrchestrator:  e.alertOrchestrator,
 		SilenceDumpManager: e.silenceDumpManager,
-		PeakHolder:         e.peakHolder,
 		Config:             e.config,
 		Callback:           e.updateAudioLevels,
 	})

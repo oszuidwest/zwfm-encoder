@@ -106,12 +106,13 @@ func TestLoadPreservesPartialConfigDefaults(t *testing.T) {
   "channel_imbalance_detection":{"duration_ms":1234},
   "notifications":{"zabbix":{"events":{"silence_start":true}}}`))
 	wantDetectors := DetectorSettingsSnapshot{
-		SilenceThreshold: -35, SilenceDurationMs: DefaultSilenceDurationMs, SilenceRecoveryMs: DefaultSilenceRecoveryMs, PeakHoldMs: DefaultPeakHoldMs,
+		SilenceThreshold: -35, SilenceDurationMs: DefaultSilenceDurationMs, SilenceRecoveryMs: DefaultSilenceRecoveryMs,
 		ChannelImbalanceThreshold: DefaultChannelImbalanceThreshold, ChannelImbalanceDurationMs: 1234, ChannelImbalanceRecoveryMs: DefaultChannelImbalanceRecoveryMs,
 	}
 	if snap.DetectorSettingsSnapshot != wantDetectors {
 		t.Fatalf("detector settings = %+v, want %+v", snap.DetectorSettingsSnapshot, wantDetectors)
 	}
+	assertEqual(t, "PeakHoldMs", snap.PeakHoldMs, DefaultPeakHoldMs)
 	assertEqual(t, "ZabbixEvents", snap.ZabbixEvents, types.EventSubscriptions{SilenceStart: true})
 }
 func TestLoadPreservesConfigDataAndSnapshotEntities(t *testing.T) {

@@ -423,7 +423,6 @@ func newTestEncoderAt(t *testing.T, configPath, spool string) *Encoder {
 		silenceDetect:       audio.NewSilenceDetector(),
 		imbalanceDetect:     audio.NewImbalanceDetector(),
 		alertOrchestrator:   notify.NewAlertOrchestrator(cfg, notify.NewDispatcher()),
-		peakHolder:          audio.NewPeakHolder(),
 	}
 	t.Cleanup(func() {
 		_ = e.Stop()

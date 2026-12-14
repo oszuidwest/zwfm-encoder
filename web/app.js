@@ -710,12 +710,7 @@ document.addEventListener('alpine:init', () => {
             const prevSilenceState = this.getSilenceState();
 
             // Instant attack, fixed decay per expected server update interval.
-            const applyPPM = (newPeak, displayLevel) => {
-                if (newPeak >= displayLevel) {
-                    return newPeak;
-                }
-                return Math.max(newPeak, displayLevel - PPM_DECAY_PER_FRAME);
-            };
+            const applyPPM = (newPeak, displayLevel) => Math.max(newPeak, displayLevel - PPM_DECAY_PER_FRAME);
 
             const now = Date.now();
             const peakHoldMs = this.config.peak_hold_ms ?? 3000;

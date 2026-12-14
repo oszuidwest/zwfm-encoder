@@ -18,7 +18,7 @@ func TestInputReadinessClearsAfterFlushedPCMEnds(t *testing.T) {
 	e.state, e.sourceRunID = types.StateRunning, 1
 	e.stopChan = make(chan struct{})
 	t.Cleanup(func() { e.state = types.StateStopped })
-	pcm := bytes.NewReader(singleChannelPCM(LevelUpdateSamples, 16384, 16384))
+	pcm := bytes.NewReader(singleChannelPCM(16384, 16384))
 	sawTail := false
 	e.sourceStdout = io.NopCloser(inputReadFunc(func(p []byte) (int, error) {
 		n, err := pcm.Read(p)
