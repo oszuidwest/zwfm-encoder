@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -127,14 +128,10 @@ func saveRotationThenKeep(t *testing.T, rotated string, save func(value string) 
 	}
 }
 
-func TestKeptPasswordAndS3SecretAreTheOnesSavedLast(t *testing.T) {
-	cfg, _ := newLoadedConfig(t)
-	stream := &types.Stream{Host: "localhost", Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
-	recorder := newNamedRecorder(t, "Studio")
-	recorder.S3SecretAccessKey = "saved-secret-1"
-	if err := errors.Join(cfg.AddStream(stream), cfg.AddRecorder(recorder)); err != nil {
-		t.Fatal(err)
-	}
+func TestKeptSecretsAreTheOnesSavedLast(t *testing.T) {
+	cfg := New(filepath.Join(t.TempDir(), "config.json"))
+	cfg.ConfigData = fullyPopulatedConfigData(t)
+	stream, recorder := cfg.Stream("stream-1"), cfg.Recorder("recorder-1")
 	saveRotationThenKeep(t, "rotated-secret", func(password string) error {
 		edited := *stream
 		edited.Password = password
@@ -145,25 +142,17 @@ func TestKeptPasswordAndS3SecretAreTheOnesSavedLast(t *testing.T) {
 		edited.S3SecretAccessKey = secret
 		return cfg.UpdateRecorder(&edited, false)
 	})
-	if password, secret := cfg.Stream(stream.ID).Password, cfg.Recorder(recorder.ID).S3SecretAccessKey; password != "rotated-secret" || secret != "rotated-secret" {
-		t.Fatalf("password %q, S3 secret %q, want the rotations saved before the edits that kept them", password, secret)
-	}
-}
-
-func TestKeptWebhookAndGraphSecretAreTheOnesSavedLast(t *testing.T) {
-	cfg, _ := newLoadedConfig(t)
-	save := func(secret string) error {
+	const rotated = "https://hooks.example.com/rotated-token"
+	saveRotationThenKeep(t, rotated, func(secret string) error {
 		update := minimalValidUpdate()
+		update.AudioInput = cfg.AudioInput()
 		update.WebhookURL, update.GraphClientSecret = secret, secret
 		_, err := cfg.ApplySettings(update, false)
 		return err
-	}
-	if err := save("https://hooks.example.com/old-token"); err != nil {
-		t.Fatal(err)
-	}
-	const rotated = "https://hooks.example.com/rotated-token"
-	saveRotationThenKeep(t, rotated, save)
-	if got := cfg.Snapshot(); got.WebhookURL != rotated || got.GraphClientSecret != rotated {
-		t.Fatalf("webhook URL %q, Graph secret %q, want the rotation saved before the save that kept it", got.WebhookURL, got.GraphClientSecret)
-	}
+	})
+	assertEqual(t, "password", cfg.Stream(stream.ID).Password, "rotated-secret")
+	assertEqual(t, "S3 secret", cfg.Recorder(recorder.ID).S3SecretAccessKey, "rotated-secret")
+	got := cfg.Snapshot()
+	assertEqual(t, "webhook URL", got.WebhookURL, rotated)
+	assertEqual(t, "Graph secret", got.GraphClientSecret, rotated)
 }
