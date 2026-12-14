@@ -563,7 +563,6 @@ document.addEventListener('alpine:init', () => {
                 this.streams = data.streams || [];
                 this.recorders = data.recorders || [];
                 this.devices = data.devices || [];
-                // The latest load decides the failure banner; the one after a reconnect takes it back.
                 if (request === this.configRequests && this.banner.message === CONFIG_LOAD_FAILED) this.hideBanner();
             } catch (err) {
                 console.error('Failed to load config:', err);
@@ -1440,7 +1439,7 @@ document.addEventListener('alpine:init', () => {
                     // Only disabling has a known outcome; a save can start or keep a
                     // recording, so other states wait for the next status push.
                     if (!this.recorderForm.enabled && this.recorderStatuses[this.recorderForm.id]) {
-                        this.recorderStatuses[this.recorderForm.id] = { state: 'disabled' }; // Stop clears an earlier error.
+                        this.recorderStatuses[this.recorderForm.id] = { state: 'disabled' };
                     }
                     // Update recorder data in local array
                     const index = this.recorders.findIndex(r => r.id === this.recorderForm.id);
@@ -1558,7 +1557,7 @@ document.addEventListener('alpine:init', () => {
                 }
             }
 
-            // Starting and error show the error as their text; a running or stopped recorder keeps one from a later file.
+            // Starting and error already show the error as their state text.
             const showError = !isDeleting && status.state !== 'starting' && status.state !== 'error' && status.error;
 
             return {
