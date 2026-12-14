@@ -121,7 +121,7 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 
 	keeper := testS3Recorder()
 	keeper.LocalPath, keeper.FilePrefix, keeper.RetentionDays = directory, "Studio-B", 1
-	(&Manager{outbox: restarted}).cleanupLocalFiles(newTestRecorder(t, GenericRecorderConfig{Recorder: keeper}))
+	(&Manager{outbox: restarted}).cleanupLocalFiles(keeper)
 	keeper.StorageMode, keeper.RetentionDays = types.StorageLocal, 0
 	recorders := map[string]*GenericRecorder{cfg.ID: recorder, keeper.ID: newTestRecorder(t, GenericRecorderConfig{Recorder: keeper})}
 	(&Manager{outbox: restarted, recorders: recorders}).runCleanup()
@@ -191,11 +191,11 @@ func TestCleanupS3FilesDeletesOnlyObjectsExpiredByNameAndUploadTime(t *testing.T
 	if err := recorder.UpdateConfig(&updated); err != nil {
 		t.Fatal(err)
 	}
-	(&Manager{}).cleanupS3Files(recorder)
+	(&Manager{}).cleanupS3Files(recorder.config.Load())
 	cfg.StorageMode, cfg.LocalPath, cfg.FilePrefix = types.StorageLocal, t.TempDir(), "LocalOnly"
-	(&Manager{}).cleanupS3Files(newTestRecorder(t, GenericRecorderConfig{Recorder: cfg}))
+	(&Manager{}).cleanupS3Files(cfg)
 	cfg.StorageMode, cfg.RetentionDays, cfg.FilePrefix = types.StorageS3, 0, "KeepForever"
-	(&Manager{}).cleanupS3Files(newTestRecorder(t, GenericRecorderConfig{Recorder: cfg}))
+	(&Manager{}).cleanupS3Files(cfg)
 
 	mu.Lock()
 	defer mu.Unlock()

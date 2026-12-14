@@ -30,13 +30,13 @@ func newTestDistributor(t *testing.T, callback AudioLevelCallback) *Distributor 
 	}
 	orchestrator := notify.NewAlertOrchestrator(cfg, notify.NewDispatcher())
 	t.Cleanup(orchestrator.Close)
-	return NewDistributor(DistributorConfig{
-		SilenceDetect:     audio.NewSilenceDetector(),
-		ImbalanceDetect:   audio.NewImbalanceDetector(),
-		AlertOrchestrator: orchestrator,
-		Config:            cfg,
-		Callback:          callback,
-	})
+	return &Distributor{
+		silenceDetect:     audio.NewSilenceDetector(),
+		imbalanceDetect:   audio.NewImbalanceDetector(),
+		alertOrchestrator: orchestrator,
+		config:            cfg,
+		callback:          callback,
+	}
 }
 
 func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {

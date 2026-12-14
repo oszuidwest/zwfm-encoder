@@ -14,36 +14,13 @@ type AudioLevelCallback func(levels *audio.AudioLevels)
 
 // Distributor meters PCM audio and drives incident detection and dumps.
 type Distributor struct {
-	levelData          *audio.LevelData
+	levelData          audio.LevelData
 	silenceDetect      *audio.SilenceDetector
 	imbalanceDetect    *audio.ImbalanceDetector
 	alertOrchestrator  *notify.AlertOrchestrator
 	silenceDumpManager *silencedump.Manager
 	config             *config.Config
 	callback           AudioLevelCallback
-}
-
-// DistributorConfig holds the parameters for creating a Distributor.
-type DistributorConfig struct {
-	SilenceDetect      *audio.SilenceDetector
-	ImbalanceDetect    *audio.ImbalanceDetector
-	AlertOrchestrator  *notify.AlertOrchestrator
-	SilenceDumpManager *silencedump.Manager
-	Config             *config.Config
-	Callback           AudioLevelCallback
-}
-
-// NewDistributor returns a new Distributor.
-func NewDistributor(cfg DistributorConfig) *Distributor {
-	return &Distributor{
-		levelData:          &audio.LevelData{},
-		silenceDetect:      cfg.SilenceDetect,
-		imbalanceDetect:    cfg.ImbalanceDetect,
-		alertOrchestrator:  cfg.AlertOrchestrator,
-		silenceDumpManager: cfg.SilenceDumpManager,
-		config:             cfg.Config,
-		callback:           cfg.Callback,
-	}
 }
 
 // ProcessSamples consumes S16LE stereo PCM; callers must serialize calls.
@@ -53,10 +30,10 @@ func (d *Distributor) ProcessSamples(buf []byte) {
 		d.silenceDumpManager.WriteAudio(buf)
 	}
 
-	audio.ProcessSamples(buf, d.levelData)
+	audio.ProcessSamples(buf, &d.levelData)
 
 	if d.levelData.SampleCount >= LevelUpdateSamples {
-		levels := audio.CalculateLevels(d.levelData)
+		levels := audio.CalculateLevels(&d.levelData)
 
 		now := time.Now()
 

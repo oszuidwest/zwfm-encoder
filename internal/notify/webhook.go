@@ -3,7 +3,6 @@ package notify
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -41,7 +40,7 @@ type WebhookPayload struct {
 	Message           string   `json:"message,omitempty"`
 	Timestamp         string   `json:"timestamp"` // RFC3339
 
-	AudioDumpBase64    string `json:"audio_dump_base64,omitempty"`
+	AudioDumpData      []byte `json:"audio_dump_base64,omitempty"`
 	AudioDumpFilename  string `json:"audio_dump_filename,omitempty"`
 	AudioDumpSizeBytes int64  `json:"audio_dump_size_bytes,omitempty"`
 	AudioDumpError     string `json:"audio_dump_error,omitempty"`
@@ -175,7 +174,7 @@ func sendWebhookDumpReady(ctx context.Context, webhookURL string, data *AudioDum
 		if data.Result.Error != nil {
 			payload.AudioDumpError = data.Result.Error.Error()
 		} else if len(data.Result.Data) > 0 {
-			payload.AudioDumpBase64 = base64.StdEncoding.EncodeToString(data.Result.Data)
+			payload.AudioDumpData = data.Result.Data
 			payload.AudioDumpFilename = data.Result.Filename
 			payload.AudioDumpSizeBytes = int64(len(data.Result.Data))
 		}

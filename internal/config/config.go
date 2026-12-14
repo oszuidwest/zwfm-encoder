@@ -991,19 +991,6 @@ func (c *Config) AudioInput() string {
 	return c.Audio.Input
 }
 
-// GraphConfig returns a copy of the current Graph/Email configuration.
-func (c *Config) GraphConfig() types.GraphConfig {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return types.GraphConfig{
-		TenantID:     c.Notifications.Email.TenantID,
-		ClientID:     c.Notifications.Email.ClientID,
-		ClientSecret: c.Notifications.Email.ClientSecret,
-		FromAddress:  c.Notifications.Email.FromAddress,
-		Recipients:   c.Notifications.Email.Recipients,
-	}
-}
-
 // RecordingAPIKey returns the API key for recording REST endpoints.
 func (c *Config) RecordingAPIKey() string {
 	c.mu.RLock()

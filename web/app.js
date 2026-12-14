@@ -334,13 +334,13 @@ document.addEventListener('alpine:init', () => {
             lastError: ''
         },
 
-        streams: [],
+        get streams() { return this.config.streams || []; },
         streamStatuses: {},
         previousStreamStatuses: {},
         deletingStreams: {},
         connectingAnimations: {},
 
-        recorders: [],
+        get recorders() { return this.config.recorders || []; },
         recorderStatuses: {},
         deletingRecorders: {},
         recorderForm: { ...DEFAULT_RECORDER, id: '' },
@@ -359,7 +359,7 @@ document.addEventListener('alpine:init', () => {
         eventsWindowSize: EVENT_PAGE_SIZE,
         eventOpenRows: {},
 
-        devices: [],
+        get devices() { return this.config.devices || []; },
         levels: { ...DEFAULT_LEVELS },
         vuMode: readStorage(STORAGE_KEYS.VU_MODE, 'peak'),
         // The mode button cycles through these in key order.
@@ -560,9 +560,6 @@ document.addEventListener('alpine:init', () => {
                 this.configApplied = request;
                 this.config = data;
 
-                this.streams = data.streams || [];
-                this.recorders = data.recorders || [];
-                this.devices = data.devices || [];
                 if (request === this.configRequests && this.banner.message === CONFIG_LOAD_FAILED) this.hideBanner();
             } catch (err) {
                 console.error('Failed to load config:', err);
@@ -574,7 +571,7 @@ document.addEventListener('alpine:init', () => {
         async refreshDevices() {
             try {
                 const data = await requestJSON(API.DEVICES);
-                this.devices = data.devices || [];
+                this.config.devices = data.devices || [];
             } catch {
                 // Keep the last known devices when refresh fails.
             }

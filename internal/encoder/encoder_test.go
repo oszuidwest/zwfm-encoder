@@ -372,6 +372,7 @@ func TestApplySettingsEffectsKeepsOpenIncidents(t *testing.T) {
 			t.Parallel()
 
 			e := &Encoder{
+				config:          config.New(""),
 				silenceDetect:   audio.NewSilenceDetector(),
 				imbalanceDetect: audio.NewImbalanceDetector(),
 			}

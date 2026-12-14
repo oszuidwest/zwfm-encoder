@@ -11,7 +11,7 @@ async function saveRecorder(edit, stored = {}) {
         fetch: async (_url, init) => { body = JSON.parse(init.body); return { ok: app.saving, json: async () => ({ id: 'rec', enabled: body.enabled }) }; },
     });
     Object.assign(app, { loadConfig() {}, showDashboard() {}, showToast() {}, showRequestError(err) { throw err; } });
-    app.recorders = [{ id: 'rec', name: 'Studio', enabled: true, recording_mode: 'hourly', storage_mode: 'local', local_path: '/rec', ...stored }];
+    app.config.recorders = [{ id: 'rec', name: 'Studio', enabled: true, recording_mode: 'hourly', storage_mode: 'local', local_path: '/rec', ...stored }];
     app.recorderStatuses = { rec: { state: 'running', error: 'not writable' } };
     app.showRecorderForm('rec');
     Object.assign(app.recorderForm, edit);

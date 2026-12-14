@@ -290,7 +290,7 @@ type StreamRequest struct {
 	Bitrate int `json:"bitrate"`
 }
 
-func streamRequestDefaults(req *StreamRequest) (types.StreamMode, types.Codec, string) {
+func (req *StreamRequest) stream(id string) *types.Stream {
 	mode := req.Mode.OrDefault()
 	codec := req.Codec
 	if mode == types.StreamModeListener && codec == "" {
@@ -300,7 +300,17 @@ func streamRequestDefaults(req *StreamRequest) (types.StreamMode, types.Codec, s
 	if mode == types.StreamModeListener && host == "" {
 		host = types.DefaultListenerBindHost
 	}
-	return mode, codec, host
+	return &types.Stream{
+		ID:       id,
+		Enabled:  req.Enabled,
+		Mode:     mode,
+		Host:     host,
+		Port:     req.Port,
+		Password: req.Password,
+		StreamID: req.StreamID,
+		Codec:    codec,
+		Bitrate:  req.Bitrate,
+	}
 }
 
 // handleCreateStream creates a new stream.
@@ -313,18 +323,7 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	mode, codec, host := streamRequestDefaults(&req)
-
-	// AddStream stamps ID, CreatedAt, and Enabled.
-	stream := &types.Stream{
-		Mode:     mode,
-		Host:     host,
-		Port:     req.Port,
-		Password: req.Password,
-		StreamID: req.StreamID,
-		Codec:    codec, // Already validated by UnmarshalJSON when present
-		Bitrate:  req.Bitrate,
-	}
+	stream := req.stream("")
 
 	// Validate first - client error
 	if err := stream.Validate(); err != nil {
@@ -364,19 +363,7 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	mode, codec, host := streamRequestDefaults(&req)
-
-	updated := &types.Stream{
-		ID:       id,
-		Enabled:  req.Enabled,
-		Mode:     mode,
-		Host:     host,
-		Port:     req.Port,
-		Password: req.Password,
-		StreamID: req.StreamID,
-		Codec:    codec,
-		Bitrate:  req.Bitrate,
-	}
+	updated := req.stream(id)
 
 	// Validate first - client error
 	if err := updated.Validate(); err != nil {
@@ -469,6 +456,24 @@ type RecorderRequest struct {
 	RetentionDays int `json:"retention_days"`
 }
 
+func (req *RecorderRequest) recorder(id string) *types.Recorder {
+	return &types.Recorder{
+		ID:                id,
+		Name:              req.Name,
+		Enabled:           req.Enabled,
+		Codec:             req.Codec,
+		Bitrate:           req.Bitrate,
+		RecordingMode:     req.RecordingMode,
+		StorageMode:       req.StorageMode,
+		LocalPath:         req.LocalPath,
+		S3Endpoint:        req.S3Endpoint,
+		S3Bucket:          req.S3Bucket,
+		S3AccessKeyID:     req.S3AccessKeyID,
+		S3SecretAccessKey: req.S3SecretAccessKey,
+		RetentionDays:     req.RetentionDays,
+	}
+}
+
 // handleCreateRecorder creates a new recorder.
 func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 	req, ok := parseJSON[RecorderRequest](s, w, r)
@@ -480,20 +485,7 @@ func (s *Server) handleCreateRecorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// AddRecorder stamps ID, CreatedAt, and Enabled.
-	recorder := &types.Recorder{
-		Name:              req.Name,
-		Codec:             req.Codec, // Already validated by UnmarshalJSON
-		Bitrate:           req.Bitrate,
-		RecordingMode:     req.RecordingMode, // Already validated by UnmarshalJSON
-		StorageMode:       req.StorageMode,   // Already validated by UnmarshalJSON
-		LocalPath:         req.LocalPath,
-		S3Endpoint:        req.S3Endpoint,
-		S3Bucket:          req.S3Bucket,
-		S3AccessKeyID:     req.S3AccessKeyID,
-		S3SecretAccessKey: req.S3SecretAccessKey,
-		RetentionDays:     req.RetentionDays,
-	}
+	recorder := req.recorder("")
 
 	// Validate first - client error
 	if err := recorder.Validate(); err != nil {
@@ -531,21 +523,7 @@ func (s *Server) handleUpdateRecorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated := &types.Recorder{
-		ID:                id,
-		Name:              req.Name,
-		Enabled:           req.Enabled,
-		Codec:             req.Codec,
-		Bitrate:           req.Bitrate,
-		RecordingMode:     req.RecordingMode,
-		StorageMode:       req.StorageMode,
-		LocalPath:         req.LocalPath,
-		S3Endpoint:        req.S3Endpoint,
-		S3Bucket:          req.S3Bucket,
-		S3AccessKeyID:     req.S3AccessKeyID,
-		S3SecretAccessKey: req.S3SecretAccessKey,
-		RetentionDays:     req.RetentionDays,
-	}
+	updated := req.recorder(id)
 
 	// Config validates the rest once the saved secret is filled in.
 	if err := validateRecorderLocalPath(updated); err != nil {
