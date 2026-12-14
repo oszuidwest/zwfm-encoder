@@ -29,7 +29,7 @@ var clockSynced atomic.Bool
 
 func init() {
 	clockSynced.Store(true)
-	recording.ClockSynced = clockSynced.Load
+	recording.ClockSynced, recording.ClockSyncPoll = clockSynced.Load, 10*time.Millisecond
 }
 
 const testStreamRestartDelay = 200 * time.Millisecond
