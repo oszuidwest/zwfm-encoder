@@ -21,11 +21,7 @@ var timestampPatterns = []struct {
 }
 
 // OldestToKeep returns now minus days * 24 hours, rather than calendar days.
-// Days 0 means keep forever: it returns the zero time, which nothing is older than.
 func OldestToKeep(days int, now time.Time) time.Time {
-	if days == 0 {
-		return time.Time{}
-	}
 	return now.Add(-time.Duration(days) * 24 * time.Hour)
 }
 

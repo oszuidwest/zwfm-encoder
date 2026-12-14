@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,5 +198,23 @@ func TestCleanupS3FilesDeletesOnlyObjectsExpiredByNameAndUploadTime(t *testing.T
 	want := []string{"recordings/Test/Test-2000-01-01-00-00.mp3", "recordings/Test/Test-2000-01-01-02-00.mp3"}
 	if !slices.Equal(listed, []string{"recordings/Test/"}) || !slices.Equal(deleted, want) {
 		t.Fatalf("listed = %v, deleted = %v; want [recordings/Test/], %v", listed, deleted, want)
+	}
+}
+
+func TestCleanupS3FilesSkipsRetentionZeroAndLocalOnly(t *testing.T) {
+	t.Parallel()
+
+	var lists atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { lists.Add(1) }))
+	t.Cleanup(server.Close)
+
+	keepForever, localOnly := testS3Recorder(), testS3Recorder()
+	keepForever.S3Endpoint, localOnly.S3Endpoint, localOnly.RetentionDays = server.URL, server.URL, 1
+	localOnly.StorageMode, localOnly.LocalPath = types.StorageLocal, t.TempDir()
+	for _, cfg := range []*types.Recorder{keepForever, localOnly} {
+		(&Manager{}).cleanupS3Files(newTestRecorder(t, GenericRecorderConfig{Recorder: cfg}))
+	}
+	if lists.Load() != 0 {
+		t.Fatalf("S3 lists = %d, want 0", lists.Load())
 	}
 }
