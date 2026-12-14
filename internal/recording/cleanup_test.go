@@ -219,39 +219,42 @@ func (h onLog) Handle(_ context.Context, r slog.Record) error { //nolint:gocriti
 	return nil
 }
 
-// A retention saved as 0 (keep forever) between the cleanup's check and its S3
-// step must not turn into a cutoff of now. Not parallel: it swaps the default logger.
-func TestCleanupKeepsTheRetentionItChecked(t *testing.T) {
-	hourAgo := time.Now().Add(-time.Hour)
-	var lists, deletes atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodDelete {
-			deletes.Add(1)
-			return
-		}
-		lists.Add(1)
-		_, _ = fmt.Fprintf(w, `<ListBucketResult><Name>bucket</Name><IsTruncated>false</IsTruncated><Contents><Key>recordings/Test/Test-%s.mp3</Key><LastModified>%s</LastModified></Contents></ListBucketResult>`,
-			hourAgo.Format(recordingTimestampLayout), hourAgo.UTC().Format(time.RFC3339))
-	}))
-	t.Cleanup(server.Close)
+// An edit saved between the cleanup's check and its S3 step, here retention 0
+// (keep forever), skips that step. Not parallel: it swaps the default logger.
+func TestCleanupSkipsAStepWhoseConfigChanged(t *testing.T) {
+	for _, tc := range []struct {
+		edit  bool
+		lists int32
+	}{{false, 1}, {true, 0}} {
+		var lists atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			lists.Add(1)
+			_, _ = fmt.Fprint(w, `<ListBucketResult><Name>bucket</Name><IsTruncated>false</IsTruncated></ListBucketResult>`)
+		}))
+		t.Cleanup(server.Close)
 
-	cfg := testS3Recorder()
-	cfg.S3Endpoint, cfg.StorageMode, cfg.RetentionDays = server.URL, types.StorageBoth, 1
-	cfg.LocalPath = filepath.Join(t.TempDir(), "missing")
-	recorder := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
-	keepForever := func() {
-		updated := recorder.Config()
-		updated.RetentionDays = 0
-		if err := recorder.UpdateConfig(&updated); err != nil {
-			t.Error(err)
+		cfg := testS3Recorder()
+		cfg.S3Endpoint, cfg.StorageMode, cfg.RetentionDays = server.URL, types.StorageBoth, 1
+		cfg.LocalPath = filepath.Join(t.TempDir(), "missing")
+		recorder := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+		keepForever := func() {
+			updated := recorder.Config()
+			updated.RetentionDays = 0
+			if err := recorder.UpdateConfig(&updated); err != nil {
+				t.Error(err)
+			}
 		}
-	}
-	previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
-	defer func() { slog.SetDefault(previous); log.SetOutput(previousOutput); log.SetFlags(previousFlags) }()
-	slog.SetDefault(slog.New(onLog{slog.Default().Handler(), "cleanup: failed to read local directory", keepForever}))
-	(&Manager{outbox: recorder.outbox, recorders: map[string]*GenericRecorder{cfg.ID: recorder}}).runCleanup()
+		previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
+		if tc.edit {
+			slog.SetDefault(slog.New(onLog{slog.Default().Handler(), "cleanup: failed to read local directory", keepForever}))
+		}
+		(&Manager{outbox: recorder.outbox, recorders: map[string]*GenericRecorder{cfg.ID: recorder}}).runCleanup()
+		slog.SetDefault(previous)
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
 
-	if recorder.Config().RetentionDays != 0 || lists.Load() != 1 || deletes.Load() != 0 {
-		t.Fatalf("retention = %d, S3 lists = %d, deletes = %d; want 0, 1, 0", recorder.Config().RetentionDays, lists.Load(), deletes.Load())
+		if lists.Load() != tc.lists {
+			t.Fatalf("edit during cleanup = %v: S3 lists = %d, want %d", tc.edit, lists.Load(), tc.lists)
+		}
 	}
 }

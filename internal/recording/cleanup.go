@@ -47,11 +47,12 @@ func (m *Manager) runCleanup() {
 			continue
 		}
 
-		if cfg.StorageMode == types.StorageLocal || cfg.StorageMode == types.StorageBoth {
+		// A step runs only on the config checked above; after an edit the next pass cleans up.
+		if (cfg.StorageMode == types.StorageLocal || cfg.StorageMode == types.StorageBoth) && recorder.Config() == cfg {
 			m.cleanupLocalFiles(&cfg)
 		}
 
-		if cfg.StorageMode == types.StorageS3 || cfg.StorageMode == types.StorageBoth {
+		if (cfg.StorageMode == types.StorageS3 || cfg.StorageMode == types.StorageBoth) && recorder.Config() == cfg {
 			m.cleanupS3Files(&cfg)
 		}
 	}
@@ -59,8 +60,7 @@ func (m *Manager) runCleanup() {
 	slog.Info("cleanup: completed")
 }
 
-// cleanupLocalFiles removes local files older than retention days. It gets the
-// config runCleanup checked, so a retention saved as 0 meanwhile is not a cutoff of now.
+// cleanupLocalFiles removes local files older than retention days.
 func (m *Manager) cleanupLocalFiles(cfg *types.Recorder) {
 	if cfg.LocalPath == "" {
 		return
