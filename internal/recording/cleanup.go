@@ -40,20 +40,9 @@ func (m *Manager) runCleanup() {
 	slog.Info("cleanup: starting", "recorders", len(recorders))
 
 	for _, recorder := range recorders {
-		cfg := recorder.Config()
-
-		// Skip if retention is 0 (keep forever)
-		if cfg.RetentionDays == 0 {
-			continue
-		}
-
-		if cfg.StorageMode == types.StorageLocal || cfg.StorageMode == types.StorageBoth {
-			m.cleanupLocalFiles(recorder)
-		}
-
-		if cfg.StorageMode == types.StorageS3 || cfg.StorageMode == types.StorageBoth {
-			m.cleanupS3Files(recorder)
-		}
+		// Each step checks keep-forever and its storage mode on the copy it cleans with.
+		m.cleanupLocalFiles(recorder)
+		m.cleanupS3Files(recorder)
 	}
 
 	slog.Info("cleanup: completed")
@@ -62,7 +51,7 @@ func (m *Manager) runCleanup() {
 // cleanupLocalFiles removes local files older than retention days.
 func (m *Manager) cleanupLocalFiles(recorder *GenericRecorder) {
 	cfg := recorder.Config()
-	if cfg.LocalPath == "" {
+	if cfg.RetentionDays == 0 || cfg.StorageMode == types.StorageS3 || cfg.LocalPath == "" {
 		return
 	}
 
@@ -122,7 +111,7 @@ func (m *Manager) cleanupLocalFiles(recorder *GenericRecorder) {
 // cleanupS3Files removes S3 objects older than retention days using pagination.
 func (m *Manager) cleanupS3Files(recorder *GenericRecorder) {
 	cfg := recorder.Config()
-	if cfg.S3Bucket == "" {
+	if cfg.RetentionDays == 0 || cfg.StorageMode == types.StorageLocal || cfg.S3Bucket == "" {
 		return
 	}
 

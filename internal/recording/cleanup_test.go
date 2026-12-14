@@ -119,9 +119,11 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keeper := *cfg
-	keeper.ID, keeper.FilePrefix, keeper.RetentionDays = "Studio-B", "Studio-B", 0
-	recorders := map[string]*GenericRecorder{cfg.ID: recorder, keeper.ID: newTestRecorder(t, GenericRecorderConfig{Recorder: &keeper})}
+	keeper := testS3Recorder()
+	keeper.LocalPath, keeper.FilePrefix, keeper.RetentionDays = directory, "Studio-B", 1
+	(&Manager{outbox: restarted}).cleanupLocalFiles(newTestRecorder(t, GenericRecorderConfig{Recorder: keeper}))
+	keeper.StorageMode, keeper.RetentionDays = types.StorageLocal, 0
+	recorders := map[string]*GenericRecorder{cfg.ID: recorder, keeper.ID: newTestRecorder(t, GenericRecorderConfig{Recorder: keeper})}
 	(&Manager{outbox: restarted, recorders: recorders}).runCleanup()
 
 	for _, file := range files {
@@ -181,8 +183,7 @@ func TestCleanupS3FilesDeletesOnlyObjectsExpiredByNameAndUploadTime(t *testing.T
 	t.Cleanup(server.Close)
 
 	cfg := testS3Recorder()
-	cfg.S3Endpoint = server.URL
-	cfg.RetentionDays = 1
+	cfg.S3Endpoint, cfg.RetentionDays = server.URL, 1
 	recorder := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	// A rename keeps the file prefix, so the old objects stay owned.
 	updated := *cfg
@@ -191,6 +192,10 @@ func TestCleanupS3FilesDeletesOnlyObjectsExpiredByNameAndUploadTime(t *testing.T
 		t.Fatal(err)
 	}
 	(&Manager{}).cleanupS3Files(recorder)
+	cfg.StorageMode, cfg.LocalPath, cfg.FilePrefix = types.StorageLocal, t.TempDir(), "LocalOnly"
+	(&Manager{}).cleanupS3Files(newTestRecorder(t, GenericRecorderConfig{Recorder: cfg}))
+	cfg.StorageMode, cfg.RetentionDays, cfg.FilePrefix = types.StorageS3, 0, "KeepForever"
+	(&Manager{}).cleanupS3Files(newTestRecorder(t, GenericRecorderConfig{Recorder: cfg}))
 
 	mu.Lock()
 	defer mu.Unlock()
