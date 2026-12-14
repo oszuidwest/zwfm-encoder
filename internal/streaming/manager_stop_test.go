@@ -257,7 +257,7 @@ func TestStopAndStartBeforeRetryLeaveNewEntryAlone(t *testing.T) {
 		}
 	}, nil)
 	waitMonitorDone(t, startMonitor(t, m, stream))
-	<-restartDone
+	waitDone(t, restartDone, "Stop and Start")
 
 	if !restarted || restartErr != nil {
 		t.Fatalf("restart = %v, %v; want started", restarted, restartErr)

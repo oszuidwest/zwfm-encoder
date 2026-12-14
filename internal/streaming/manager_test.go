@@ -226,6 +226,26 @@ func TestStopDuringEventLogsStoppedLast(t *testing.T) {
 	}
 }
 
+func TestStopDuringFailedStartLogsStoppedLast(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManagerWith(failingStart)
+		events := recordStreamEvents(m)
+		record := m.onEvent
+		m.onEvent = func(id, name, mode, event, message, errMsg string, retries int) {
+			if event == "stream_error" {
+				go m.Stop(id)
+				time.Sleep(time.Minute)
+			}
+			record(id, name, mode, event, message, errMsg, retries)
+		}
+		_, _ = m.Start(validStream())
+		time.Sleep(time.Minute)
+		if want := []string{"stream_error", "stream_stopped"}; !slices.Equal(events.names(), want) {
+			t.Fatalf("Stop during a failed start logged %v, want %v", events.names(), want)
+		}
+	})
+}
+
 func TestStopDuringListenerEventLogsStoppedLast(t *testing.T) {
 	for _, want := range [][]string{
 		{"stream_started", "stream_error", "stream_stopped"},

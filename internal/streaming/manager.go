@@ -391,11 +391,13 @@ func (m *Manager) keepFailedStart(streamID string, placeholder *Stream, err erro
 		placeholder.state, placeholder.lastError = types.ProcessError, err.Error()
 		placeholder.retryCount++
 		placeholder.backoff.Next()
+		placeholder.inFlight.Add(1)
 	}
 	m.mu.Unlock()
 	if !owned {
 		return nil, err
 	}
+	defer placeholder.inFlight.Done()
 	m.emitEventWithMode(streamID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0)
 	return placeholder, err
 }
