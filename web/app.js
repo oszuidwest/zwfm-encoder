@@ -11,6 +11,7 @@ const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
 const CLIP_TIMEOUT_MS = 1500;
 const WS_RECONNECT_MS = 1000;
 const STATUS_STALE_MS = 10000;
+const CONFIG_LOAD_FAILED = 'Failed to load configuration';
 const SESSION_CHECK_TIMEOUT_MS = 5000;
 const TEST_FEEDBACK_MS = 2000;
 const TOAST_DURATION_SUCCESS = 3000;
@@ -562,9 +563,11 @@ document.addEventListener('alpine:init', () => {
                 this.streams = data.streams || [];
                 this.recorders = data.recorders || [];
                 this.devices = data.devices || [];
+                // The latest load decides the failure banner; the one after a reconnect takes it back.
+                if (request === this.configRequests && this.banner.message === CONFIG_LOAD_FAILED) this.hideBanner();
             } catch (err) {
                 console.error('Failed to load config:', err);
-                this.showBanner('Failed to load configuration', 'danger', true);
+                if (request === this.configRequests) this.showBanner(CONFIG_LOAD_FAILED, 'danger', true);
             }
         },
 
