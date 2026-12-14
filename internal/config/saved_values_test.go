@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -127,36 +128,31 @@ func saveRotationThenKeep(t *testing.T, rotated string, save func(value string) 
 	}
 }
 
-func TestKeptPasswordIsTheOneSavedLast(t *testing.T) {
-	cfg, _ := newLoadedConfig(t)
-	stream := &types.Stream{Host: "localhost", Port: 9000, Codec: types.CodecMP3, Password: "saved-secret-1"}
-	if err := cfg.AddStream(stream); err != nil {
-		t.Fatal(err)
-	}
+func TestKeptSecretsAreTheOnesSavedLast(t *testing.T) {
+	cfg := New(filepath.Join(t.TempDir(), "config.json"))
+	cfg.ConfigData = fullyPopulatedConfigData(t)
+	stream, recorder := cfg.Stream("stream-1"), cfg.Recorder("recorder-1")
 	saveRotationThenKeep(t, "rotated-secret", func(password string) error {
 		edited := *stream
 		edited.Password = password
 		return cfg.UpdateStream(&edited, false)
 	})
-	if got := cfg.Stream(stream.ID).Password; got != "rotated-secret" {
-		t.Fatalf("password = %q, want the rotation saved before the edit that kept it", got)
-	}
-}
-
-func TestKeptWebhookIsTheOneSavedLast(t *testing.T) {
-	cfg, _ := newLoadedConfig(t)
-	save := func(webhookURL string) error {
+	saveRotationThenKeep(t, "rotated-secret", func(secret string) error {
+		edited := *recorder
+		edited.S3SecretAccessKey = secret
+		return cfg.UpdateRecorder(&edited, false)
+	})
+	const rotated = "https://hooks.example.com/rotated-token"
+	saveRotationThenKeep(t, rotated, func(secret string) error {
 		update := minimalValidUpdate()
-		update.WebhookURL = webhookURL
+		update.AudioInput = cfg.AudioInput()
+		update.WebhookURL, update.GraphClientSecret = secret, secret
 		_, err := cfg.ApplySettings(update, false)
 		return err
-	}
-	if err := save("https://hooks.example.com/old-token"); err != nil {
-		t.Fatal(err)
-	}
-	const rotated = "https://hooks.example.com/rotated-token"
-	saveRotationThenKeep(t, rotated, save)
-	if got := cfg.Snapshot().WebhookURL; got != rotated {
-		t.Fatalf("webhook URL = %q, want the rotation saved before the save that kept it", got)
-	}
+	})
+	assertEqual(t, "password", cfg.Stream(stream.ID).Password, "rotated-secret")
+	assertEqual(t, "S3 secret", cfg.Recorder(recorder.ID).S3SecretAccessKey, "rotated-secret")
+	got := cfg.Snapshot()
+	assertEqual(t, "webhook URL", got.WebhookURL, rotated)
+	assertEqual(t, "Graph secret", got.GraphClientSecret, rotated)
 }

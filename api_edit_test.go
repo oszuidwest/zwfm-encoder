@@ -67,17 +67,17 @@ func TestOverlappingStreamEditKeepsNewerPassword(t *testing.T) {
 	}
 }
 
-func TestOverlappingSettingsSaveKeepsNewerWebhook(t *testing.T) {
+func TestOverlappingSettingsSaveKeepsNewerSecrets(t *testing.T) {
 	// Keep this test serial: the injected device list is package-wide.
-	s := seededServer(t, &config.SettingsUpdate{WebhookURL: "https://hooks.example.com/old-token"})
+	s := seededServer(t, &config.SettingsUpdate{WebhookURL: "https://hooks.example.com/old-token", GraphClientSecret: "old-secret"})
 	// The older save changes the input, so it waits on the device list, and
-	// leaves the webhook empty to keep it. The newer save keeps the input and
-	// changes only the webhook.
+	// leaves the secrets empty to keep them. The newer save keeps the input and
+	// changes only the secrets.
 	older := validBaselineSettings(s.config)
 	older.AudioInput = "default:CARD=listed"
-	older.WebhookURL = ""
+	older.WebhookURL, older.GraphClientSecret = "", ""
 	newer := validBaselineSettings(s.config)
-	newer.WebhookURL = "https://hooks.example.com/new-token"
+	newer.WebhookURL, newer.GraphClientSecret = "https://hooks.example.com/new-token", "new-secret"
 	olderBody, newerBody := mustJSON(t, older), mustJSON(t, newer)
 
 	listing, held := make(chan struct{}), make(chan struct{})
@@ -108,8 +108,8 @@ func TestOverlappingSettingsSaveKeepsNewerWebhook(t *testing.T) {
 	}
 	release()
 	assertStatus(t, <-olderDone, http.StatusNoContent)
-	if got := s.config.Snapshot().WebhookURL; got != newer.WebhookURL {
-		t.Fatalf("webhook URL = %q, want %q from the newer save", got, newer.WebhookURL)
+	if got := s.config.Snapshot(); got.WebhookURL != newer.WebhookURL || got.GraphClientSecret != newer.GraphClientSecret {
+		t.Fatalf("webhook URL %q, Graph secret %q, want %q, %q from the newer save", got.WebhookURL, got.GraphClientSecret, newer.WebhookURL, newer.GraphClientSecret)
 	}
 }
 
