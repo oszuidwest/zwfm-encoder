@@ -40,6 +40,8 @@ func (m *Manager) runCleanup() {
 	slog.Info("cleanup: starting", "recorders", len(recorders))
 
 	for _, recorder := range recorders {
+		// Each step checks retention 0 (keep forever) and its storage mode on the
+		// config it cleans with, so an edit cannot come between check and deletion.
 		m.cleanupLocalFiles(recorder)
 		m.cleanupS3Files(recorder)
 	}
@@ -47,8 +49,7 @@ func (m *Manager) runCleanup() {
 	slog.Info("cleanup: completed")
 }
 
-// cleanupLocalFiles removes local files older than retention days. Each step
-// checks retention 0 (keep forever) and its storage mode on the config it cleans with.
+// cleanupLocalFiles removes local files older than retention days.
 func (m *Manager) cleanupLocalFiles(recorder *GenericRecorder) {
 	cfg := recorder.Config()
 	if cfg.RetentionDays == 0 || cfg.StorageMode == types.StorageS3 || cfg.LocalPath == "" {

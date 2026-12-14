@@ -124,6 +124,9 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 	keeper.ID, keeper.FilePrefix, keeper.RetentionDays = "Studio-B", "Studio-B", 0
 	recorders := map[string]*GenericRecorder{cfg.ID: recorder, keeper.ID: newTestRecorder(t, GenericRecorderConfig{Recorder: &keeper})}
 	(&Manager{outbox: restarted, recorders: recorders}).runCleanup()
+	s3Only := testS3Recorder()
+	s3Only.LocalPath, s3Only.FilePrefix, s3Only.RetentionDays = directory, keeper.FilePrefix, 1
+	(&Manager{outbox: restarted}).cleanupLocalFiles(newTestRecorder(t, GenericRecorderConfig{Recorder: s3Only}))
 
 	for _, file := range files {
 		path := filepath.Join(directory, file.name)
