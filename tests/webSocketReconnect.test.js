@@ -123,3 +123,38 @@ test.each([['error', 'exited', true], ['running', 'exited', true], ['disabled', 
     app.streamStatuses = { pull: { state, error } };
     expect(Boolean(app.getStreamDisplayData({ id: 'pull', mode: 'listener', created_at: 1 }).showError)).toBe(shown);
 });
+
+test.each([['running', 'not writable', true], ['stopped', 'not finalized', true], ['starting', 'not writable', false], ['error', 'not writable', false], ['running', '', false]])('a %s recorder card with error "%s" shows it below the state: %p', (state, error, shown) => {
+    const { app } = dashboard();
+    app.recorderStatuses = { rec: { state, error } };
+    expect(Boolean(app.getRecorderDisplayData({ id: 'rec', created_at: 1 }).showError)).toBe(shown);
+});
+
+test('a configuration load that succeeds after a failed one hides only that failure banner', async () => {
+    const page = dashboard();
+    page.respond = away;
+    await page.app.loadConfig();
+    page.respond = async () => ({ status: 200, ok: true, json: async () => ({}) });
+    await page.app.loadConfig();
+    expect(page.app.banner.visible).toBe(false);
+    page.app.showBanner('Critical silence: 1m', 'danger', true);
+    await page.app.loadConfig();
+    expect(page.app.banner.visible).toBe(true);
+});
+
+test('only the latest configuration load shows or hides the failure banner', async () => {
+    const page = dashboard();
+    const answers = [];
+    page.respond = () => new Promise((resolve) => answers.push(resolve));
+    const ok = { status: 200, ok: true, json: async () => ({}) };
+    const failed = { status: 502, ok: false, json: async () => ({}) };
+    // Each pair answers the newer load first.
+    for (const [older, newer, shown] of [[failed, ok, false], [ok, failed, true]]) {
+        const loads = [page.app.loadConfig(), page.app.loadConfig()];
+        answers.at(-1)(newer);
+        await loads[1];
+        answers.at(-2)(older);
+        await loads[0];
+        expect(page.app.banner.visible).toBe(shown);
+    }
+});
