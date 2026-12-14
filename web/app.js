@@ -1437,7 +1437,7 @@ document.addEventListener('alpine:init', () => {
                     // Only disabling has a known outcome; a save can start or keep a
                     // recording, so other states wait for the next status push.
                     if (!this.recorderForm.enabled && this.recorderStatuses[this.recorderForm.id]) {
-                        this.recorderStatuses[this.recorderForm.id].state = 'disabled';
+                        this.recorderStatuses[this.recorderForm.id] = { state: 'disabled' }; // Stop clears an earlier error.
                     }
                     // Update recorder data in local array
                     const index = this.recorders.findIndex(r => r.id === this.recorderForm.id);
@@ -1555,9 +1555,14 @@ document.addEventListener('alpine:init', () => {
                 }
             }
 
+            // Starting and error show the error as their text; a running or stopped recorder keeps one from a later file.
+            const showError = !isDeleting && status.state !== 'starting' && status.state !== 'error' && status.error;
+
             return {
                 stateClass,
-                statusText
+                statusText,
+                showError,
+                lastError: status.error || ''
             };
         },
 

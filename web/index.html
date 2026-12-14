@@ -275,6 +275,10 @@
                                 <span class="streamid" x-text="recorder.recording_mode === 'hourly' ? 'Hourly' : 'On-Demand'"></span>
                                 <span class="status" :class="d.stateClass" x-text="d.statusText"></span>
                             </div>
+                            <div class="alert" role="alert" x-show="d.showError">
+                                <span class="icon-container" x-html="icons.warning"></span>
+                                <span x-text="d.lastError"></span>
+                            </div>
                         </div>
                     </template>
                 </div>

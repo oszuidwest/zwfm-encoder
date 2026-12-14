@@ -123,3 +123,9 @@ test.each([['error', 'exited', true], ['running', 'exited', true], ['disabled', 
     app.streamStatuses = { pull: { state, error } };
     expect(Boolean(app.getStreamDisplayData({ id: 'pull', mode: 'listener', created_at: 1 }).showError)).toBe(shown);
 });
+
+test.each([['running', 'not writable', true], ['stopped', 'not finalized', true], ['starting', 'not writable', false], ['error', 'not writable', false], ['running', '', false]])('a %s recorder card with error "%s" shows it below the state: %p', (state, error, shown) => {
+    const { app } = dashboard();
+    app.recorderStatuses = { rec: { state, error } };
+    expect(Boolean(app.getRecorderDisplayData({ id: 'rec', created_at: 1 }).showError)).toBe(shown);
+});
