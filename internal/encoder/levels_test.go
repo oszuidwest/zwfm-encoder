@@ -26,7 +26,7 @@ func TestRunDistributorPublishesSilenceOnExit(t *testing.T) {
 		sourceRunID:  1,
 	}
 	e.audioLevels.Store(&audio.AudioLevels{Left: -3, Right: -3, PeakLeft: -1, PeakRight: -1})
-	e.runDistributor(1) // Returns on EOF; the deferred resetAudioLevels runs.
+	e.runDistributor(1)
 	if got := e.AudioLevels(); got != silentAudioLevels {
 		t.Errorf("AudioLevels() after distributor exit = %+v, want silence %+v", got, silentAudioLevels)
 	}

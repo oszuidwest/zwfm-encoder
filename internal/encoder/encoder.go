@@ -860,7 +860,7 @@ func (e *Encoder) runSource() error {
 		return src.Wait()
 	}
 
-	e.resetAudioLevels()
+	e.audioLevels.Store(nil)
 	distributorDone := make(chan struct{})
 	go func() {
 		defer close(distributorDone)
@@ -1160,7 +1160,7 @@ func (e *Encoder) runDistributor(runID uint64) {
 	var window audio.LevelData
 
 	// Publish silence from this goroutine so it wins after the last live level.
-	defer e.resetAudioLevels()
+	defer e.audioLevels.Store(nil)
 	defer e.endAudio(runID)
 	// Consumers get whole frames only. A pipe read can end inside one; its
 	// start waits for the next read, and is dropped with this run's source.
@@ -1218,11 +1218,6 @@ func (e *Encoder) runDistributor(runID uint64) {
 		}
 		copy(buf, buf[n-held:n])
 	}
-}
-
-func (e *Encoder) resetAudioLevels() {
-	levels := silentAudioLevels
-	e.audioLevels.Store(&levels)
 }
 
 // lockRecorder serializes the saves of one recorder with their manager calls,

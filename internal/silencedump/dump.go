@@ -52,8 +52,6 @@ type EncodeResult struct {
 	FilePath   string
 	Filename   string
 	Data       []byte // the MP3 as written to FilePath
-	Duration   time.Duration
-	DumpStart  time.Time
 	Error      error
 }
 
@@ -296,8 +294,6 @@ func encodeToMP3(
 	result := &EncodeResult{
 		Trigger:    trigger,
 		IncidentID: incidentID,
-		Duration:   duration,
-		DumpStart:  incidentStart,
 	}
 
 	if err := os.MkdirAll(outputDir, 0o755); err != nil { //nolint:gosec // Dump directory needs to be readable
