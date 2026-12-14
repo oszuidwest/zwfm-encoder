@@ -119,7 +119,7 @@ type SilenceDetectionConfig struct {
 	DurationMs int64 `json:"duration_ms"`
 	// RecoveryMs is how long audio must be above threshold before clearing the alert.
 	RecoveryMs int64 `json:"recovery_ms"`
-	// PeakHoldMs is how long the VU meter holds peak values before decay.
+	// PeakHoldMs is how long the dashboard's peak marker holds before decay.
 	PeakHoldMs int64 `json:"peak_hold_ms"`
 }
 
@@ -1055,6 +1055,8 @@ type Snapshot struct {
 	// DetectorSettingsSnapshot holds the silence and channel-imbalance detector
 	// settings; its fields are promoted onto Snapshot.
 	DetectorSettingsSnapshot
+	// PeakHoldMs is how long the dashboard's peak marker holds before decay.
+	PeakHoldMs int64
 
 	// SilenceDumpEnabled reports whether audio incident dumping is enabled.
 	SilenceDumpEnabled bool
@@ -1108,8 +1110,7 @@ type Snapshot struct {
 	Recorders []types.Recorder
 }
 
-// DetectorSettingsSnapshot is the subset of config read on the PCM metering path,
-// plus the peak hold that only the dashboard reads.
+// DetectorSettingsSnapshot is the subset of config read on the PCM metering path.
 type DetectorSettingsSnapshot struct {
 	// SilenceThreshold is the audio level in dB below which silence is detected.
 	SilenceThreshold float64
@@ -1117,8 +1118,6 @@ type DetectorSettingsSnapshot struct {
 	SilenceDurationMs int64
 	// SilenceRecoveryMs is how long audio must be above threshold before clearing the alert.
 	SilenceRecoveryMs int64
-	// PeakHoldMs is how long the VU meter's peak marker holds before decay.
-	PeakHoldMs int64
 
 	// ChannelImbalanceThreshold is the strict L/R difference threshold in dB.
 	ChannelImbalanceThreshold float64
@@ -1142,7 +1141,6 @@ func (c *Config) detectorSettings() DetectorSettingsSnapshot {
 		SilenceThreshold:           c.SilenceDetection.ThresholdDB,
 		SilenceDurationMs:          c.SilenceDetection.DurationMs,
 		SilenceRecoveryMs:          c.SilenceDetection.RecoveryMs,
-		PeakHoldMs:                 c.SilenceDetection.PeakHoldMs,
 		ChannelImbalanceThreshold:  c.ChannelImbalanceDetection.ThresholdDB,
 		ChannelImbalanceDurationMs: c.ChannelImbalanceDetection.DurationMs,
 		ChannelImbalanceRecoveryMs: c.ChannelImbalanceDetection.RecoveryMs,
@@ -1172,6 +1170,7 @@ func (c *Config) Snapshot() Snapshot {
 
 		// Silence & Channel Imbalance Detection
 		DetectorSettingsSnapshot: c.detectorSettings(),
+		PeakHoldMs:               c.SilenceDetection.PeakHoldMs,
 
 		// Audio incident dumps
 		SilenceDumpEnabled:       c.SilenceDump.Enabled,
@@ -1247,7 +1246,7 @@ type SettingsUpdate struct {
 	SilenceDurationMs int64 `json:"silence_duration_ms"`
 	// SilenceRecoveryMs is how long audio must be above threshold before clearing the alert.
 	SilenceRecoveryMs int64 `json:"silence_recovery_ms"`
-	// PeakHoldMs is how long the VU meter holds peak values before decay.
+	// PeakHoldMs is how long the dashboard's peak marker holds before decay.
 	PeakHoldMs int64 `json:"peak_hold_ms"`
 	// ChannelImbalanceThreshold is the strict L/R difference threshold in dB.
 	ChannelImbalanceThreshold float64 `json:"channel_imbalance_threshold"`

@@ -21,6 +21,24 @@ func singleChannelPCM(left, right uint16) []byte {
 	return buf
 }
 
+// newTestDistributor returns a Distributor on default config that reports to callback.
+func newTestDistributor(t *testing.T, callback AudioLevelCallback) *Distributor {
+	t.Helper()
+	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
+	if err := cfg.Load(); err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	orchestrator := notify.NewAlertOrchestrator(cfg, notify.NewDispatcher())
+	t.Cleanup(orchestrator.Close)
+	return NewDistributor(DistributorConfig{
+		SilenceDetect:     audio.NewSilenceDetector(),
+		ImbalanceDetect:   audio.NewImbalanceDetector(),
+		AlertOrchestrator: orchestrator,
+		Config:            cfg,
+		Callback:          callback,
+	})
+}
+
 func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {
 	t.Parallel()
 
@@ -39,21 +57,8 @@ func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-			if err := cfg.Load(); err != nil {
-				t.Fatalf("Load() error = %v", err)
-			}
-			orchestrator := notify.NewAlertOrchestrator(cfg, notify.NewDispatcher())
-			t.Cleanup(orchestrator.Close)
 			var got *audio.AudioLevels
-			d := NewDistributor(DistributorConfig{
-				SilenceDetect:     audio.NewSilenceDetector(),
-				ImbalanceDetect:   audio.NewImbalanceDetector(),
-				AlertOrchestrator: orchestrator,
-				Config:            cfg,
-				Callback:          func(l *audio.AudioLevels) { got = l },
-			})
-
+			d := newTestDistributor(t, func(l *audio.AudioLevels) { got = l })
 			d.ProcessSamples(singleChannelPCM(tt.left, tt.right))
 
 			if got == nil {
@@ -76,21 +81,8 @@ func TestDistributorCallbackPreservesChannelOrientation(t *testing.T) {
 func TestDistributorSendsEachWindowPeak(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	if err := cfg.Load(); err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	orchestrator := notify.NewAlertOrchestrator(cfg, notify.NewDispatcher())
-	t.Cleanup(orchestrator.Close)
 	var got *audio.AudioLevels
-	d := NewDistributor(DistributorConfig{
-		SilenceDetect:     audio.NewSilenceDetector(),
-		ImbalanceDetect:   audio.NewImbalanceDetector(),
-		AlertOrchestrator: orchestrator,
-		Config:            cfg,
-		Callback:          func(l *audio.AudioLevels) { got = l },
-	})
-
+	d := newTestDistributor(t, func(l *audio.AudioLevels) { got = l })
 	d.ProcessSamples(singleChannelPCM(16384, 16384))    // -6 dBFS
 	quiet := singleChannelPCM(1036, 1036)               // -30 dBFS
 	binary.LittleEndian.PutUint32(quiet, 2068<<16|4119) // one -18/-24 dBFS peak
