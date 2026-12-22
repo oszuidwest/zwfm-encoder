@@ -512,6 +512,14 @@ document.addEventListener('alpine:init', () => {
             if (el.textContent !== text) el.textContent = text;
         },
 
+        // The problems behind the station verdict, without one the label already names.
+        statusDetails() {
+            return (this.ready?.components ?? [])
+                .filter(c => c.severity !== 'ok' && c.message !== this.ready.label)
+                .map(c => c.message)
+                .join(', ');
+        },
+
         get isEditMode() {
             return this.streamForm.id !== '';
         },
@@ -548,6 +556,8 @@ document.addEventListener('alpine:init', () => {
             await this.loadConfig();
             this.connectWebSocket();
             document.addEventListener('keydown', (e) => this.handleGlobalKeydown(e));
+            // The sidebar stays in reach on a scrolled page, but the next view starts at its top.
+            for (const key of ['view', 'settingsTab']) this.$watch(key, () => window.scrollTo(0, 0));
         },
 
         // Shared refresh for startup, config_changed, form entry and the return to the dashboard.
@@ -607,31 +617,39 @@ document.addEventListener('alpine:init', () => {
 
             // Arrow keys: Navigate tabs in settings view
             if (this.view === 'settings' && !isInput) {
-                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                    this.navigateTab(event.key === 'ArrowRight' ? 1 : -1);
+                // The tabs stack in the sidebar; elsewhere up and down keep scrolling the page.
+                const onTab = event.target.role === 'tab';
+                if (event.key === 'ArrowRight' || (onTab && event.key === 'ArrowDown')) {
+                    this.navigateTab(1);
+                    event.preventDefault();
+                } else if (event.key === 'ArrowLeft' || (onTab && event.key === 'ArrowUp')) {
+                    this.navigateTab(-1);
                     event.preventDefault();
                 } else if (event.key === 'Home') {
-                    this.showTab(this.settingsTabs[0].id);
+                    this.focusTab(this.settingsTabs[0].id);
                     event.preventDefault();
                 } else if (event.key === 'End') {
-                    this.showTab(this.settingsTabs[this.settingsTabs.length - 1].id);
+                    this.focusTab(this.settingsTabs[this.settingsTabs.length - 1].id);
                     event.preventDefault();
                 }
             }
         },
 
         /**
-         * Navigates to adjacent tab in settings and focuses the tab button.
+         * Navigates to the adjacent tab in settings.
          * @param {number} direction - 1 for next, -1 for previous
          */
         navigateTab(direction) {
             const currentIndex = this.settingsTabs.findIndex(t => t.id === this.settingsTab);
             const newIndex = (currentIndex + direction + this.settingsTabs.length) % this.settingsTabs.length;
-            const newTabId = this.settingsTabs[newIndex].id;
-            this.showTab(newTabId);
-            // Focus the new tab button for continued keyboard navigation
+            this.focusTab(this.settingsTabs[newIndex].id);
+        },
+
+        // Shows a tab and focuses its button for continued keyboard navigation.
+        focusTab(tabId) {
+            this.showTab(tabId);
             this.$nextTick(() => {
-                document.getElementById(`tab-${newTabId}`)?.focus();
+                document.getElementById(`tab-${tabId}`)?.focus();
             });
         },
 

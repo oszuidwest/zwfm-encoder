@@ -81,30 +81,30 @@
             <header class="app-header">
                 <div class="brand">
                     <span class="logo" x-html="icons.appLogo"></span>
-                    <div class="name">
-                        <h1 class="title">{{.StationName}}</h1>
-                        <span class="status-pill" role="status" x-show="ready" :data-level="ready?.level">
-                            <span x-effect="setText($el, ready?.label ?? '')"></span>
-                            <span class="visually-hidden" x-effect="setText($el, (ready?.components ?? []).filter(c => c.severity !== 'ok').map(c => `${c.severity}: ${c.message}.`).join(' '))"></span>
-                        </span>
-                    </div>
+                    <h1 class="title">{{.StationName}}</h1>
                 </div>
                 <div class="actions">
+                    <span class="current">
+                        <span class="icon-container" x-html="icons.home"></span>
+                        Dashboard
+                    </span>
                     <button class="icon-btn" type="button" tabindex="0" title="Settings" aria-label="Settings" @click="showSettings()">
                         <span class="icon-container" x-html="icons.settings"></span>
+                        <span class="label">Settings</span>
                     </button>
                     <button class="icon-btn" type="button" title="Sign out" aria-label="Sign out" @click="signOut()">
                         <span class="icon-container" x-html="icons.logout"></span>
+                        <span class="label">Sign out</span>
                     </button>
                 </div>
             </header>
 
-            <template x-for="c in (ready?.components ?? []).filter(c => c.severity !== 'ok')" :key="c.name">
-                <div class="alert" :data-variant="c.severity === 'critical' ? 'danger' : c.severity">
-                    <span class="icon-container" x-html="icons.warning"></span>
-                    <div><span x-text="c.message"></span></div>
-                </div>
-            </template>
+            <div class="station-status" role="status" x-show="ready" :data-level="ready?.level">
+                <span class="icon-container" aria-hidden="true" x-show="ready?.level !== 'pending'" x-html="ready?.level === 'ok' ? icons.check : icons.warning"></span>
+                <strong x-effect="setText($el, ready?.label ?? '')"></strong>
+                <span aria-hidden="true" x-text="statusDetails()"></span>
+                <span class="visually-hidden" x-effect="setText($el, (ready?.components ?? []).filter(c => c.severity !== 'ok').map(c => `${c.severity}: ${c.message}.`).join(' '))"></span>
+            </div>
 
             <div class="banner" x-show="version.update_available && version.latest" x-cloak>
             <span class="icon-container" x-html="icons.refresh"></span>
@@ -112,7 +112,7 @@
             <a rel="noopener" href="https://github.com/oszuidwest/zwfm-encoder/releases" title="View release on GitHub" target="_blank">View release</a>
         </div>
 
-        <section class="card">
+        <section class="card audio-source">
             <div class="header" data-theme="brand">
                 <h2>Audio Source</h2>
                 <span class="badge">Input</span>
