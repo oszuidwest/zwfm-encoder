@@ -16,6 +16,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/encoder"
+	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -72,6 +73,11 @@ func TestStreamEditsReachARunningEncoder(t *testing.T) {
 		assertState("a delete", types.ProcessStopped)
 		if s.config.Stream(id) != nil {
 			t.Fatal("a deleted stream is still in the configuration")
+		}
+		// Only a stop before the removal can still log the stream's name.
+		events, _, err := eventlog.ReadLast(s.encoder.EventLogPath(), 1, 0, eventlog.FilterAll)
+		if last := mustJSON(t, events); err != nil || !strings.Contains(last, `"stream_stopped"`) || !strings.Contains(last, "not-an-ip:9000") {
+			t.Fatalf("last event = %s, %v, want stream_stopped with the stream's name", last, err)
 		}
 	})
 }
