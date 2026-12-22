@@ -1291,7 +1291,16 @@
         .row {
             display: grid;
             grid-template-columns: 1fr 1fr;
-            gap: var(--space-5);
+            column-gap: var(--space-5);
+        }
+
+        .row:not(:last-child) > .group {
+            margin-bottom: var(--space-6);
+        }
+
+        /* Takes a line of its own until the row has room for it. */
+        .row > [data-wide] {
+            grid-column: 1 / -1;
         }
 
         .toggle {
@@ -2523,7 +2532,7 @@
             color: var(--brand);
         }
 
-        /* Settings and forms are the phone layout in a wider column. */
+        /* Settings and forms are the phone layout in a wider column, with related fields side by side. */
         .settings {
             max-width: 46rem;
             margin-inline: auto;
@@ -2531,6 +2540,34 @@
 
         .settings .nav {
             padding-top: 0;
+        }
+
+        .form .row:has(> [data-wide]) {
+            grid-template-columns: none;
+            grid-auto-columns: minmax(0, 1fr);
+            grid-auto-flow: column;
+        }
+
+        .form .row:has(> [data-wide="double"]) {
+            grid-template-columns: 2fr 1fr 1fr;
+        }
+
+        .form .row > [data-wide] {
+            grid-column: auto;
+        }
+
+        /* A number on its own is as wide as one of three in a row. */
+        .settings .form > .group > .input-group {
+            max-width: calc((100% - 2 * var(--space-5)) / 3);
+        }
+
+        .settings .btn-group .btn {
+            flex: none;
+        }
+
+        .settings .checkbox-group {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
         }
     }
 
