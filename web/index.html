@@ -71,7 +71,7 @@
         </template>
     </div>
 
-    <main id="main-content" class="container" tabindex="-1">
+    <div class="container">
         <noscript>
             <p class="noscript-message">This application requires JavaScript to function.</p>
         </noscript>
@@ -97,6 +97,7 @@
             </div>
         </header>
 
+        <main id="main-content" tabindex="-1">
         <!-- Dashboard -->
         <div id="dashboard-view" x-show="view === 'dashboard'" x-cloak>
             <div class="station-status" role="status" x-show="ready" :data-level="ready?.level">
@@ -1298,6 +1299,8 @@
             </div>
         </div>
 
+        </main>
+
         <footer class="footer">
             <div class="links">
                 <a rel="noopener" href="https://github.com/oszuidwest/zwfm-encoder" title="View source on GitHub" target="_blank">
@@ -1309,7 +1312,7 @@
             </div>
             <div class="copyright">© {{.Year}} Streekomroep ZuidWest • MIT License</div>
         </footer>
-    </main>
+    </div>
 
     <script src="/icons.js"></script>
     <script src="/eventHelpers.js"></script>

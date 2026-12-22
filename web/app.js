@@ -890,27 +890,23 @@ document.addEventListener('alpine:init', () => {
 
         navigate(view) {
             if (view === this.view || !this.confirmDiscard()) return;
-            if (this.view !== 'dashboard') this.showDashboard();
-            if (view === 'settings') this.showSettings();
+            if (view === 'settings') return this.showSettings();
+            this.showDashboard();
         },
 
         showDashboard() {
             this.clearToasts();
             this.view = 'dashboard';
-            this.loadConfig();
             this.settingsDirty = false;
             this.streamFormDirty = false;
             this.recorderFormDirty = false;
+            return this.loadConfig();
         },
 
-        /**
-         * Navigates to settings view and creates form copy from fresh config.
-         * Always fetches fresh data from server before opening.
-         */
+        // Opens settings from the dashboard once it has a fresh config, unless a form was opened meanwhile.
         async showSettings() {
-            this.clearToasts();
-            // Fetch fresh config before opening settings
-            await this.loadConfig();
+            await this.showDashboard();
+            if (this.view !== 'dashboard') return;
 
             // Create form copy from config (convert ms to seconds for UI)
             this.settingsForm = {

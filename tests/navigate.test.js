@@ -3,39 +3,38 @@ import { expect, test } from 'bun:test';
 import { loadApp } from './appHarness.js';
 
 test('the sidebar asks before it drops edits, and never reloads the open view', async () => {
-    const answers = [];
+    const answers = [false, false, true];
     const { app } = loadApp({ confirm: () => answers.shift() });
-    const shown = [];
-    app.showDashboard = () => { shown.push('dashboard'); app.streamFormDirty = false; };
-    app.showSettings = () => shown.push('settings');
+    let loads = 0;
+    app.loadConfig = async () => { loads++; };
 
-    app.view = 'stream-form';
+    app.showStreamForm();
     app.streamFormDirty = true;
-    answers.push(false, false);
-    app.navigate('settings');
+    await app.navigate('settings');
     await app.signOut(); // Without the question this would reach for fetch and fail.
-    expect(shown).toEqual([]);
-    expect(answers).toHaveLength(0);
+    expect(app.view).toBe('stream-form');
+    expect(answers).toEqual([true]);
 
-    answers.push(true);
-    app.navigate('settings');
-    expect(shown).toEqual(['dashboard', 'settings']);
+    const opening = app.navigate('settings');
+    expect(app.view).toBe('dashboard'); // The discarded form closes at once.
+    await opening;
+    expect(app.view).toBe('settings');
+    expect(app.streamFormDirty).toBe(false);
 
-    app.view = 'settings';
     app.settingsDirty = true;
-    app.navigate('settings'); // No answer left: asking would count as a no.
-    expect(shown).toHaveLength(2);
-    expect(answers).toHaveLength(0);
+    await app.navigate('settings'); // No answer left: asking would count as a no.
+    expect(app.settingsDirty).toBe(true);
+    expect(loads).toBe(1);
 });
 
-test('settings opened from the dashboard load the configuration once', () => {
+test('settings that finish loading late leave a newly opened form alone', async () => {
     const { app } = loadApp();
-    const shown = [];
-    app.showDashboard = () => shown.push('dashboard');
-    app.showSettings = () => shown.push('settings');
+    app.loadConfig = async () => {};
 
-    app.navigate('settings');
-    expect(shown).toEqual(['settings']);
+    const opening = app.navigate('settings');
+    app.showStreamForm();
+    await opening;
+    expect(app.view).toBe('stream-form');
 });
 
 test('a finished deletion closes only the form of the deleted stream', async () => {
