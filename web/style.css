@@ -781,7 +781,7 @@
     }
 
 
-    /* Card shell used for dashboard panels and login content. */
+    /* Card shell shared by the dashboard, settings and login. */
     @scope (.card) {
         :scope {
             background: var(--surface-card);
@@ -1254,12 +1254,9 @@
 
     /* Form layout primitives for settings, streams, and recorders. */
     @scope (.form) {
-        .group {
+        .group:not(:last-child),
+        .row:not(:last-child) > .group {
             margin-bottom: var(--space-6);
-        }
-
-        .group:last-child {
-            margin-bottom: 0;
         }
 
         .group label {
@@ -1282,10 +1279,6 @@
             display: grid;
             grid-template-columns: 1fr 1fr;
             column-gap: var(--space-5);
-        }
-
-        .row:not(:last-child) > .group {
-            margin-bottom: var(--space-6);
         }
 
         .toggle {
@@ -1583,12 +1576,8 @@
         }
 
         /* Collapsible channels are rows in one block; summaries show until a row opens. */
-        .panel:has(> .channel) {
-            background: var(--surface-card);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-lg);
-            box-shadow: var(--shadow-xs);
-            overflow: hidden;
+        .panel.card {
+            margin-bottom: 0;
         }
 
         .channel + .channel {

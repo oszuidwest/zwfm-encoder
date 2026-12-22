@@ -308,7 +308,7 @@
 
             <div class="panels">
                 <!-- Audio Panel: Incident Detection / Metering / Audio Dumps / Recording API -->
-                <div class="panel" role="tabpanel" id="panel-audio" aria-labelledby="tab-audio" x-show="settingsTab === 'audio'">
+                <div class="panel card" role="tabpanel" id="panel-audio" aria-labelledby="tab-audio" x-show="settingsTab === 'audio'">
                     <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('silence')" :aria-expanded="cardsOpen.silence" aria-controls="card-silence">
                             <span class="channel-icon icon-container" x-html="icons.silence"></span>
@@ -512,7 +512,7 @@
                 </div>
 
                 <!-- Notifications -->
-                <div class="panel" role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" x-show="settingsTab === 'notifications'">
+                <div class="panel card" role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" x-show="settingsTab === 'notifications'">
                     <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('webhook')" :aria-expanded="cardsOpen.webhook" aria-controls="channel-webhook">
                             <span class="channel-icon icon-container" x-html="icons.link"></span>
