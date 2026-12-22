@@ -377,7 +377,7 @@
         border-radius: var(--radius-md);
     }
 
-    :where(.btn, .icon-btn, .nav-btn, .add-btn, .mode-btn, .tab, .segmented-btn, .filter-pill):focus-visible {
+    :where(.btn, .icon-btn, .nav-btn, .add-btn, .mode-btn, .tab, .segmented-btn, .filter-pill, .channel-head):focus-visible {
         outline: 2px solid var(--brand);
         outline-offset: 2px;
     }
@@ -747,11 +747,6 @@
         .actions .icon-btn:hover {
             background: var(--surface-elevated);
             color: var(--brand);
-        }
-
-        /* Only the sidebar has room for labels. */
-        .label {
-            display: none;
         }
     }
 
@@ -1298,11 +1293,6 @@
             margin-bottom: var(--space-6);
         }
 
-        /* Takes a line of its own until the row has room for it. */
-        .row > [data-wide] {
-            grid-column: 1 / -1;
-        }
-
         .toggle {
             position: absolute;
             right: 0.25rem;
@@ -1632,7 +1622,6 @@
 
         /* Drawn inside the row, because the block clips what sticks out. */
         .channel-head:focus-visible {
-            outline: 2px solid var(--brand);
             outline-offset: -2px;
         }
 
@@ -2456,8 +2445,14 @@
     /* On a phone the header belongs to the dashboard; other views have their own. */
     @media (width < 900px) {
         .app-header:not([data-view="dashboard"]),
-        .app-header .actions .home {
+        .app-header .home,
+        .app-header .label {
             display: none;
+        }
+
+        /* Takes a line of its own until the row has room for it. */
+        .form .row > [data-wide] {
+            grid-column: 1 / -1;
         }
     }
 
@@ -2498,32 +2493,26 @@
             align-items: stretch;
         }
 
-        .app-header .actions .icon-btn {
-            display: flex;
+        .app-header .icon-btn {
             justify-content: flex-start;
             gap: 0.75rem;
             width: auto;
             padding: 0 0.75rem;
-            border-radius: var(--radius-md);
             font-size: 1rem;
             font-weight: 500;
             line-height: 1.25;
             color: var(--text-primary);
         }
 
-        .app-header .label {
-            display: inline;
-        }
-
         .app-header .icon-btn:last-child {
             margin-top: auto;
         }
 
-        .app-header .icon-btn .icon-container {
+        .app-header .icon-container {
             color: var(--text-secondary);
         }
 
-        .app-header .actions .icon-btn[aria-current] {
+        .app-header .icon-btn[aria-current] {
             background: var(--brand-tint);
             font-weight: 600;
         }
@@ -2542,18 +2531,12 @@
             padding-top: 0;
         }
 
-        .form .row:has(> [data-wide]) {
-            grid-template-columns: none;
-            grid-auto-columns: minmax(0, 1fr);
-            grid-auto-flow: column;
+        .form .row:has(> :nth-child(3)) {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
         }
 
         .form .row:has(> [data-wide="double"]) {
             grid-template-columns: 2fr 1fr 1fr;
-        }
-
-        .form .row > [data-wide] {
-            grid-column: auto;
         }
 
         /* A number on its own is as wide as one of three in a row. */
