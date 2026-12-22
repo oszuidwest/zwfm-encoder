@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"io"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -36,8 +38,19 @@ func addEncoder(t *testing.T, s *Server) {
 	s.encoder = enc
 }
 
+// logHook calls onLog with each message instead of writing it.
+type logHook struct {
+	slog.Handler
+	onLog func(message string)
+}
+
+func (h logHook) Handle(_ context.Context, r slog.Record) error { //nolint:gocritic // slog.Handler requires slog.Record by value.
+	h.onLog(r.Message)
+	return nil
+}
+
 func TestStreamEditsReachARunningEncoder(t *testing.T) {
-	t.Parallel()
+	// Keep this test serial: it replaces the process-wide logger.
 	synctest.Test(t, func(t *testing.T) {
 		s := seededServer(t, &config.SettingsUpdate{AudioInput: "studio"})
 		addEncoder(t, s)
@@ -69,15 +82,28 @@ func TestStreamEditsReachARunningEncoder(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodDelete, "/api/streams/"+id, http.NoBody)
 		req.SetPathValue("id", id)
+		// Start the stream again during the first stop, so the second has work too.
+		logger, output, flags := slog.Default(), log.Writer(), log.Flags()
+		t.Cleanup(func() {
+			slog.SetDefault(logger)
+			log.SetOutput(output)
+			log.SetFlags(flags)
+		})
+		slog.SetDefault(slog.New(logHook{slog.NewTextHandler(io.Discard, nil), func(message string) {
+			if message == "stopping listener stream" {
+				_ = s.encoder.StartStream(id)
+				synctest.Wait() // The retry must not see the removal, or it stops the stream itself.
+			}
+		}}))
 		s.handleDeleteStream(httptest.NewRecorder(), req)
 		assertState("a delete", types.ProcessStopped)
 		if s.config.Stream(id) != nil {
 			t.Fatal("a deleted stream is still in the configuration")
 		}
-		// Only a stop before the removal can still log the stream's name.
-		events, _, err := eventlog.ReadLast(s.encoder.EventLogPath(), 1, 0, eventlog.FilterAll)
-		if last := mustJSON(t, events); err != nil || !strings.Contains(last, `"stream_stopped"`) || !strings.Contains(last, "not-an-ip:9000") {
-			t.Fatalf("last event = %s, %v, want stream_stopped with the stream's name", last, err)
+		// The second stop logs last and no longer knows the stream's name.
+		events, _, err := eventlog.ReadLast(s.encoder.EventLogPath(), 1, 1, eventlog.FilterStream)
+		if first := mustJSON(t, events); err != nil || !strings.Contains(first, `"stream_stopped"`) || !strings.Contains(first, "not-an-ip:9000") {
+			t.Fatalf("first stop logged %s, %v, want stream_stopped with the stream's name", first, err)
 		}
 	})
 }
