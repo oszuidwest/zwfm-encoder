@@ -883,11 +883,14 @@ document.addEventListener('alpine:init', () => {
 
         // Navigation
         // The sidebar asks before it drops edits; Cancel and Escape already mean that.
-        navigate(view) {
-            if (view === this.view) return;
+        confirmDiscard() {
             const dirty = this.settingsDirty || this.streamFormDirty || this.recorderFormDirty;
-            if (dirty && !confirm('Discard unsaved changes?')) return;
-            this.showDashboard();
+            return !dirty || confirm('Discard unsaved changes?');
+        },
+
+        navigate(view) {
+            if (view === this.view || !this.confirmDiscard()) return;
+            if (this.view !== 'dashboard') this.showDashboard();
             if (view === 'settings') this.showSettings();
         },
 
@@ -1302,9 +1305,8 @@ document.addEventListener('alpine:init', () => {
         /**
          * Deletes stream via REST API with confirmation.
          * @param {string} id - Stream ID to delete
-         * @param {boolean} [returnToDashboard=false] - Navigate to dashboard after delete
          */
-        async deleteStream(id, returnToDashboard = false) {
+        async deleteStream(id) {
             const stream = this.streams.find(s => s.id === id);
             if (!stream) return;
 
@@ -1316,7 +1318,7 @@ document.addEventListener('alpine:init', () => {
                 await requestJSON(`${API.STREAMS}/${id}`, { method: 'DELETE' });
 
                 // Success - config_changed will trigger loadConfig()
-                if (returnToDashboard && this.view === 'stream-form') this.showDashboard();
+                if (this.view === 'stream-form' && this.streamForm.id === id) this.showDashboard();
                 this.showToast('Stream deleted', 'success');
             } catch (err) {
                 delete this.deletingStreams[id];
@@ -1472,9 +1474,8 @@ document.addEventListener('alpine:init', () => {
         /**
          * Deletes a recorder via REST API with confirmation.
          * @param {string} id - Recorder ID to delete
-         * @param {boolean} returnToDashboard - Navigate to dashboard after delete
          */
-        async deleteRecorder(id, returnToDashboard = false) {
+        async deleteRecorder(id) {
             const recorder = this.recorders.find(r => r.id === id);
             if (!recorder) return;
 
@@ -1486,7 +1487,7 @@ document.addEventListener('alpine:init', () => {
                 await requestJSON(`${API.RECORDERS}/${id}`, { method: 'DELETE' });
 
                 // Success - config_changed will trigger loadConfig()
-                if (returnToDashboard && this.view === 'recorder-form') this.showDashboard();
+                if (this.view === 'recorder-form' && this.recorderForm.id === id) this.showDashboard();
                 this.showToast('Recorder deleted', 'success');
             } catch (err) {
                 delete this.deletingRecorders[id];
@@ -2031,6 +2032,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         async signOut() {
+            if (!this.confirmDiscard()) return;
             try {
                 await requestJSON('/logout', { method: 'POST' });
                 window.location.assign('/login');

@@ -102,7 +102,7 @@
             <div class="station-status" role="status" x-show="ready" :data-level="ready?.level">
                 <span class="icon-container" aria-hidden="true" x-show="ready?.level !== 'pending'" x-html="ready?.level === 'ok' ? icons.check : icons.warning"></span>
                 <strong x-effect="setText($el, ready?.label ?? '')"></strong>
-                <span aria-hidden="true" x-text="statusDetails()"></span>
+                <span aria-hidden="true" x-effect="setText($el, statusDetails())"></span>
                 <span class="visually-hidden" x-effect="setText($el, (ready?.components ?? []).filter(c => c.severity !== 'ok').map(c => `${c.severity}: ${c.message}.`).join(' '))"></span>
             </div>
 
@@ -1080,7 +1080,7 @@
                         </div>
                         <p class="section-desc">Permanently delete this stream configuration.</p>
                         <button class="btn" data-variant="danger" data-block type="button" tabindex="0"
-                                @click="deleteStream(streamForm.id, true)">
+                                @click="deleteStream(streamForm.id)">
                             Delete Stream
                         </button>
                     </div>
@@ -1290,7 +1290,7 @@
                         </div>
                         <p class="section-desc">Permanently delete this recorder configuration.</p>
                         <button class="btn" data-variant="danger" data-block type="button" tabindex="0"
-                                @click="deleteRecorder(recorderForm.id, true)">
+                                @click="deleteRecorder(recorderForm.id)">
                             Delete Recorder
                         </button>
                     </div>

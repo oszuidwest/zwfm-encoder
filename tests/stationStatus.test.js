@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { loadApp } from './appHarness.js';
 
 test('the status bar names each problem once, next to the label', () => {
-    const { app } = loadApp({ localStorage: { getItem: () => null, setItem() {} } });
+    const { app } = loadApp();
     const streams = { severity: 'critical', message: '1 of 2 streams down' };
     const imbalance = { severity: 'warning', message: 'Channel imbalance' };
 
