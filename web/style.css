@@ -2523,49 +2523,14 @@
             color: var(--brand);
         }
 
-        /* Title on the left, Cancel and Save together on the right. */
+        /* Settings and forms are the phone layout in a wider column. */
+        .settings {
+            max-width: 46rem;
+            margin-inline: auto;
+        }
+
         .settings .nav {
-            gap: 0.5rem;
             padding-top: 0;
-        }
-
-        .settings .nav h2 {
-            order: -1;
-            text-align: left;
-        }
-
-        .settings .tabs {
-            display: flex;
-            gap: 1.5rem;
-            padding: 0;
-            background: none;
-            border: solid var(--border-default);
-            border-width: 0 0 1px;
-            border-radius: 0;
-            box-shadow: none;
-        }
-
-        .settings .tabs::before {
-            display: none;
-        }
-
-        .settings .tab {
-            flex-direction: row;
-            gap: 0.5rem;
-            margin-bottom: -1px;
-            padding: 0 0.125rem;
-            border-bottom: 2px solid transparent;
-            border-radius: 0;
-            font-size: 1rem;
-        }
-
-        .settings .tab[aria-selected="true"] {
-            border-color: var(--brand);
-        }
-
-        #stream-form-view,
-        #recorder-form-view {
-            max-width: 56rem;
         }
     }
 
@@ -2596,20 +2561,6 @@
 
         .audio-source .alert {
             grid-column: 1 / -1;
-        }
-
-        /* An open settings row keeps its title on the left, next to its fields. */
-        .channel--open {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-        }
-
-        .channel--open .channel-head {
-            align-self: start;
-        }
-
-        .channel--open .channel-body {
-            padding-top: var(--space-7);
         }
     }
 
