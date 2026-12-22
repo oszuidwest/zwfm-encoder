@@ -594,14 +594,9 @@ document.addEventListener('alpine:init', () => {
             const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName);
 
             // Escape: close secondary views.
-            if (event.key === 'Escape') {
-                if (this.view === 'settings') {
-                    this.cancelSettings();
-                    event.preventDefault();
-                } else if (this.view === 'stream-form' || this.view === 'recorder-form') {
-                    this.showDashboard();
-                    event.preventDefault();
-                }
+            if (event.key === 'Escape' && this.view !== 'dashboard') {
+                this.showDashboard();
+                event.preventDefault();
                 return;
             }
 
@@ -645,13 +640,6 @@ document.addEventListener('alpine:init', () => {
             });
         },
 
-        // Reloads the saved configuration, unless a form holds unsaved edits; showDashboard() reloads once it closes.
-        refreshConfig() {
-            if (this.view !== 'settings' && this.view !== 'stream-form' && this.view !== 'recorder-form') {
-                this.loadConfig();
-            }
-        },
-
         // The server queues config_changed on every connection, so the tab
         // reloads a configuration that changed while its socket was closed.
         connectWebSocket() {
@@ -673,8 +661,9 @@ document.addEventListener('alpine:init', () => {
                     this.drawWaveform();
                 } else if (msg.type === 'status') {
                     this.handleStatus(msg);
-                } else if (msg.type === 'config_changed') {
-                    this.refreshConfig();
+                } else if (msg.type === 'config_changed' && this.view === 'dashboard') {
+                    // In a form, defer the refresh until showDashboard().
+                    this.loadConfig();
                 }
             };
 
@@ -903,9 +892,9 @@ document.addEventListener('alpine:init', () => {
             return this.loadConfig();
         },
 
-        // Opens settings from the dashboard once it has a fresh config, unless a form was opened meanwhile.
         async showSettings() {
             await this.showDashboard();
+            // Keep any form opened while the dashboard was refreshing.
             if (this.view !== 'dashboard') return;
 
             // Create form copy from config (convert ms to seconds for UI)
@@ -964,7 +953,6 @@ document.addEventListener('alpine:init', () => {
                 recordingMaxDurationMinutes: this.config.recording_max_duration_minutes ?? 240,
                 platform: this.config.platform || ''
             };
-            this.settingsDirty = false;
             this.view = 'settings';
         },
 
@@ -988,10 +976,6 @@ document.addEventListener('alpine:init', () => {
 
         undoClearGraphSecret() {
             if (undoClearSecretField(this.settingsForm.graph, 'clientSecret', 'clearSecret')) this.markSettingsDirty();
-        },
-
-        cancelSettings() {
-            this.showDashboard();
         },
 
         /**
@@ -1313,7 +1297,6 @@ document.addEventListener('alpine:init', () => {
             try {
                 await requestJSON(`${API.STREAMS}/${id}`, { method: 'DELETE' });
 
-                // Success - config_changed will trigger loadConfig()
                 if (this.view === 'stream-form' && this.streamForm.id === id) this.showDashboard();
                 this.showToast('Stream deleted', 'success');
             } catch (err) {
@@ -1482,7 +1465,6 @@ document.addEventListener('alpine:init', () => {
             try {
                 await requestJSON(`${API.RECORDERS}/${id}`, { method: 'DELETE' });
 
-                // Success - config_changed will trigger loadConfig()
                 if (this.view === 'recorder-form' && this.recorderForm.id === id) this.showDashboard();
                 this.showToast('Recorder deleted', 'success');
             } catch (err) {

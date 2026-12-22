@@ -291,7 +291,7 @@
         <!-- Settings -->
         <div id="settings-view" class="settings" :inert="saving" x-show="view === 'settings'" x-cloak>
             <header class="nav">
-                <button class="nav-btn" type="button" tabindex="0" @click="cancelSettings()" :disabled="saving">Cancel</button>
+                <button class="nav-btn" type="button" tabindex="0" @click="showDashboard()" :disabled="saving">Cancel</button>
                 <h2>Settings</h2>
                 <button class="nav-btn" data-variant="save" type="button" tabindex="0" @click="saveSettings()" :disabled="!settingsDirty || saving" x-text="saving ? 'Saving...' : 'Save'">Save</button>
             </header>
@@ -309,7 +309,7 @@
             <div class="panels">
                 <!-- Audio Panel: Incident Detection / Metering / Audio Dumps / Recording API -->
                 <div class="panel" role="tabpanel" id="panel-audio" aria-labelledby="tab-audio" x-show="settingsTab === 'audio'">
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.silence }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('silence')" :aria-expanded="cardsOpen.silence" aria-controls="card-silence">
                             <span class="channel-icon icon-container" x-html="icons.silence"></span>
                             <span class="channel-titles">
@@ -354,7 +354,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.imbalance }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('imbalance')" :aria-expanded="cardsOpen.imbalance" aria-controls="card-imbalance">
                             <span class="channel-icon icon-container" x-html="icons.balance"></span>
                             <span class="channel-titles">
@@ -399,7 +399,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.metering }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('metering')" :aria-expanded="cardsOpen.metering" aria-controls="card-metering">
                             <span class="channel-icon icon-container" x-html="icons.metering"></span>
                             <span class="channel-titles">
@@ -429,7 +429,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.dumps }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('dumps')" :aria-expanded="cardsOpen.dumps" aria-controls="card-dumps">
                             <span class="channel-icon icon-container" x-html="icons.audioArchive"></span>
                             <span class="channel-titles">
@@ -463,7 +463,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.recording }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('recording')" :aria-expanded="cardsOpen.recording" aria-controls="card-recording">
                             <span class="channel-icon icon-container" x-html="icons.key"></span>
                             <span class="channel-titles">
@@ -513,7 +513,7 @@
 
                 <!-- Notifications -->
                 <div class="panel" role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" x-show="settingsTab === 'notifications'">
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.webhook }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('webhook')" :aria-expanded="cardsOpen.webhook" aria-controls="channel-webhook">
                             <span class="channel-icon icon-container" x-html="icons.link"></span>
                             <span class="channel-titles">
@@ -555,7 +555,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.email }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('email')" :aria-expanded="cardsOpen.email" aria-controls="channel-email">
                             <span class="channel-icon icon-container" x-html="icons.email"></span>
                             <span class="channel-titles">
@@ -623,7 +623,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.zabbix }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('zabbix')" :aria-expanded="cardsOpen.zabbix" aria-controls="channel-zabbix">
                             <span class="channel-icon icon-container" x-html="icons.monitoring"></span>
                             <span class="channel-titles">

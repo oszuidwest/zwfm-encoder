@@ -728,15 +728,10 @@
         }
 
         .actions .icon-btn {
-            display: flex;
-            align-items: center;
-            justify-content: center;
             width: var(--touch-target);
             height: var(--touch-target);
             background: transparent;
             color: var(--text-secondary);
-            border: none;
-            box-shadow: none;
         }
 
         .actions .icon-container {
@@ -1671,7 +1666,7 @@
             text-overflow: ellipsis;
         }
 
-        .channel--open .channel-summary {
+        .channel-head[aria-expanded="true"] .channel-summary {
             display: none;
         }
 
@@ -1710,7 +1705,7 @@
             transition: transform var(--transition-normal);
         }
 
-        .channel--open .channel-chevron svg {
+        .channel-head[aria-expanded="true"] .channel-chevron svg {
             transform: rotate(180deg);
         }
 
