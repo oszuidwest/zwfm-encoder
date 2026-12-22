@@ -1,68 +1,150 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+	"github.com/oszuidwest/zwfm-encoder/internal/audio/capture"
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
 	"github.com/oszuidwest/zwfm-encoder/internal/encoder"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-func TestOverlappingStreamEditKeepsNewerPassword(t *testing.T) {
-	t.Parallel()
-	s := freshServer(t)
-	s.encoder = &encoder.Encoder{}
-	stream := &types.Stream{Host: "stream.example.com", Port: 9000, Password: "saved-password", Codec: types.CodecMP3}
-	if err := s.config.AddStream(stream); err != nil {
+// addEncoder gives s an encoder with an input that opens and stays silent.
+func addEncoder(t *testing.T, s *Server) {
+	t.Helper()
+	enc, err := encoder.New(s.config, false, filepath.Join(t.TempDir(), "events.jsonl"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	id := stream.ID
+	t.Cleanup(func() { _ = enc.Stop(); _ = enc.Close() })
+	enc.OpenNativeCapture = func(ctx context.Context, _ string) (audio.Source, error) {
+		q := capture.NewQueue()
+		context.AfterFunc(ctx, func() { q.End(nil) })
+		return q, nil
+	}
+	s.encoder = enc
+}
 
-	// The rest of the body is withheld, so the password rotates before this
-	// edit resolves its empty password.
+func TestStreamEditsReachARunningEncoder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := seededServer(t, &config.SettingsUpdate{AudioInput: "studio"})
+		addEncoder(t, s)
+		if err := s.encoder.Start(); err != nil {
+			t.Fatal(err)
+		}
+		// Past the start of the saved streams, which would hide a missing restart.
+		time.Sleep(types.StreamRestartDelay)
+		synctest.Wait()
+
+		// The host is not an IP address, so a started stream stays in error.
+		const body = `{"enabled": true, "mode": "listener", "host": "not-an-ip", "port": 9000}`
+		assertStatus(t, runJSONHandler(t, s.handleCreateStream, http.MethodPost, "/api/streams", body), http.StatusCreated)
+		streams := s.config.ConfiguredStreams()
+		id := streams[0].ID
+		assertState := func(after string, want types.ProcessState) {
+			t.Helper()
+			if got := s.encoder.StreamStatuses(streams)[id].State; got != want {
+				t.Fatalf("stream is %q after %s, want %q", got, after, want)
+			}
+		}
+		assertState("a create", types.ProcessError)
+
+		assertStatus(t, putStream(t, s, id, body), http.StatusOK)
+		assertState("an update", types.ProcessStopped)
+		time.Sleep(types.StreamRestartDelay)
+		synctest.Wait()
+		assertState("the restart delay", types.ProcessError)
+
+		req := httptest.NewRequest(http.MethodDelete, "/api/streams/"+id, http.NoBody)
+		req.SetPathValue("id", id)
+		s.handleDeleteStream(httptest.NewRecorder(), req)
+		assertState("a delete", types.ProcessStopped)
+		if s.config.Stream(id) != nil {
+			t.Fatal("a deleted stream is still in the configuration")
+		}
+	})
+}
+
+func TestOverlappingEditKeepsNewerSecret(t *testing.T) {
+	t.Parallel()
+	fixture := seededSensitiveServer(t)
+	s := fixture.server
+	addEncoder(t, s)
+	if err := s.encoder.InitRecording(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("stream", func(t *testing.T) {
+		checkOverlappingEdit(t, s.handleUpdateStream, fixture.streamID, streamUpdateBody,
+			func() (string, types.ProcessState) {
+				stream := s.config.Stream(fixture.streamID)
+				return stream.Password, s.encoder.StreamStatuses([]types.Stream{*stream})[stream.ID].State
+			})
+	})
+	t.Run("recorder", func(t *testing.T) {
+		checkOverlappingEdit(t, s.handleUpdateRecorder, fixture.recorderID, recorderUpdateBody,
+			func() (string, types.ProcessState) {
+				return s.config.Recorder(fixture.recorderID).S3SecretAccessKey, s.encoder.RecorderStatuses()[fixture.recorderID].State
+			})
+	})
+}
+
+func checkOverlappingEdit(
+	t *testing.T, handler http.HandlerFunc, id string,
+	makeBody func(t *testing.T, secret string, clearSecret bool) string, saved func() (secret string, state types.ProcessState),
+) {
+	t.Helper()
+	put := func(body io.Reader) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/", body)
+		req.SetPathValue("id", id)
+		rec := httptest.NewRecorder()
+		handler(rec, req)
+		return rec
+	}
+	// The older edit also disables the stream or recorder, to show that it is applied.
+	olderBody := strings.Replace(makeBody(t, "", false), `"enabled":true`, `"enabled":false`, 1)
+	newerBody := makeBody(t, "rotated-secret", false)
+
+	// The rest of the body is withheld, so the secret rotates before this
+	// edit resolves its empty secret.
 	body, sendBody := io.Pipe()
 	t.Cleanup(func() { _ = sendBody.Close() })
-	older := httptest.NewRequest(http.MethodPut, "/api/streams/"+id, body)
-	older.SetPathValue("id", id)
-	olderRec := httptest.NewRecorder()
-	olderDone := make(chan struct{})
+	older := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		defer close(olderDone)
 		// Fails the writes below if the handler returns without reading.
 		defer func() { _ = body.Close() }()
-		s.handleUpdateStream(olderRec, older)
+		older <- put(body)
 	}()
-	olderBody, newerBody := streamUpdateBody(t, "", false), streamUpdateBody(t, "rotated-password", false)
 	if _, err := sendBody.Write([]byte(olderBody[:1])); err != nil {
 		t.Fatal(err)
 	}
 
 	newer := make(chan *httptest.ResponseRecorder, 1)
-	go func() { newer <- putStream(t, s, id, newerBody) }()
+	go func() { newer <- put(strings.NewReader(newerBody)) }()
 	select {
 	case rec := <-newer:
 		assertStatus(t, rec, http.StatusOK)
 	case <-time.After(5 * time.Second):
 		t.Fatal("an edit waited for another request's body")
 	}
-	if got := s.config.Stream(id).Password; got != "rotated-password" {
-		t.Fatalf("password = %q after the newer edit, want %q", got, "rotated-password")
-	}
 
 	if _, err := sendBody.Write([]byte(olderBody[1:])); err != nil {
 		t.Fatal(err)
 	}
 	_ = sendBody.Close()
-	<-olderDone
-	assertStatus(t, olderRec, http.StatusOK)
-	if got := s.config.Stream(id).Password; got != "rotated-password" {
-		t.Fatalf("password = %q, want the rotated password an overlapping edit kept", got)
+	assertStatus(t, <-older, http.StatusOK)
+	if secret, state := saved(); secret != "rotated-secret" || state != types.ProcessDisabled {
+		t.Fatalf("secret %q and state %q, want the rotated secret and %q", secret, state, types.ProcessDisabled)
 	}
 }
 

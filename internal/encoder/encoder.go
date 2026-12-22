@@ -67,8 +67,8 @@ type Encoder struct {
 	config              *config.Config
 	mp3Available        bool
 	openDanteSource     func(context.Context, string) (source, error)
-	openNativeCapture   func(context.Context, string) (audio.Source, error)
-	abandonedOpen       chan struct{} // closed when an abandoned open and any source it returned have ended; source loop only
+	OpenNativeCapture   func(context.Context, string) (audio.Source, error) // Tests may replace it before Start.
+	abandonedOpen       chan struct{}                                       // closed when an abandoned open and any source it returned have ended; source loop only
 	streamRestartDelay  time.Duration
 	inputStableDelay    time.Duration
 	inputStartupTimeout time.Duration
@@ -156,7 +156,7 @@ func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, 
 	e := &Encoder{
 		config:            cfg,
 		mp3Available:      mp3Available,
-		openNativeCapture: audio.OpenCapture,
+		OpenNativeCapture: audio.OpenCapture,
 		openDanteSource: func(ctx context.Context, input string) (source, error) {
 			return dante.Open(ctx, input)
 		},
@@ -223,14 +223,13 @@ func (e *Encoder) EventSeq() uint64 {
 	return e.eventLogger.Seq()
 }
 
-// InitRecording prepares the recording manager for use.
-func (e *Encoder) InitRecording() error {
+// InitRecording prepares the recording manager, which keeps its spool in spoolDir.
+func (e *Encoder) InitRecording(spoolDir string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	snap := e.config.Snapshot()
 
-	spoolDir := recording.DefaultSpoolDir()
 	mgr, err := recording.NewManager(spoolDir, snap.RecordingMaxDurationMinutes, e.eventLogger)
 	if err != nil {
 		e.alertOrchestrator.HandleRecordingStorage(recording.SpoolUnavailable(spoolDir, err, e.eventLogger))
@@ -973,7 +972,7 @@ func (e *Encoder) openNative(ctx context.Context, audioInput string) (_ source, 
 	}
 	result := make(chan opened, 1)
 	go func() {
-		src, err := e.openNativeCapture(ctx, audioInput)
+		src, err := e.OpenNativeCapture(ctx, audioInput)
 		result <- opened{src, err}
 	}()
 	timer := time.NewTimer(e.inputStartupTimeout)

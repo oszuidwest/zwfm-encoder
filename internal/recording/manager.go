@@ -52,10 +52,6 @@ type Manager struct {
 
 // NewManager creates a new recording manager.
 func NewManager(spoolDir string, maxDurationMinutes int, eventLogger *eventlog.Logger) (*Manager, error) {
-	if spoolDir == "" {
-		spoolDir = DefaultSpoolDir()
-	}
-
 	// Ensure spool directory exists.
 	// The spool directory needs to be readable. Its entry is synced also when
 	// an earlier start created it but could not sync it.
