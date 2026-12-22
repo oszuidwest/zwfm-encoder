@@ -749,8 +749,7 @@
             color: var(--brand);
         }
 
-        /* Only the sidebar has room for these. */
-        .current,
+        /* Only the sidebar has room for labels. */
         .label {
             display: none;
         }
@@ -2445,9 +2444,17 @@
     }
 
 
-    /* From here on the header and the settings tabs sit in a sidebar. */
+    /* On a phone the header belongs to the dashboard; other views have their own. */
+    @media (width < 900px) {
+        .app-header:not([data-view="dashboard"]),
+        .app-header .actions .home {
+            display: none;
+        }
+    }
+
+    /* From here on the header is a sidebar. */
     @media (min-width: 900px) {
-        .container:has(> #dashboard-view) {
+        .container:has(> .app-header) {
             max-width: calc(var(--sidebar-width) + 76rem);
             margin: 0;
             padding: 1.5rem 2rem 0 calc(var(--sidebar-width) + 2rem);
@@ -2457,23 +2464,17 @@
             margin-left: var(--sidebar-width);
         }
 
-        .app-header,
-        .settings::before {
+        .app-header {
             position: fixed;
             inset: 0 auto 0 0;
-            width: var(--sidebar-width);
-            background: var(--surface-card);
-            border: solid var(--border-default);
-            border-width: 0 1px 0 0;
-        }
-
-        .app-header {
             flex-direction: column;
             align-items: stretch;
             gap: 1.25rem;
+            width: var(--sidebar-width);
             margin: 0;
             padding: 1.25rem 1rem;
             overflow-y: auto;
+            border-width: 0 1px 0 0;
             border-radius: 0;
             box-shadow: none;
         }
@@ -2488,16 +2489,11 @@
             align-items: stretch;
         }
 
-        .app-header .current,
-        .app-header .actions .icon-btn,
-        .settings .tab {
+        .app-header .actions .icon-btn {
             display: flex;
-            flex-direction: row;
-            align-items: center;
             justify-content: flex-start;
             gap: 0.75rem;
             width: auto;
-            min-height: var(--touch-target);
             padding: 0 0.75rem;
             border-radius: var(--radius-md);
             font-size: 1rem;
@@ -2514,66 +2510,62 @@
             margin-top: auto;
         }
 
-        .app-header .current,
-        .settings .tab[aria-selected="true"] {
+        .app-header .icon-btn .icon-container {
+            color: var(--text-secondary);
+        }
+
+        .app-header .actions .icon-btn[aria-current] {
             background: var(--brand-tint);
             font-weight: 600;
         }
 
-        .app-header .icon-btn .icon-container,
-        .settings .tab .icon-container {
-            color: var(--text-secondary);
-        }
-
-        .app-header .current .icon-container,
-        .settings .tab[aria-selected="true"] .icon-container {
+        .app-header .icon-btn[aria-current] .icon-container {
             color: var(--brand);
         }
 
-        .settings .tab[aria-selected="false"]:hover {
-            background: var(--surface-elevated);
-        }
-
-        .settings::before {
-            content: '';
-        }
-
-        .settings {
-            max-width: 56rem;
-        }
-
+        /* Title on the left, Cancel and Save together on the right. */
         .settings .nav {
+            gap: 0.5rem;
             padding-top: 0;
         }
 
         .settings .nav h2 {
+            order: -1;
             text-align: left;
         }
 
-        .settings .nav-btn:not([data-variant]),
         .settings .tabs {
-            position: fixed;
-            left: 1rem;
-            width: calc(var(--sidebar-width) - 2rem);
-        }
-
-        .settings .nav-btn:not([data-variant]) {
-            top: 1.25rem;
-            justify-content: center;
-            min-height: var(--touch-target);
-        }
-
-        .settings .tabs {
-            top: 5rem;
-            grid-template-columns: 1fr;
+            display: flex;
+            gap: 1.5rem;
             padding: 0;
             background: none;
-            border: none;
+            border: solid var(--border-default);
+            border-width: 0 0 1px;
+            border-radius: 0;
             box-shadow: none;
         }
 
         .settings .tabs::before {
             display: none;
+        }
+
+        .settings .tab {
+            flex-direction: row;
+            gap: 0.5rem;
+            margin-bottom: -1px;
+            padding: 0 0.125rem;
+            border-bottom: 2px solid transparent;
+            border-radius: 0;
+            font-size: 1rem;
+        }
+
+        .settings .tab[aria-selected="true"] {
+            border-color: var(--brand);
+        }
+
+        #stream-form-view,
+        #recorder-form-view {
+            max-width: 56rem;
         }
     }
 
@@ -2604,6 +2596,20 @@
 
         .audio-source .alert {
             grid-column: 1 / -1;
+        }
+
+        /* An open settings row keeps its title on the left, next to its fields. */
+        .channel--open {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+        }
+
+        .channel--open .channel-head {
+            align-self: start;
+        }
+
+        .channel--open .channel-body {
+            padding-top: var(--space-7);
         }
     }
 

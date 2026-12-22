@@ -76,29 +76,29 @@
             <p class="noscript-message">This application requires JavaScript to function.</p>
         </noscript>
 
+        <header class="app-header" :data-view="view" :inert="saving" x-cloak>
+            <div class="brand">
+                <span class="logo" x-html="icons.appLogo"></span>
+                <h1 class="title">{{.StationName}}</h1>
+            </div>
+            <div class="actions">
+                <button class="icon-btn home" type="button" :aria-current="view !== 'settings' ? 'page' : null" @click="navigate('dashboard')">
+                    <span class="icon-container" x-html="icons.home"></span>
+                    <span class="label">Dashboard</span>
+                </button>
+                <button class="icon-btn" type="button" tabindex="0" title="Settings" aria-label="Settings" :aria-current="view === 'settings' ? 'page' : null" @click="navigate('settings')">
+                    <span class="icon-container" x-html="icons.settings"></span>
+                    <span class="label">Settings</span>
+                </button>
+                <button class="icon-btn" type="button" title="Sign out" aria-label="Sign out" @click="signOut()">
+                    <span class="icon-container" x-html="icons.logout"></span>
+                    <span class="label">Sign out</span>
+                </button>
+            </div>
+        </header>
+
         <!-- Dashboard -->
         <div id="dashboard-view" x-show="view === 'dashboard'" x-cloak>
-            <header class="app-header">
-                <div class="brand">
-                    <span class="logo" x-html="icons.appLogo"></span>
-                    <h1 class="title">{{.StationName}}</h1>
-                </div>
-                <div class="actions">
-                    <span class="current">
-                        <span class="icon-container" x-html="icons.home"></span>
-                        Dashboard
-                    </span>
-                    <button class="icon-btn" type="button" tabindex="0" title="Settings" aria-label="Settings" @click="showSettings()">
-                        <span class="icon-container" x-html="icons.settings"></span>
-                        <span class="label">Settings</span>
-                    </button>
-                    <button class="icon-btn" type="button" title="Sign out" aria-label="Sign out" @click="signOut()">
-                        <span class="icon-container" x-html="icons.logout"></span>
-                        <span class="label">Sign out</span>
-                    </button>
-                </div>
-            </header>
-
             <div class="station-status" role="status" x-show="ready" :data-level="ready?.level">
                 <span class="icon-container" aria-hidden="true" x-show="ready?.level !== 'pending'" x-html="ready?.level === 'ok' ? icons.check : icons.warning"></span>
                 <strong x-effect="setText($el, ready?.label ?? '')"></strong>

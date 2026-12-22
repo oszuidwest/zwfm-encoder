@@ -605,25 +605,17 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
 
-            // Enter: Save settings (works from input fields, but not textarea/select)
-            if (event.key === 'Enter' && this.view === 'settings' && this.settingsDirty) {
-                const isTextareaOrSelect = ['TEXTAREA', 'SELECT'].includes(event.target.tagName);
-                if (!isTextareaOrSelect) {
-                    this.saveSettings();
-                    event.preventDefault();
-                    return;
-                }
+            // Enter: Save settings from an input field; on a button it presses that button.
+            if (event.key === 'Enter' && event.target.tagName === 'INPUT' && this.view === 'settings' && this.settingsDirty) {
+                this.saveSettings();
+                event.preventDefault();
+                return;
             }
 
             // Arrow keys: Navigate tabs in settings view
             if (this.view === 'settings' && !isInput) {
-                // The tabs stack in the sidebar; elsewhere up and down keep scrolling the page.
-                const onTab = event.target.role === 'tab';
-                if (event.key === 'ArrowRight' || (onTab && event.key === 'ArrowDown')) {
-                    this.navigateTab(1);
-                    event.preventDefault();
-                } else if (event.key === 'ArrowLeft' || (onTab && event.key === 'ArrowUp')) {
-                    this.navigateTab(-1);
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                    this.navigateTab(event.key === 'ArrowRight' ? 1 : -1);
                     event.preventDefault();
                 } else if (event.key === 'Home') {
                     this.focusTab(this.settingsTabs[0].id);
@@ -890,6 +882,15 @@ document.addEventListener('alpine:init', () => {
 
 
         // Navigation
+        // The sidebar asks before it drops edits; Cancel and Escape already mean that.
+        navigate(view) {
+            if (view === this.view) return;
+            const dirty = this.settingsDirty || this.streamFormDirty || this.recorderFormDirty;
+            if (dirty && !confirm('Discard unsaved changes?')) return;
+            this.showDashboard();
+            if (view === 'settings') this.showSettings();
+        },
+
         showDashboard() {
             this.clearToasts();
             this.view = 'dashboard';
@@ -1315,7 +1316,7 @@ document.addEventListener('alpine:init', () => {
                 await requestJSON(`${API.STREAMS}/${id}`, { method: 'DELETE' });
 
                 // Success - config_changed will trigger loadConfig()
-                if (returnToDashboard) this.showDashboard();
+                if (returnToDashboard && this.view === 'stream-form') this.showDashboard();
                 this.showToast('Stream deleted', 'success');
             } catch (err) {
                 delete this.deletingStreams[id];
@@ -1485,7 +1486,7 @@ document.addEventListener('alpine:init', () => {
                 await requestJSON(`${API.RECORDERS}/${id}`, { method: 'DELETE' });
 
                 // Success - config_changed will trigger loadConfig()
-                if (returnToDashboard) this.showDashboard();
+                if (returnToDashboard && this.view === 'recorder-form') this.showDashboard();
                 this.showToast('Recorder deleted', 'success');
             } catch (err) {
                 delete this.deletingRecorders[id];
