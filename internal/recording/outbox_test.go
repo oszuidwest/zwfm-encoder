@@ -188,7 +188,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tt.state != "" {
-				tk.State = tt.state
+				tk.State, tk.LastError = tt.state, "first reason"
 				if err := ob.update(&tk); err != nil {
 					t.Fatal(err)
 				}
@@ -201,6 +201,9 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 			}
 			waitRecovered(reloaded)
 			assertTicketState(t, reloaded, path, tt.want)
+			if kept, _ := ticketFor(reloaded, path); tt.want == tt.state && kept.LastError != tk.LastError {
+				t.Fatalf("reason after a restart = %q, want %q", kept.LastError, tk.LastError)
+			}
 			// /ready tells lost recordings from failed ones.
 			want := map[ticketState]UploadBacklog{ticketReady: {Pending: 1}, ticketFailed: {Failed: 1}, ticketLost: {Lost: 1}}[tt.want]
 			if b := (&Manager{outbox: reloaded, uploader: &uploader{now: time.Now}}).UploadBacklog(); b != want {

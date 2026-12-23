@@ -253,7 +253,7 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 		}
 		return false
 	case info.Size() == 0:
-		o.persistRecovered(t, ticketLost, "synced audio is gone after a crash")
+		o.persistRecovered(t, ticketLost, cmp.Or(t.LastError, "synced audio is gone after a crash"))
 		return true
 	}
 	if err := syncFile(t.Path); err != nil {
