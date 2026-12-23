@@ -278,34 +278,26 @@ func (m *Manager) claimStream(
 		return nil, nil, nil // Stopped or replaced since the caller observed it
 	}
 
-	// Preserve retry state and capture old stream for writer cleanup
-	var oldStream *Stream
-	retryCount := 0
-	backoff := util.NewBackoff(types.InitialRetryDelay, types.MaxRetryDelay)
-	if exists {
-		oldStream = existing
-		if existing.backoff != nil {
-			retryCount = existing.retryCount
-			backoff = existing.backoff
-		}
-	}
-
 	// The placeholder has no result, audioCh, or writer - those are created
 	// after the encoder or fanout starts successfully.
 	ctx, cancel := context.WithCancelCause(context.Background())
 	placeholder = &Stream{
-		cancel:     cancel,
-		state:      types.ProcessStarting,
-		name:       stream.Endpoint(),
-		mode:       stream.ModeOrDefault(),
-		retryCount: retryCount,
-		backoff:    backoff,
+		cancel: cancel,
+		state:  types.ProcessStarting,
+		name:   stream.Endpoint(),
+		mode:   stream.ModeOrDefault(),
+	}
+	if exists && existing.backoff != nil {
+		placeholder.retryCount = existing.retryCount
+		placeholder.backoff = existing.backoff
+	} else {
+		placeholder.backoff = util.NewBackoff(types.InitialRetryDelay, types.MaxRetryDelay)
 	}
 	m.streams[stream.ID] = placeholder
 	m.mu.Unlock()
 
-	if oldStream != nil {
-		m.stopStreamResources(stream.ID, oldStream)
+	if exists {
+		m.stopStreamResources(stream.ID, existing)
 	}
 
 	return placeholder, ctx, nil
