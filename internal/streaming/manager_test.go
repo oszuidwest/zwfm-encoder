@@ -662,7 +662,10 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	m, events := startStreamWith(t, fakeStart(proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true, BlockStdin: true}), stream)
 	assertUDPPortUnavailable(t, port)
 	m.current(stream.ID).backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
-	done := startMonitor(t, m, stream)
+	// An encoder retry keeps the original listener even if its settings have changed.
+	edited := *stream
+	edited.Host = "0.0.0.0"
+	done := startMonitor(t, m, &edited)
 	run := waitListenerRun(t, m, stream.ID, nil)
 	m.WriteAudioFanOut([]byte{1})
 	waitForListenerWriterToTakeAudio(t, run)
