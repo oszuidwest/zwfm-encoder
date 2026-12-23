@@ -935,6 +935,7 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			store, cfg := newIdentityStore(t)
+			store.beforeWrite = func(id string) { t.Errorf("uploaded under ID %s", id) }
 			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
 			tk := readyTestTicket(t, r, []byte("audio"))
 			if err := tc.prepare(&tk); err != nil {
@@ -945,11 +946,6 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 			if _, err := os.Lstat(tk.Path); err != nil {
 				t.Fatalf("file at the path is gone: %v", err)
 			}
-			store.mu.Lock()
-			defer store.mu.Unlock()
-			if len(store.objects) != 0 {
-				t.Fatalf("uploaded %v", slices.Sorted(maps.Keys(store.objects)))
-			}
 		})
 	}
 }
@@ -958,6 +954,7 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 func TestUploadRefusesAnotherFileAtThePath(t *testing.T) {
 	t.Parallel()
 	store, cfg := newIdentityStore(t)
+	store.beforeWrite = func(id string) { t.Errorf("uploaded under ID %s", id) }
 	cfg.RecordingMode = types.RecordingOnDemand
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	file := startCaptureTestRecorder(t, r)
@@ -971,11 +968,6 @@ func TestUploadRefusesAnotherFileAtThePath(t *testing.T) {
 	deliverDue(t, restarted)
 	assertTicketState(t, restarted.outbox, file, ticketReady)
 	assertRecordedCapture(t, file, other)
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if len(store.objects) != 0 {
-		t.Fatalf("uploaded %v", slices.Sorted(maps.Keys(store.objects)))
-	}
 }
 
 func TestUploaderStopIsTerminal(t *testing.T) {
