@@ -389,7 +389,7 @@
                                 <select id="audio-input" x-model="settingsForm.audioInput" @focus="refreshDevices()" @change="markSettingsDirty()" aria-describedby="audio-input-hint">
                                     <option value="" disabled x-text="devices.length ? 'Select audio input...' : 'No devices found'"></option>
                                     <template x-if="settingsForm.audioInput && !devices.some(d => d.id === settingsForm.audioInput)">
-                                        <option :value="settingsForm.audioInput" x-text="settingsForm.audioInput"></option>
+                                        <option selected :value="settingsForm.audioInput" x-text="settingsForm.audioInput"></option>
                                     </template>
                                     <template x-for="device in devices" :key="device.id">
                                         <option :value="device.id" x-text="device.name" :selected="device.id === settingsForm.audioInput"></option>

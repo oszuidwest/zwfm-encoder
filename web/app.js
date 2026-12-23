@@ -219,6 +219,61 @@ const DEFAULT_RECORDER = {
 const storageNeedsLocal = (mode) => mode === 'local' || mode === 'both';
 const storageNeedsS3 = (mode) => mode === 's3' || mode === 'both';
 const streamMode = (stream) => stream?.mode || 'caller';
+// The saved settings as the form shows them, with seconds for milliseconds.
+const settingsFromConfig = (config = {}) => ({
+    audioInput: config.audio_input || '',
+    silenceThreshold: config.silence_threshold ?? -40,
+    silenceDuration: msToSeconds(config.silence_duration_ms ?? 15000),
+    silenceRecovery: msToSeconds(config.silence_recovery_ms ?? 5000),
+    peakHoldMs: config.peak_hold_ms ?? 3000,
+    channelImbalanceThreshold: config.channel_imbalance_threshold ?? 12,
+    channelImbalanceDuration: msToSeconds(config.channel_imbalance_duration_ms ?? 15000),
+    channelImbalanceRecovery: msToSeconds(config.channel_imbalance_recovery_ms ?? 5000),
+    silenceDump: {
+        enabled: config.silence_dump?.enabled ?? true,
+        retentionDays: config.silence_dump?.retention_days ?? 7
+    },
+    silenceWebhook: '', // Never pre-fill; empty = keep saved unless clearWebhook is true.
+    clearWebhook: false,
+    webhookEvents: {
+        silence_start: config.webhook_events?.silence_start ?? true,
+        silence_end: config.webhook_events?.silence_end ?? true,
+        audio_dump: config.webhook_events?.audio_dump ?? true,
+        channel_imbalance_start: config.webhook_events?.channel_imbalance_start ?? false,
+        channel_imbalance_end: config.webhook_events?.channel_imbalance_end ?? false
+    },
+    zabbix: {
+        server: config.zabbix_server || '',
+        port: config.zabbix_port || 10051,
+        host: config.zabbix_host || '',
+        silenceKey: config.zabbix_silence_key || '',
+        imbalanceKey: config.zabbix_imbalance_key || '',
+        uploadKey: config.zabbix_upload_key || ''
+    },
+    zabbixEvents: {
+        silence_start: config.zabbix_events?.silence_start ?? true,
+        silence_end: config.zabbix_events?.silence_end ?? true,
+        channel_imbalance_start: config.zabbix_events?.channel_imbalance_start ?? false,
+        channel_imbalance_end: config.zabbix_events?.channel_imbalance_end ?? false
+    },
+    graph: {
+        tenantId: config.graph_tenant_id || '',
+        clientId: config.graph_client_id || '',
+        clientSecret: '', // Never pre-fill; empty = keep saved unless clearSecret is true.
+        clearSecret: false,
+        fromAddress: config.graph_from_address || '',
+        recipients: config.graph_recipients || ''
+    },
+    emailEvents: {
+        silence_start: config.email_events?.silence_start ?? true,
+        silence_end: config.email_events?.silence_end ?? true,
+        audio_dump: config.email_events?.audio_dump ?? true,
+        channel_imbalance_start: config.email_events?.channel_imbalance_start ?? false,
+        channel_imbalance_end: config.email_events?.channel_imbalance_end ?? false
+    },
+    recordingApiKey: '', // Only populated after regenerate so hidden keys are not copyable.
+    recordingMaxDurationMinutes: config.recording_max_duration_minutes ?? 240
+});
 // A value edited since the form opened wins; one left alone takes what is saved now.
 const mergeEdits = (form, opened, saved) => Object.fromEntries(Object.entries(saved).map(([key, value]) => {
     if (typeof value === 'object') return [key, mergeEdits(form[key], opened[key], value)];
@@ -291,14 +346,6 @@ const deepClone = (obj) => typeof structuredClone === 'function'
     ? structuredClone(obj)
     : JSON.parse(JSON.stringify(obj));
 
-const emptyEventGroups = () => ({
-    attention: [],
-    resolved: [],
-    activity: [],
-    routine: [],
-    routineCount: 0,
-});
-
 const normalizeEventGroups = (groups = {}) => ({
     attention: Array.isArray(groups.attention) ? groups.attention : [],
     resolved: Array.isArray(groups.resolved) ? groups.resolved : [],
@@ -353,7 +400,7 @@ document.addEventListener('alpine:init', () => {
         recorderFormDirty: false,
 
         // Event history includes stream, audio, and recorder events.
-        eventHistoryGroups: emptyEventGroups(),
+        eventHistoryGroups: normalizeEventGroups(),
         eventFilter: '', // '' = all sections, or a group key: attention | resolved | activity | routine
         eventGroupFilters: EVENT_GROUP_FILTERS,
         eventsError: '',
@@ -373,97 +420,12 @@ document.addEventListener('alpine:init', () => {
         clipActive: false,
         clipTimeout: null,
 
-        // Configuration from REST API (fetched once, updated on config_changed)
-        config: {
-            audio_input: '',
-            devices: [],
-            platform: '',
-            silence_threshold: -40,
-            silence_duration_ms: 15000,
-            silence_recovery_ms: 5000,
-            peak_hold_ms: 3000,
-            channel_imbalance_threshold: 12,
-            channel_imbalance_duration_ms: 15000,
-            channel_imbalance_recovery_ms: 5000,
-            silence_dump: { enabled: true, retention_days: 7 },
-            recording_max_duration_minutes: 240,
-            webhook_has_url: false,
-            webhook_events: {
-                silence_start: true,
-                silence_end: true,
-                audio_dump: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            zabbix_server: '',
-            zabbix_port: 10051,
-            zabbix_host: '',
-            zabbix_silence_key: '',
-            zabbix_imbalance_key: '',
-            zabbix_upload_key: '',
-            zabbix_events: {
-                silence_start: true,
-                silence_end: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            graph_tenant_id: '',
-            graph_client_id: '',
-            graph_from_address: '',
-            graph_recipients: '',
-            graph_has_secret: false,
-            email_events: {
-                silence_start: true,
-                silence_end: true,
-                audio_dump: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            recording_has_api_key: false,
-            streams: [],
-            recorders: []
-        },
+        // Configuration from REST API (fetched once, updated on config_changed). Readers cope with it being empty until then.
+        config: {},
         configRequests: 0, // Configuration loads started
         configApplied: 0, // The newest load whose answer was applied
 
-        // Form state for settings (copied from config when entering settings view)
-        settingsForm: {
-            audioInput: '',
-            silenceThreshold: -40,
-            silenceDuration: 15,
-            silenceRecovery: 5,
-            peakHoldMs: 3000,
-            channelImbalanceThreshold: 12,
-            channelImbalanceDuration: 15,
-            channelImbalanceRecovery: 5,
-            silenceDump: { enabled: true, retentionDays: 7 },
-            recordingMaxDurationMinutes: 240,
-            silenceWebhook: '',
-            clearWebhook: false,
-            webhookEvents: {
-                silence_start: true,
-                silence_end: true,
-                audio_dump: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            zabbix: { server: '', port: 10051, host: '', silenceKey: '', imbalanceKey: '', uploadKey: '' },
-            zabbixEvents: {
-                silence_start: true,
-                silence_end: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            graph: { tenantId: '', clientId: '', clientSecret: '', clearSecret: false, fromAddress: '', recipients: '' },
-            emailEvents: {
-                silence_start: true,
-                silence_end: true,
-                audio_dump: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            recordingApiKey: ''
-        },
+        settingsForm: settingsFromConfig(),
         settingsOpened: {},
         settingsDirty: false,
         saving: false,
@@ -566,7 +528,6 @@ document.addEventListener('alpine:init', () => {
             for (const key of ['view', 'settingsTab']) this.$watch(key, () => window.scrollTo(0, 0));
         },
 
-        // Shared refresh for startup, config_changed, form entry, a settings save and the return to the dashboard.
         // Returns whether the configuration is now at least as new as this request.
         async loadConfig() {
             const request = ++this.configRequests;
@@ -909,67 +870,9 @@ document.addEventListener('alpine:init', () => {
             if (this.view !== 'dashboard' || this.dashboardLoad !== load) return;
             if (!loaded) return; // The form would show old values.
 
-            this.settingsForm = this.settingsFromConfig();
-            this.settingsOpened = this.settingsFromConfig();
+            this.settingsForm = settingsFromConfig(this.config);
+            this.settingsOpened = settingsFromConfig(this.config);
             this.view = 'settings';
-        },
-
-        // The saved settings as the form shows them, with seconds for milliseconds.
-        settingsFromConfig() {
-            return {
-                audioInput: this.config.audio_input || '',
-                silenceThreshold: this.config.silence_threshold ?? -40,
-                silenceDuration: msToSeconds(this.config.silence_duration_ms ?? 15000),
-                silenceRecovery: msToSeconds(this.config.silence_recovery_ms ?? 5000),
-                peakHoldMs: this.config.peak_hold_ms ?? 3000,
-                channelImbalanceThreshold: this.config.channel_imbalance_threshold ?? 12,
-                channelImbalanceDuration: msToSeconds(this.config.channel_imbalance_duration_ms ?? 15000),
-                channelImbalanceRecovery: msToSeconds(this.config.channel_imbalance_recovery_ms ?? 5000),
-                silenceDump: {
-                    enabled: this.config.silence_dump?.enabled ?? true,
-                    retentionDays: this.config.silence_dump?.retention_days ?? 7
-                },
-                silenceWebhook: '', // Never pre-fill; empty = keep saved unless clearWebhook is true.
-                clearWebhook: false,
-                webhookEvents: {
-                    silence_start: this.config.webhook_events?.silence_start ?? true,
-                    silence_end: this.config.webhook_events?.silence_end ?? true,
-                    audio_dump: this.config.webhook_events?.audio_dump ?? true,
-                    channel_imbalance_start: this.config.webhook_events?.channel_imbalance_start ?? false,
-                    channel_imbalance_end: this.config.webhook_events?.channel_imbalance_end ?? false
-                },
-                zabbix: {
-                    server: this.config.zabbix_server || '',
-                    port: this.config.zabbix_port || 10051,
-                    host: this.config.zabbix_host || '',
-                    silenceKey: this.config.zabbix_silence_key || '',
-                    imbalanceKey: this.config.zabbix_imbalance_key || '',
-                    uploadKey: this.config.zabbix_upload_key || ''
-                },
-                zabbixEvents: {
-                    silence_start: this.config.zabbix_events?.silence_start ?? true,
-                    silence_end: this.config.zabbix_events?.silence_end ?? true,
-                    channel_imbalance_start: this.config.zabbix_events?.channel_imbalance_start ?? false,
-                    channel_imbalance_end: this.config.zabbix_events?.channel_imbalance_end ?? false
-                },
-                graph: {
-                    tenantId: this.config.graph_tenant_id || '',
-                    clientId: this.config.graph_client_id || '',
-                    clientSecret: '', // Never pre-fill; empty = keep saved unless clearSecret is true.
-                    clearSecret: false,
-                    fromAddress: this.config.graph_from_address || '',
-                    recipients: this.config.graph_recipients || ''
-                },
-                emailEvents: {
-                    silence_start: this.config.email_events?.silence_start ?? true,
-                    silence_end: this.config.email_events?.silence_end ?? true,
-                    audio_dump: this.config.email_events?.audio_dump ?? true,
-                    channel_imbalance_start: this.config.email_events?.channel_imbalance_start ?? false,
-                    channel_imbalance_end: this.config.email_events?.channel_imbalance_end ?? false
-                },
-                recordingApiKey: '', // Only populated after regenerate so hidden keys are not copyable.
-                recordingMaxDurationMinutes: this.config.recording_max_duration_minutes ?? 240
-            };
         },
 
         markSettingsDirty() {
@@ -1006,7 +909,7 @@ document.addEventListener('alpine:init', () => {
                 this.saving = false;
                 return;
             }
-            const form = mergeEdits(this.settingsForm, this.settingsOpened, this.settingsFromConfig());
+            const form = mergeEdits(this.settingsForm, this.settingsOpened, settingsFromConfig(this.config));
 
             const payload = {
                 audio_input: form.audioInput,
@@ -1664,7 +1567,7 @@ document.addEventListener('alpine:init', () => {
         async loadEvents(reset = true) {
             if (reset) {
                 this.eventsWindowSize = EVENT_PAGE_SIZE;
-                this.eventHistoryGroups = emptyEventGroups();
+                this.eventHistoryGroups = normalizeEventGroups();
                 this.eventOpenRows = {};
                 this.eventsLimitReached = false;
             }
@@ -1799,7 +1702,9 @@ document.addEventListener('alpine:init', () => {
             return `${action} event details${target ? ` for ${target}` : ''}`;
         },
 
+        // A closed row has no trail in the page: there can be hundreds.
         visibleEventTrail(item) {
+            if (!this.isEventRowOpen(item.key)) return [];
             const events = item.events || [];
             return item.trailLimit ? events.slice(0, item.trailLimit) : events;
         },
@@ -1810,7 +1715,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         toggleEventRow(key) {
-            this.eventOpenRows = { ...this.eventOpenRows, [key]: !this.eventOpenRows[key] };
+            this.eventOpenRows[key] = !this.eventOpenRows[key];
         },
 
         isEventRowOpen(key) {
