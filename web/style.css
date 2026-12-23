@@ -2492,18 +2492,11 @@
             color: var(--brand);
         }
 
-        /* One left edge for every view, so nothing jumps between them. */
+        /* One left edge for every view, so nothing jumps between them. The footer is centred below each of them. */
         .settings,
-        #events-view {
+        #events-view,
+        .app-header:not([data-view="dashboard"]) ~ .footer {
             max-width: 46rem;
-        }
-
-        .container .footer {
-            text-align: left;
-        }
-
-        .container .footer .links {
-            justify-content: flex-start;
         }
     }
 
