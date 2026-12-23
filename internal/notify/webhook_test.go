@@ -201,8 +201,8 @@ func TestSendWebhookErrorsLeaveOutURL(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for webhookURL, want := range map[string]string{
-		"http://127.0.0.1/token":       "failed to send webhook request: context canceled",
-		"http://127.0.0.1/token?a#%zz": `failed to create webhook request: invalid URL escape "%zz"`,
+		"http://127.0.0.1/hook":       "failed to send webhook request: context canceled",
+		"http://127.0.0.1/hook?a#%zz": "webhook URL is invalid",
 	} {
 		if err := sendWebhook(ctx, webhookURL, &WebhookPayload{}); err == nil || err.Error() != want {
 			t.Errorf("sendWebhook error = %v, want %s", err, want)
