@@ -46,11 +46,7 @@ func TestStreamEditsReachARunningEncoder(t *testing.T) {
 		if err := cfg.Load(); err != nil {
 			t.Fatal(err)
 		}
-		settings := validBaselineSettings(cfg)
-		settings.AudioInput = "studio"
-		if _, err := cfg.ApplySettings(settings); err != nil {
-			t.Fatal(err)
-		}
+		cfg.Audio.Input = "studio"
 		s := &Server{config: cfg, encoder: newTestEncoder(t, cfg)}
 		if err := s.encoder.Start(); err != nil {
 			t.Fatal(err)
@@ -104,29 +100,33 @@ func TestOverlappingEditKeepsNewerSecret(t *testing.T) {
 	if err := s.encoder.InitRecording(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
+	const rotated = "rotated-secret"
+	// The older edits also disable the stream and the recorder, to show that they are applied.
 	t.Run("stream", func(t *testing.T) {
-		checkOverlappingEdit(t, s.handleUpdateStream, fixture.streamID, streamUpdateBody,
-			func() (string, types.ProcessState) {
-				stream := s.config.Stream(fixture.streamID)
-				return stream.Password, s.encoder.StreamStatuses([]types.Stream{*stream})[stream.ID].State
-			})
+		older := streamUpdate("", false)
+		older.Enabled = false
+		sendOverlappingEdits(t, s.handleUpdateStream, fixture.streamID, older, streamUpdate(rotated, false))
+		got := s.config.Stream(fixture.streamID)
+		if got.Password != rotated || got.Enabled {
+			t.Fatalf("password %q, enabled %t, want the rotated password and a disabled stream", got.Password, got.Enabled)
+		}
 	})
 	t.Run("recorder", func(t *testing.T) {
-		checkOverlappingEdit(t, s.handleUpdateRecorder, fixture.recorderID, recorderUpdateBody,
-			func() (string, types.ProcessState) {
-				return s.config.Recorder(fixture.recorderID).S3SecretAccessKey, s.encoder.RecorderStatuses()[fixture.recorderID].State
-			})
+		older := recorderUpdate("", false)
+		older.Enabled = false
+		sendOverlappingEdits(t, s.handleUpdateRecorder, fixture.recorderID, older, recorderUpdate(rotated, false))
+		secret := s.config.Recorder(fixture.recorderID).S3SecretAccessKey
+		state := s.encoder.RecorderStatuses()[fixture.recorderID].State
+		if secret != rotated || state != types.ProcessDisabled {
+			t.Fatalf("secret %q and state %q, want the rotated secret and %q", secret, state, types.ProcessDisabled)
+		}
 	})
 }
 
-func checkOverlappingEdit(
-	t *testing.T, handler http.HandlerFunc, id string,
-	makeBody func(t *testing.T, secret string, clearSecret bool) string, saved func() (secret string, state types.ProcessState),
-) {
+// sendOverlappingEdits sends olderEdit first, but newerEdit is saved before the rest of olderEdit arrives.
+func sendOverlappingEdits(t *testing.T, handler http.HandlerFunc, id string, olderEdit, newerEdit any) {
 	t.Helper()
-	// The older edit also disables the stream or recorder, to show that it is applied.
-	olderBody := strings.Replace(makeBody(t, "", false), `"enabled":true`, `"enabled":false`, 1)
-	newerBody := makeBody(t, "rotated-secret", false)
+	olderBody, newerBody := mustJSON(t, olderEdit), mustJSON(t, newerEdit)
 
 	// The rest of the body is withheld, so the secret rotates before this
 	// edit resolves its empty secret.
@@ -156,9 +156,6 @@ func checkOverlappingEdit(
 	}
 	_ = sendBody.Close()
 	assertStatus(t, <-older, http.StatusOK)
-	if secret, state := saved(); secret != "rotated-secret" || state != types.ProcessDisabled {
-		t.Fatalf("secret %q and state %q, want the rotated secret and %q", secret, state, types.ProcessDisabled)
-	}
 }
 
 func TestOverlappingSettingsSaveKeepsNewerSecrets(t *testing.T) {
