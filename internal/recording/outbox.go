@@ -83,6 +83,19 @@ func destinationID(recorderID, endpoint, bucket string) string {
 // updated, so a restart does not deliver it.
 const failedMarkerSuffix = ".failed"
 
+// discardedPath is the name, beside t's recording, that its file gets when it
+// is discarded.
+func (t *ticket) discardedPath() string {
+	return filepath.Join(filepath.Dir(t.Path), t.ID+".discarded")
+}
+
+// isDiscarded reports whether t's file was set aside: only the ticket and that
+// file are left to remove, and a file at t's path is not its recording.
+func (t *ticket) isDiscarded() bool {
+	_, err := os.Lstat(t.discardedPath())
+	return err == nil
+}
+
 type outbox struct {
 	dir string
 
@@ -225,6 +238,9 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 		o.persistRecovered(t, ticketFailed, cmp.Or(t.LastError, "recording failed"))
 		return true
 	}
+	if t.isDiscarded() {
+		return !o.dropRecovered(t)
+	}
 	if t.State == ticketReady {
 		return true // The uploader verifies a missing file against S3.
 	}
@@ -242,12 +258,14 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	case !info.Mode().IsRegular():
 		o.persistRecovered(t, ticketFailed, "recording is not a regular file")
 		return true
+	case info.Size() == 0 && t.State == ticketLost:
+		return true // Already reported, with its own reason.
 	case info.Size() == 0 && t.SyncedBytes == 0:
-		if err := os.Remove(t.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("cannot remove empty interrupted recording", "path", t.Path, "error", err)
+		if err := o.discard(t); err != nil {
+			slog.Warn("cannot discard empty interrupted recording", "path", t.Path, "error", err)
 			return true
 		}
-		return !o.dropRecovered(t)
+		return false
 	case info.Size() == 0:
 		o.persistRecovered(t, ticketLost, "synced audio is gone after a crash")
 		return true
@@ -318,6 +336,16 @@ func (o *outbox) fail(t *ticket, cause error) {
 	o.publish(t)
 }
 
+// discard drops a recording without audio. It sets the file aside, then removes
+// the ticket and last the file, so a restart can tell an interrupted discard
+// from a file on unavailable storage.
+func (o *outbox) discard(t *ticket) error {
+	if err := setAside(t.Path, t.discardedPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove empty recording: %w", err)
+	}
+	return o.remove(t)
+}
+
 // remove deletes a ticket the caller owns, all its generations included.
 func (o *outbox) remove(t *ticket) error {
 	// Older generations go first and the newest last, so a failed removal
@@ -348,8 +376,12 @@ func (o *outbox) remove(t *ticket) error {
 			return err
 		}
 	}
-	if err := syncDir(o.dir); err != nil {
-		return err
+	// Older removals must be durable before the newest goes. A first generation
+	// has none, and a sync could make it durable after its own sync failed.
+	if newestSeq != 1 {
+		if err := syncDir(o.dir); err != nil {
+			return err
+		}
 	}
 	if newest != "" {
 		if err := os.Remove(filepath.Join(o.dir, newest)); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- An outbox directory entry.
@@ -359,8 +391,10 @@ func (o *outbox) remove(t *ticket) error {
 			return err
 		}
 	}
-	if err := os.Remove(t.Path + failedMarkerSuffix); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- The marker of a recorder-reserved output.
-		slog.Warn("cannot remove failed-recording marker", "path", t.Path, "error", err)
+	for _, path := range []string{t.Path + failedMarkerSuffix, t.discardedPath()} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- Names beside a recorder-reserved output.
+			slog.Warn("cannot remove file of a finished ticket", "path", path, "error", err)
+		}
 	}
 	o.mu.Lock()
 	delete(o.tickets, t.ID)

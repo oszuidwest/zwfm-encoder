@@ -31,8 +31,9 @@ var reserveRecordingFile = func(path string) (*os.File, error) {
 // checkRecordingPath lets lifecycle tests hold directory validation on a slow mount.
 var checkRecordingPath = util.CheckPathWritable
 
-// removeEmptyRecording lets tests reproduce a failed unlink without relying on mount permissions.
-var removeEmptyRecording = os.Remove
+// setAside renames a recording that is being discarded; tests make it fail
+// without relying on mount permissions.
+var setAside = os.Rename
 
 // syncInterval is how often a running recording is synced to disk (D4);
 // tests shorten it.
@@ -249,12 +250,14 @@ func (r *GenericRecorder) reserveRecordingOutput(path string, cfg *types.Recorde
 	} else if cfg.StorageMode != types.StorageLocal {
 		slog.Warn("S3 not configured but storage mode requires it", "id", cfg.ID, "mode", cfg.StorageMode)
 	}
-	err = syncDir(filepath.Dir(path))
-	if err == nil {
-		err = r.outbox.newTicket(&t)
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return nil, errors.Join(fmt.Errorf("sync recording directory: %w", err), file.Close(), os.Remove(path)) // #nosec G703 -- The reservation this call created.
 	}
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("create recording ticket: %w", err), file.Close(), os.Remove(path)) // #nosec G703 -- The reservation this call created.
+	if err := r.outbox.newTicket(&t); err != nil {
+		// The failed write can have left a ticket on disk: its name stays taken
+		// when the discard fails too.
+		r.outbox.publish(&t)
+		return nil, errors.Join(fmt.Errorf("create recording ticket: %w", err), file.Close(), r.outbox.discard(&t))
 	}
 	return &recordingOutput{file: file, outbox: r.outbox, ticket: t}, nil
 }
@@ -312,15 +315,6 @@ func (o *recordingOutput) release() (int64, error) {
 	return info.Size(), nil
 }
 
-// remove deletes a released output, then its ticket; one that is already gone
-// counts as removed. When the removal fails, the ticket keeps the file out of uploads.
-func (o *recordingOutput) remove() error {
-	if err := removeEmptyRecording(o.file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove empty recording: %w", err)
-	}
-	return o.outbox.remove(&o.ticket)
-}
-
 // discard is for unstarted reservations; never remove an unrelated replacement.
 func (o *recordingOutput) discard() {
 	if _, err := o.release(); err != nil {
@@ -332,7 +326,7 @@ func (o *recordingOutput) discard() {
 		slog.Warn("cannot discard recording reservation", "file", o.file.Name(), "error", err)
 		return
 	}
-	if err := o.remove(); err != nil {
+	if err := o.outbox.discard(&o.ticket); err != nil {
 		o.outbox.fail(&o.ticket, err)
 		slog.Warn("failed to discard recording reservation", "file", o.file.Name(), "error", err)
 	}
@@ -489,7 +483,7 @@ func (r *GenericRecorder) finishOutput(seg *segment, cause error) error {
 		empty = size == 0
 	}
 	if ownErr == nil && empty {
-		discardErr := seg.output.remove()
+		discardErr := seg.output.outbox.discard(&seg.output.ticket)
 		if discardErr == nil {
 			slog.Info("discarded recording without audio", "id", r.id, "file", filepath.Base(seg.file))
 			return err

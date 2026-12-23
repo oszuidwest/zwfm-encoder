@@ -114,10 +114,7 @@ func TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles(t *testing.T) {
 	if err := recorder.outbox.update(&tk); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := openRecovered(recorder.spoolDir, func(*ticket) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	restarted := openRecovered(t, recorder.spoolDir)
 
 	keeper := testS3Recorder()
 	keeper.LocalPath, keeper.FilePrefix, keeper.RetentionDays = directory, "Studio-B", 1

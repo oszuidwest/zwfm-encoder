@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -381,10 +382,7 @@ func TestCloseAbortsMultipartUpload(t *testing.T) {
 	if len(store.multipart) != 0 || len(store.objects) != 0 {
 		t.Errorf("after Close: %d multipart uploads left open, %d objects", len(store.multipart), len(store.objects))
 	}
-	restarted, err := openRecovered(m.spoolDir, func(*ticket) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	restarted := openRecovered(t, m.spoolDir)
 	if got, _ := ticketFor(restarted, tk.Path); got.ID != tk.ID || got.State != ticketReady || got.Attempts != tk.Attempts || got.Key != tk.Key {
 		t.Errorf("ticket after Close = %+v, want it ready as before", got)
 	}
@@ -916,32 +914,36 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
-		prepare func(path string) error
+		prepare func(tk *ticket) error
 		want    ticketState
 	}{
-		{name: "failed marker", prepare: func(path string) error {
-			return os.WriteFile(path+failedMarkerSuffix, []byte("failed"), 0o600) // #nosec G703 -- Marker beside a test-owned temporary recording.
+		{name: "failed marker", prepare: func(tk *ticket) error {
+			return os.WriteFile(tk.Path+failedMarkerSuffix, []byte("failed"), 0o600) // #nosec G703 -- Marker beside a test-owned temporary recording.
 		}, want: ticketReady},
-		{name: "emptied", prepare: func(path string) error { return os.Truncate(path, 0) }, want: ticketLost},
-		{name: "symlink", prepare: func(path string) error {
-			target := path + ".target"
-			if err := os.Rename(path, target); err != nil { // #nosec G703 -- Test temp file.
+		{name: "emptied", prepare: func(tk *ticket) error { return os.Truncate(tk.Path, 0) }, want: ticketLost},
+		{name: "symlink", prepare: func(tk *ticket) error {
+			target := tk.Path + ".target"
+			if err := os.Rename(tk.Path, target); err != nil { // #nosec G703 -- Test temp file.
 				return err
 			}
-			return os.Symlink(target, path)
+			return os.Symlink(target, tk.Path)
 		}, want: ticketReady},
+		{name: "discarded, another file at the path", prepare: func(tk *ticket) error {
+			return errors.Join(os.Rename(tk.Path, tk.discardedPath()), os.WriteFile(tk.Path, []byte("other"), 0o600))
+		}, want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			store, cfg := newIdentityStore(t)
 			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
 			tk := readyTestTicket(t, r, []byte("audio"))
-			if err := tc.prepare(tk.Path); err != nil {
+			if err := tc.prepare(&tk); err != nil {
 				t.Skipf("cannot prepare the file: %v", err)
 			}
 			testUploader(r).process(t.Context(), &tk)
-			if got, _ := ticketFor(r.outbox, tk.Path); got.State != tc.want {
-				t.Fatalf("ticket = %+v, want state %s", got, tc.want)
+			assertTicketState(t, r.outbox, tk.Path, tc.want)
+			if _, err := os.Lstat(tk.Path); err != nil {
+				t.Fatalf("file at the path is gone: %v", err)
 			}
 			store.mu.Lock()
 			defer store.mu.Unlock()

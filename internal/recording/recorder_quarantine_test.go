@@ -89,9 +89,9 @@ func TestFailedEmptyRemovalStaysQuarantinedAfterRestart(t *testing.T) {
 	cfg.RecordingMode, cfg.S3Endpoint = types.RecordingOnDemand, "http://127.0.0.1:1"
 	r, events := errorTestRecorder(t, cfg)
 	file := startCaptureTestRecorder(t, r)
-	originalRemove := removeEmptyRecording
-	removeEmptyRecording = func(path string) error { return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission} }
-	t.Cleanup(func() { removeEmptyRecording = originalRemove })
+	original := setAside
+	setAside = func(path, _ string) error { return &os.PathError{Op: "rename", Path: path, Err: os.ErrPermission} }
+	t.Cleanup(func() { setAside = original })
 	r.Stop()
 	assertRecordingQuarantined(t, r, file)
 	assertSingleRecorderError(t, r, events, file, "remove empty recording")
