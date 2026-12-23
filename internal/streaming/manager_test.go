@@ -142,7 +142,7 @@ func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
 				m := NewManagerWith(fakeStart(longRunning))
 				events := recordStreamEvents(m)
 				cfg := validStream()
-				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+				placeholder, ctx, _ := m.claimStream(cfg, nil, nil)
 				if _, err := m.startCaller(ctx, cfg, placeholder, dial); err != nil {
 					t.Fatal(err)
 				}
@@ -182,7 +182,7 @@ func TestCallerFailingAroundStableCheck(t *testing.T) {
 					time.Sleep(time.Second)
 				}
 			}
-			placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+			placeholder, ctx, _ := m.claimStream(cfg, nil, nil)
 			_, _ = m.startCaller(ctx, cfg, placeholder, connectedDial(conn))
 			startMonitor(t, m, cfg)
 			time.Sleep(3 * types.StableThreshold)
@@ -226,7 +226,7 @@ func TestStopDuringEventLogsStoppedLast(t *testing.T) {
 				m := NewManagerWith(tc.start)
 				during := tc.want[len(tc.want)-2]
 				events := stopDuring(m, during, time.Minute)
-				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+				placeholder, ctx, _ := m.claimStream(cfg, nil, nil)
 				_, _ = m.startCaller(ctx, cfg, placeholder, connectedDial(conn))
 				if during != "stream_stable" {
 					close(conn.hangup)
