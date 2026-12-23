@@ -36,6 +36,27 @@ test('the sidebar asks before it drops edits, and never reloads the open view', 
     expect(prompts).toBe(6);
 });
 
+test('the events view asks before it drops edits and reloads on a new event', () => {
+    let answer = false;
+    const { app } = loadApp({ confirm: () => answer, setTimeout() {}, clearTimeout() {} });
+    let loads = 0;
+    Object.assign(app, { loadConfig() {}, resetVuMeter() {}, loadEvents() { loads++; } });
+
+    app.showStreamForm();
+    app.streamFormDirty = true;
+    app.navigate('events');
+    expect(app.view).toBe('stream-form');
+    answer = true;
+    app.navigate('events');
+    expect([app.view, app.streamFormDirty, loads]).toEqual(['events', false, 1]);
+
+    app.handleStatus({ encoder: {}, event_seq: 1 });
+    expect(loads).toBe(2);
+    app.view = 'dashboard';
+    app.handleStatus({ encoder: {}, event_seq: 2 });
+    expect(loads).toBe(2);
+});
+
 test('settings that finish loading late leave a later choice alone', async () => {
     const { app } = loadApp();
     const loads = [];

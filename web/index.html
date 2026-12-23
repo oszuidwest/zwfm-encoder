@@ -82,9 +82,13 @@
                 <h1 class="title">{{.StationName}}</h1>
             </div>
             <div class="actions">
-                <button class="icon-btn home" type="button" :aria-current="view !== 'settings' ? 'page' : null" @click="navigate('dashboard')">
+                <button class="icon-btn" type="button" title="Dashboard" aria-label="Dashboard" :aria-current="!['events', 'settings'].includes(view) ? 'page' : null" @click="navigate('dashboard')">
                     <span class="icon-container" x-html="icons.home"></span>
                     <span class="label">Dashboard</span>
+                </button>
+                <button class="icon-btn" type="button" title="Events" aria-label="Events" :aria-current="view === 'events' ? 'page' : null" @click="navigate('events')">
+                    <span class="icon-container" x-html="icons.list"></span>
+                    <span class="label">Events</span>
                 </button>
                 <button class="icon-btn" type="button" tabindex="0" title="Settings" aria-label="Settings" :aria-current="view === 'settings' ? 'page' : null" @click="navigate('settings')">
                     <span class="icon-container" x-html="icons.settings"></span>
@@ -102,9 +106,12 @@
         <div id="dashboard-view" x-show="view === 'dashboard'" x-cloak>
             <div class="station-status" role="status" x-show="ready" :data-level="ready?.level">
                 <span class="icon-container" aria-hidden="true" x-show="ready?.level !== 'pending'" x-html="ready?.level === 'ok' ? icons.check : icons.warning"></span>
-                <strong x-effect="setText($el, ready?.label ?? '')"></strong>
-                <span aria-hidden="true" x-effect="setText($el, statusDetails())"></span>
-                <span class="visually-hidden" x-effect="setText($el, (ready?.components ?? []).filter(c => c.severity !== 'ok').map(c => `${c.severity}: ${c.message}.`).join(' '))"></span>
+                <strong x-show="!statusIssues().some(issue => issue.isLabel)" x-effect="setText($el, ready?.label ?? '')"></strong>
+                <template x-for="issue in statusIssues()" :key="issue.name">
+                    <a href="#audio-source" :href="`#${issue.target}`" :class="{ label: issue.isLabel }" @click="if (issue.target === 'events') { $event.preventDefault(); navigate('events'); }">
+                        <span class="visually-hidden" x-effect="setText($el, `${issue.severity}: `)"></span><span x-effect="setText($el, issue.message)"></span>
+                    </a>
+                </template>
             </div>
 
             <div class="banner" x-show="version.update_available && version.latest" x-cloak>
@@ -113,33 +120,15 @@
             <a rel="noopener" href="https://github.com/oszuidwest/zwfm-encoder/releases" title="View release on GitHub" target="_blank">View release</a>
         </div>
 
-        <section class="card audio-source">
+        <section class="card audio-source" id="audio-source">
             <div class="header" data-theme="brand">
                 <h2>Audio Source</h2>
-                <span class="badge">Input</span>
+                <div class="actions">
+                    <button class="add-btn" type="button" aria-label="Change audio input" @click="settingsTab = 'audio'; cardsOpen.input = true; navigate('settings')">Change</button>
+                </div>
             </div>
             <div class="body">
-                <div class="form">
-                    <div class="group">
-                        <label for="audio-input">Input Device</label>
-                        <select id="audio-input" x-model="config.audio_input" @focus="refreshDevices()" @change="updateAudioInput()">
-                            <template x-if="devices.length === 0 && !config.audio_input">
-                                <option value="">No devices found</option>
-                            </template>
-                            <template x-if="devices.length > 0 && !config.audio_input">
-                                <option value="" disabled selected>Select audio input...</option>
-                            </template>
-                            <!-- Preserve configured inputs absent from device discovery. -->
-                            <template x-if="config.audio_input && !devices.some(d => d.id === config.audio_input)">
-                                <option :value="config.audio_input" x-text="config.audio_input"></option>
-                            </template>
-                            <template x-for="device in devices" :key="device.id">
-                                <option :value="device.id" x-text="device.name"></option>
-                            </template>
-                        </select>
-                    </div>
-                </div>
-
+                <p class="source-name" x-text="inputName(config.audio_input)"></p>
                 <!-- VU meter -->
                 <div class="vu" x-ref="vu">
                     <div class="meter-header">
@@ -194,7 +183,7 @@
         </section>
 
         <!-- Streams -->
-        <section class="card">
+        <section class="card" id="streams">
             <div class="header" data-theme="slate">
                 <h2>Streams</h2>
                 <div class="actions">
@@ -217,7 +206,7 @@
                              :data-deleting="deletingStreams[stream.id] === stream.created_at ? true : null">
                             <div class="row">
                                 <span class="dot" :class="d.stateClass" :data-connected="connectingAnimations[stream.id] ? 'true' : null"></span>
-                                <span class="host" x-text="streamEndpoint(stream)"></span>
+                                <span class="host" x-text="streamTitle(stream)"></span>
                                 <button class="icon-btn" data-variant="edit" type="button" tabindex="0" title="Edit" aria-label="Edit stream"
                                         @click="showStreamForm(stream.id)">
                                     <span class="icon-container" x-html="icons.edit"></span>
@@ -226,7 +215,7 @@
                             <div class="details">
                                 <span class="mode-label" x-text="isListenerStream(stream) ? 'Pull' : 'Push'"></span>
                                 <span class="codec" x-text="formatCodecBitrate(stream.codec, stream.bitrate)"></span>
-                                <span class="streamid" x-show="!isListenerStream(stream)" x-text="`#${stream.stream_id}`"></span>
+                                <span class="streamid" x-text="isListenerStream(stream) ? clientCount(stream) : `#${stream.stream_id}`"></span>
                                 <span class="status" :class="d.stateClass" x-text="d.statusText"></span>
                             </div>
                             <div class="alert" role="alert" x-show="d.showError">
@@ -240,7 +229,7 @@
         </section>
 
         <!-- Recorders -->
-        <section class="card">
+        <section class="card" id="recorders">
             <div class="header" data-theme="slate">
                 <h2>Recorders</h2>
                 <div class="actions">
@@ -266,6 +255,13 @@
                             <div class="row">
                                 <span class="dot" :class="d.stateClass"></span>
                                 <span class="host" x-text="recorder.name"></span>
+                                <template x-if="recorder.recording_mode === 'ondemand' && recorder.enabled">
+                                    <button class="btn" data-variant="secondary" data-size="sm" type="button"
+                                            :disabled="recorderStatuses[recorder.id]?.state === 'stopping' || (!recorderActive(recorder.id) && !(recordingAvailable && encoderRunning))"
+                                            :aria-label="`${recorderActive(recorder.id) ? 'Stop' : 'Start'} ${recorder.name}`"
+                                            @click="recorderAction(recorder.id, recorderActive(recorder.id) ? 'stop' : 'start')"
+                                            x-text="recorderActive(recorder.id) ? 'Stop' : 'Start'"></button>
+                                </template>
                                 <button class="icon-btn" data-variant="edit" type="button" tabindex="0" title="Edit" aria-label="Edit recorder"
                                         @click="showRecorderForm(recorder.id)">
                                     <span class="icon-container" x-html="icons.edit"></span>
@@ -273,7 +269,7 @@
                             </div>
                             <div class="details">
                                 <span class="codec" x-text="formatCodecBitrate(recorder.codec, recorder.bitrate)"></span>
-                                <span class="streamid" x-text="recorder.recording_mode === 'hourly' ? 'Hourly' : 'On-Demand'"></span>
+                                <span class="streamid" x-text="recorderSummary(recorder)"></span>
                                 <span class="status" :class="d.stateClass" x-text="d.statusText"></span>
                             </div>
                             <div class="alert" role="alert" x-show="d.showError">
@@ -286,6 +282,172 @@
             </div>
         </section>
 
+        </div>
+
+        <!-- Events -->
+        <div id="events-view" x-show="view === 'events'" x-cloak>
+            <h2 class="page-title">Events</h2>
+            <div class="panel events-panel" x-data="{ get groups() { return eventHistoryGroups } }" x-effect="if (eventFilter && eventGroupCount(groups, eventFilter) === 0) eventFilter = ''">
+                <div class="event-filter" role="group" aria-label="Filter events by status">
+                    <button type="button" class="filter-pill" :class="{ active: !eventFilter }" :aria-pressed="(!eventFilter).toString()" @click="eventFilter = ''">All</button>
+                    <template x-for="groupFilter in eventGroupFilters" :key="groupFilter.key">
+                        <button type="button" class="filter-pill" x-show="eventGroupCount(groups, groupFilter.key) > 0" :class="{ active: eventFilter === groupFilter.key }" :aria-pressed="(eventFilter === groupFilter.key).toString()" @click="eventFilter = groupFilter.key">
+                            <span class="filter-dot" :class="groupFilter.key"></span>
+                            <span x-text="groupFilter.label"></span>
+                            <span class="filter-pill-count" x-text="eventGroupCount(groups, groupFilter.key)"></span>
+                        </button>
+                    </template>
+                </div>
+
+                <div class="event-list" x-show="visibleEventGroupKeys(groups).length > 0">
+                    <template x-if="sectionVisible(groups, 'attention')">
+                        <div>
+                            <div class="event-section-heading attention">
+                                <span>Needs attention</span>
+                            </div>
+                            <template x-for="item in groups.attention" :key="item.key">
+                                <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
+                                    <div class="event-row-main">
+                                        <span class="event-state-dot"></span>
+                                        <span class="event-title" x-text="item.title"></span>
+                                        <span class="event-source" x-text="item.source"></span>
+                                        <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
+                                        <button type="button" class="event-toggle" x-show="eventItemHasTrail(item)" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
+                                    </div>
+                                    <div class="event-row-meta">
+                                        <template x-for="chip in item.chips" :key="chip">
+                                            <span class="event-chip" x-text="chip"></span>
+                                        </template>
+                                        <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
+                                        <span class="event-when" x-text="eventItemWhen(item, 'attention')"></span>
+                                    </div>
+                                    <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
+                                        <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
+                                            <div class="event-trail-row">
+                                                <time class="event-trail-time" :datetime="trailEvent.ts" x-text="formatEventTime(trailEvent.ts)"></time>
+                                                <span class="event-trail-label" x-text="trailEvent.label || trailEvent.type"></span>
+                                                <span class="event-trail-detail" x-text="trailEvent.detail || trailEvent.msg || ''"></span>
+                                            </div>
+                                        </template>
+                                        <div class="event-trail-more" x-show="eventTrailMoreCount(item) > 0" x-text="'+' + eventTrailMoreCount(item) + ' older events'"></div>
+                                    </div>
+                                </article>
+                            </template>
+                        </div>
+                    </template>
+
+                    <template x-if="sectionVisible(groups, 'resolved')">
+                        <div>
+                            <div class="event-section-heading">
+                                <span>Resolved</span>
+                            </div>
+                            <template x-for="item in groups.resolved" :key="item.key">
+                                <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
+                                    <div class="event-row-main">
+                                        <span class="event-state-dot"></span>
+                                        <span class="event-title" x-text="item.title"></span>
+                                        <span class="event-source" x-text="item.source"></span>
+                                        <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
+                                        <button type="button" class="event-toggle" x-show="eventItemHasTrail(item)" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
+                                    </div>
+                                    <div class="event-row-meta">
+                                        <template x-for="chip in item.chips" :key="chip">
+                                            <span class="event-chip" x-text="chip"></span>
+                                        </template>
+                                        <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
+                                        <span class="event-when" x-text="eventItemWhen(item, 'resolved')"></span>
+                                    </div>
+                                    <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
+                                        <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
+                                            <div class="event-trail-row">
+                                                <time class="event-trail-time" :datetime="trailEvent.ts" x-text="formatEventTime(trailEvent.ts)"></time>
+                                                <span class="event-trail-label" x-text="trailEvent.label || trailEvent.type"></span>
+                                                <span class="event-trail-detail" x-text="trailEvent.detail || trailEvent.msg || ''"></span>
+                                            </div>
+                                        </template>
+                                        <div class="event-trail-more" x-show="eventTrailMoreCount(item) > 0" x-text="'+' + eventTrailMoreCount(item) + ' older events'"></div>
+                                    </div>
+                                </article>
+                            </template>
+                        </div>
+                    </template>
+
+                    <template x-if="sectionVisible(groups, 'activity')">
+                        <div>
+                            <div class="event-section-heading">
+                                <span>Activity</span>
+                            </div>
+                            <template x-for="item in groups.activity" :key="item.key">
+                                <article class="event-row" :class="eventRowStateClass(item)">
+                                    <div class="event-row-main">
+                                        <span class="event-state-dot"></span>
+                                        <span class="event-title" x-text="item.title"></span>
+                                        <span class="event-source" x-text="item.source"></span>
+                                        <span class="event-status plain" x-text="item.statusText"></span>
+                                    </div>
+                                    <div class="event-row-meta">
+                                        <template x-for="chip in item.chips" :key="chip">
+                                            <span class="event-chip" x-text="chip"></span>
+                                        </template>
+                                        <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
+                                        <span class="event-when" x-text="eventItemWhen(item, 'activity')"></span>
+                                    </div>
+                                </article>
+                            </template>
+                        </div>
+                    </template>
+
+                    <template x-if="sectionVisible(groups, 'routine')">
+                        <div>
+                            <div class="event-section-heading">
+                                <span>Routine</span>
+                            </div>
+                            <template x-for="item in groups.routine" :key="item.key">
+                                <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
+                                    <div class="event-row-main">
+                                        <span class="event-state-dot"></span>
+                                        <span class="event-title" x-text="item.title"></span>
+                                        <span class="event-source" x-text="item.source"></span>
+                                        <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
+                                        <button type="button" class="event-toggle" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
+                                    </div>
+                                    <div class="event-row-meta">
+                                        <template x-for="chip in item.chips" :key="chip">
+                                            <span class="event-chip" x-text="chip"></span>
+                                        </template>
+                                        <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
+                                        <span class="event-when" x-text="eventItemWhen(item, 'routine')"></span>
+                                    </div>
+                                    <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
+                                        <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
+                                            <div class="event-trail-row">
+                                                <time class="event-trail-time" :datetime="trailEvent.ts" x-text="formatEventTime(trailEvent.ts)"></time>
+                                                <span class="event-trail-label" x-text="trailEvent.label || trailEvent.type"></span>
+                                                <span class="event-trail-detail" x-text="trailEvent.detail || trailEvent.msg || ''"></span>
+                                            </div>
+                                        </template>
+                                        <div class="event-trail-more" x-show="eventTrailMoreCount(item) > 0" x-text="'+' + eventTrailMoreCount(item) + ' older events'"></div>
+                                    </div>
+                                </article>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="event-empty event-error" x-show="eventsError && !eventsLoading">
+                    <p x-text="eventsError"></p>
+                </div>
+                <div class="event-empty" x-show="!eventsError && !eventsLoading && visibleEventGroupKeys(groups).length === 0">
+                    <p x-text="eventFilter ? 'No matching events' : 'No events yet'"></p>
+                </div>
+                <div class="event-loading" x-show="eventsLoading">
+                    <p>Loading...</p>
+                </div>
+                <button type="button" class="event-load-more" x-show="eventsHasMore && !eventsLoading && !eventsError" @click="loadMoreEvents()">Load older events</button>
+                <div class="event-empty" x-show="eventsLimitReached && !eventsLoading && !eventsError">
+                    <p x-text="eventWindowLimitMessage()"></p>
+                </div>
+            </div>
         </div>
 
         <!-- Settings -->
@@ -307,8 +469,35 @@
             </div>
 
             <div class="panels">
-                <!-- Audio Panel: Incident Detection / Metering / Audio Dumps / Recording API -->
+                <!-- Audio Panel: Input / Incident Detection / Metering / Audio Dumps -->
                 <div class="panel card" role="tabpanel" id="panel-audio" aria-labelledby="tab-audio" x-show="settingsTab === 'audio'">
+                    <div class="channel">
+                        <button type="button" class="channel-head" @click="toggleCard('input')" :aria-expanded="cardsOpen.input" aria-controls="card-input">
+                            <span class="channel-icon icon-container" x-html="icons.audio"></span>
+                            <span class="channel-titles">
+                                <span class="channel-name">Input Device</span>
+                                <span class="channel-summary" x-text="audioCardStatus('input').summary"></span>
+                            </span>
+                            <span class="channel-chevron icon-container" x-html="icons.chevronDown" aria-hidden="true"></span>
+                        </button>
+                        <div class="channel-body" id="card-input" x-show="cardsOpen.input" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">
+                        <div class="form">
+                            <div class="group">
+                                <label for="audio-input">Input Device</label>
+                                <select id="audio-input" x-model="settingsForm.audioInput" @focus="refreshDevices()" @change="markSettingsDirty()" aria-describedby="audio-input-hint">
+                                    <option value="" disabled x-text="devices.length ? 'Select audio input...' : 'No devices found'"></option>
+                                    <template x-if="settingsForm.audioInput && !devices.some(d => d.id === settingsForm.audioInput)">
+                                        <option :value="settingsForm.audioInput" x-text="settingsForm.audioInput"></option>
+                                    </template>
+                                    <template x-for="device in devices" :key="device.id">
+                                        <option :value="device.id" x-text="device.name" :selected="device.id === settingsForm.audioInput"></option>
+                                    </template>
+                                </select>
+                                <span id="audio-input-hint" class="input-hint">Saving a different input interrupts the broadcast for a moment.</span>
+                            </div>
+                        </div>
+                        </div>
+                    </div>
                     <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('silence')" :aria-expanded="cardsOpen.silence" aria-controls="card-silence">
                             <span class="channel-icon icon-container" x-html="icons.silence"></span>
@@ -447,7 +636,7 @@
                         <div class="form">
                             <div class="group">
                                 <label>Capture</label>
-                                <div class="segmented segmented--neutral">
+                                <div class="segmented">
                                     <button type="button" class="segmented-btn" :aria-pressed="(!settingsForm.silenceDump.enabled).toString()" @click="settingsForm.silenceDump.enabled = false; markSettingsDirty()">Disabled</button>
                                     <button type="button" class="segmented-btn" :aria-pressed="settingsForm.silenceDump.enabled.toString()" @click="settingsForm.silenceDump.enabled = true; markSettingsDirty()">Enabled</button>
                                 </div>
@@ -459,6 +648,35 @@
                                     <span class="input-unit">days</span>
                                 </div>
                                 <span class="input-hint">Files older than this are automatically cleaned up daily. Use 0 to keep dumps forever.</span>
+                            </div>
+                        </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Recording Panel: On-Demand Limit / Recording API -->
+                <div class="panel card" role="tabpanel" id="panel-recording" aria-labelledby="tab-recording" x-show="settingsTab === 'recording'">
+                    <div class="channel">
+                        <button type="button" class="channel-head" @click="toggleCard('limit')" :aria-expanded="cardsOpen.limit" aria-controls="card-limit">
+                            <span class="channel-icon icon-container" x-html="icons.microphone"></span>
+                            <span class="channel-titles">
+                                <span class="channel-name">On-Demand Limit</span>
+                                <span class="channel-summary" x-text="audioCardStatus('limit').summary"></span>
+                            </span>
+                            <span class="channel-chevron icon-container" x-html="icons.chevronDown" aria-hidden="true"></span>
+                        </button>
+                        <div class="channel-body" id="card-limit" x-show="cardsOpen.limit" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">
+                        <div class="form">
+                            <div class="group">
+                                <label for="recording-max-duration">Max Recording Duration</label>
+                                <div class="input-group">
+                                    <input id="recording-max-duration" type="number" max="1440" min="0" step="1"
+                                           x-model.number="settingsForm.recordingMaxDurationMinutes"
+                                           @input="markSettingsDirty()"
+                                           aria-describedby="recording-max-duration-hint">
+                                    <span class="input-unit">min</span>
+                                </div>
+                                <span id="recording-max-duration-hint" class="input-hint">Maximum duration for on-demand recordings (0–1440 min). Set to 0 for no limit. Affects new recordings only.</span>
                             </div>
                         </div>
                         </div>
@@ -479,17 +697,6 @@
                         <div class="channel-body" id="card-recording" x-show="cardsOpen.recording" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">
                         <p class="section-desc">Authentication key for external recording control (POST /api/recordings/start, /api/recordings/stop).</p>
                         <div class="form">
-                            <div class="group">
-                                <label for="recording-max-duration">Max Recording Duration</label>
-                                <div class="input-group">
-                                    <input id="recording-max-duration" type="number" max="1440" min="0" step="1"
-                                           x-model.number="settingsForm.recordingMaxDurationMinutes"
-                                           @input="markSettingsDirty()"
-                                           aria-describedby="recording-max-duration-hint">
-                                    <span class="input-unit">min</span>
-                                </div>
-                                <span id="recording-max-duration-hint" class="input-hint">Maximum duration for on-demand recordings (0–1440 min). Set to 0 for no limit. Affects new recordings only.</span>
-                            </div>
                             <div class="group">
                                 <label for="api-key">API Key</label>
                                 <input id="api-key" type="text" readonly
@@ -513,6 +720,7 @@
 
                 <!-- Notifications -->
                 <div class="panel card" role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" x-show="settingsTab === 'notifications'">
+                    <p class="section-desc panel-note">Input loss, overdue uploads and storage warnings are sent whatever you select below. Zabbix needs its silence key for input loss and its upload key for the other two.</p>
                     <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('webhook')" :aria-expanded="cardsOpen.webhook" aria-controls="channel-webhook">
                             <span class="channel-icon icon-container" x-html="icons.link"></span>
@@ -539,7 +747,7 @@
                                 </div>
                             </div>
                             <div class="group">
-                                <label>Events</label>
+                                <label>Alert on</label>
                                 <div class="checkbox-group">
                                     <label class="checkbox-label" for="webhook-evt-start"><input id="webhook-evt-start" type="checkbox" x-model="settingsForm.webhookEvents.silence_start" @change="markSettingsDirty()"> Silence start</label>
                                     <label class="checkbox-label" for="webhook-evt-end"><input id="webhook-evt-end" type="checkbox" x-model="settingsForm.webhookEvents.silence_end" @change="markSettingsDirty()"> Silence end</label>
@@ -607,7 +815,7 @@
                                 <span id="graph-recipients-hint" class="input-hint">Comma-separated email addresses.</span>
                             </div>
                             <div class="group">
-                                <label>Events</label>
+                                <label>Alert on</label>
                                 <div class="checkbox-group">
                                     <label class="checkbox-label" for="email-evt-start"><input id="email-evt-start" type="checkbox" x-model="settingsForm.emailEvents.silence_start" @change="markSettingsDirty()"> Silence start</label>
                                     <label class="checkbox-label" for="email-evt-end"><input id="email-evt-end" type="checkbox" x-model="settingsForm.emailEvents.silence_end" @change="markSettingsDirty()"> Silence end</label>
@@ -668,7 +876,7 @@
                                 </div>
                             </div>
                             <div class="group">
-                                <label>Events</label>
+                                <label>Alert on</label>
                                 <div class="checkbox-group">
                                     <label class="checkbox-label" for="zabbix-evt-start"><input id="zabbix-evt-start" type="checkbox" x-model="settingsForm.zabbixEvents.silence_start" @change="markSettingsDirty()"> Silence start</label>
                                     <label class="checkbox-label" for="zabbix-evt-end"><input id="zabbix-evt-end" type="checkbox" x-model="settingsForm.zabbixEvents.silence_end" @change="markSettingsDirty()"> Silence end</label>
@@ -681,178 +889,6 @@
                             <button class="btn" data-variant="secondary" data-size="test" type="button" tabindex="0" @click="sendTest('zabbix')" :disabled="testStates.zabbix.pending" x-text="testStates.zabbix.text">Test</button>
                         </div>
                         </div>
-                    </div>
-                </div>
-
-                <!-- Events Panel - issue-first event view -->
-                <div class="panel events-panel" role="tabpanel" id="panel-events" aria-labelledby="tab-events" x-show="settingsTab === 'events'" x-data="{ groups: { attention: [], resolved: [], activity: [], routine: [], routineCount: 0 } }" x-effect="if (settingsTab === 'events') { const nextGroups = eventGroups(); groups = nextGroups; if (eventFilter && eventGroupCount(nextGroups, eventFilter) === 0) eventFilter = ''; }" x-init="$watch('settingsTab', val => val === 'events' && loadEvents())">
-                    <div class="event-summary" :data-state="eventSummaryState(groups)">
-                        <span class="event-summary-main" x-text="eventSummaryText(groups)"></span>
-                        <span class="event-summary-muted" x-text="eventSummaryMutedText(groups)"></span>
-                    </div>
-
-                    <div class="event-filter" role="group" aria-label="Filter events by status">
-                        <button type="button" class="filter-pill" :class="{ active: !eventFilter }" :aria-pressed="(!eventFilter).toString()" @click="eventFilter = ''">All</button>
-                        <template x-for="groupFilter in eventGroupFilters" :key="groupFilter.key">
-                            <button type="button" class="filter-pill" x-show="eventGroupCount(groups, groupFilter.key) > 0" :class="{ active: eventFilter === groupFilter.key }" :aria-pressed="(eventFilter === groupFilter.key).toString()" @click="eventFilter = groupFilter.key">
-                                <span class="filter-dot" :class="groupFilter.key"></span>
-                                <span x-text="groupFilter.label"></span>
-                                <span class="filter-pill-count" x-text="eventGroupCount(groups, groupFilter.key)"></span>
-                            </button>
-                        </template>
-                    </div>
-
-                    <div class="event-list" x-show="visibleEventGroupKeys(groups).length > 0">
-                        <template x-if="sectionVisible(groups, 'attention')">
-                            <div>
-                                <div class="event-section-heading attention">
-                                    <span>Needs attention</span>
-                                    <span class="event-section-count" x-text="groups.attention.length"></span>
-                                </div>
-                                <template x-for="item in groups.attention" :key="item.key">
-                                    <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
-                                        <div class="event-row-main">
-                                            <span class="event-state-dot"></span>
-                                            <span class="event-title" x-text="item.title"></span>
-                                            <span class="event-source" x-text="item.source"></span>
-                                            <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
-                                            <button type="button" class="event-toggle" x-show="eventItemHasTrail(item)" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
-                                        </div>
-                                        <div class="event-row-meta">
-                                            <template x-for="chip in item.chips" :key="chip">
-                                                <span class="event-chip" x-text="chip"></span>
-                                            </template>
-                                            <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
-                                            <span class="event-when" x-text="eventItemWhen(item, 'attention')"></span>
-                                        </div>
-                                        <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
-                                            <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
-                                                <div class="event-trail-row">
-                                                    <time class="event-trail-time" :datetime="trailEvent.ts" x-text="formatEventTime(trailEvent.ts)"></time>
-                                                    <span class="event-trail-label" x-text="trailEvent.label || trailEvent.type"></span>
-                                                    <span class="event-trail-detail" x-text="trailEvent.detail || trailEvent.msg || ''"></span>
-                                                </div>
-                                            </template>
-                                            <div class="event-trail-more" x-show="eventTrailMoreCount(item) > 0" x-text="'+' + eventTrailMoreCount(item) + ' older events'"></div>
-                                        </div>
-                                    </article>
-                                </template>
-                            </div>
-                        </template>
-
-                        <template x-if="sectionVisible(groups, 'resolved')">
-                            <div>
-                                <div class="event-section-heading">
-                                    <span>Resolved</span>
-                                    <span class="event-section-count" x-text="groups.resolved.length"></span>
-                                </div>
-                                <template x-for="item in groups.resolved" :key="item.key">
-                                    <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
-                                        <div class="event-row-main">
-                                            <span class="event-state-dot"></span>
-                                            <span class="event-title" x-text="item.title"></span>
-                                            <span class="event-source" x-text="item.source"></span>
-                                            <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
-                                            <button type="button" class="event-toggle" x-show="eventItemHasTrail(item)" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
-                                        </div>
-                                        <div class="event-row-meta">
-                                            <template x-for="chip in item.chips" :key="chip">
-                                                <span class="event-chip" x-text="chip"></span>
-                                            </template>
-                                            <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
-                                            <span class="event-when" x-text="eventItemWhen(item, 'resolved')"></span>
-                                        </div>
-                                        <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
-                                            <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
-                                                <div class="event-trail-row">
-                                                    <time class="event-trail-time" :datetime="trailEvent.ts" x-text="formatEventTime(trailEvent.ts)"></time>
-                                                    <span class="event-trail-label" x-text="trailEvent.label || trailEvent.type"></span>
-                                                    <span class="event-trail-detail" x-text="trailEvent.detail || trailEvent.msg || ''"></span>
-                                                </div>
-                                            </template>
-                                            <div class="event-trail-more" x-show="eventTrailMoreCount(item) > 0" x-text="'+' + eventTrailMoreCount(item) + ' older events'"></div>
-                                        </div>
-                                    </article>
-                                </template>
-                            </div>
-                        </template>
-
-                        <template x-if="sectionVisible(groups, 'activity')">
-                            <div>
-                                <div class="event-section-heading">
-                                    <span>Activity</span>
-                                    <span class="event-section-count" x-text="groups.activity.length"></span>
-                                </div>
-                                <template x-for="item in groups.activity" :key="item.key">
-                                    <article class="event-row" :class="eventRowStateClass(item)">
-                                        <div class="event-row-main">
-                                            <span class="event-state-dot"></span>
-                                            <span class="event-title" x-text="item.title"></span>
-                                            <span class="event-source" x-text="item.source"></span>
-                                            <span class="event-status plain" x-text="item.statusText"></span>
-                                        </div>
-                                        <div class="event-row-meta">
-                                            <template x-for="chip in item.chips" :key="chip">
-                                                <span class="event-chip" x-text="chip"></span>
-                                            </template>
-                                            <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
-                                            <span class="event-when" x-text="eventItemWhen(item, 'activity')"></span>
-                                        </div>
-                                    </article>
-                                </template>
-                            </div>
-                        </template>
-
-                        <template x-if="sectionVisible(groups, 'routine')">
-                            <div>
-                                <div class="event-section-heading">
-                                    <span>Routine</span>
-                                    <span class="event-section-count" x-text="groups.routineCount"></span>
-                                </div>
-                                <template x-for="item in groups.routine" :key="item.key">
-                                    <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
-                                        <div class="event-row-main">
-                                            <span class="event-state-dot"></span>
-                                            <span class="event-title" x-text="item.title"></span>
-                                            <span class="event-source" x-text="item.source"></span>
-                                            <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
-                                            <button type="button" class="event-toggle" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
-                                        </div>
-                                        <div class="event-row-meta">
-                                            <template x-for="chip in item.chips" :key="chip">
-                                                <span class="event-chip" x-text="chip"></span>
-                                            </template>
-                                            <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
-                                            <span class="event-when" x-text="eventItemWhen(item, 'routine')"></span>
-                                        </div>
-                                        <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
-                                            <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
-                                                <div class="event-trail-row">
-                                                    <time class="event-trail-time" :datetime="trailEvent.ts" x-text="formatEventTime(trailEvent.ts)"></time>
-                                                    <span class="event-trail-label" x-text="trailEvent.label || trailEvent.type"></span>
-                                                    <span class="event-trail-detail" x-text="trailEvent.detail || trailEvent.msg || ''"></span>
-                                                </div>
-                                            </template>
-                                            <div class="event-trail-more" x-show="eventTrailMoreCount(item) > 0" x-text="'+' + eventTrailMoreCount(item) + ' older events'"></div>
-                                        </div>
-                                    </article>
-                                </template>
-                            </div>
-                        </template>
-                    </div>
-
-                    <div class="event-empty event-error" x-show="eventsError && !eventsLoading">
-                        <p x-text="eventsError"></p>
-                    </div>
-                    <div class="event-empty" x-show="!eventsError && !eventsLoading && visibleEventGroupKeys(groups).length === 0">
-                        <p x-text="eventFilter ? 'No matching events' : 'No events yet'"></p>
-                    </div>
-                    <div class="event-loading" x-show="eventsLoading">
-                        <p>Loading...</p>
-                    </div>
-                    <button type="button" class="event-load-more" x-show="eventsHasMore && !eventsLoading && !eventsError" @click="loadMoreEvents()">Load older events</button>
-                    <div class="event-empty" x-show="eventsLimitReached && !eventsLoading && !eventsError">
-                        <p x-text="eventWindowLimitMessage()"></p>
                     </div>
                 </div>
 
@@ -940,6 +976,27 @@
 
             <div class="panels">
                 <div class="panel">
+                    <!-- Stream Status Section - Only in edit mode -->
+                    <div class="section" x-show="isEditMode" x-cloak>
+                        <div class="section-header">
+                            <span class="icon-container" x-html="icons.power"></span>
+                            <h3>Stream Status</h3>
+                        </div>
+                        <p class="section-desc">Disabling stops the stream to this server. Changes apply on save.</p>
+                        <div class="segmented" role="group" aria-label="Stream status">
+                            <button type="button" class="segmented-btn"
+                                    :aria-pressed="!streamForm.enabled"
+                                    @click="streamForm.enabled = false; markStreamFormDirty()">
+                                Disabled
+                            </button>
+                            <button type="button" class="segmented-btn"
+                                    :aria-pressed="streamForm.enabled"
+                                    @click="streamForm.enabled = true; markStreamFormDirty()">
+                                Enabled
+                            </button>
+                        </div>
+                    </div>
+
                     <!-- Mode Section -->
                     <div class="section">
                         <div class="section-header">
@@ -947,7 +1004,7 @@
                             <h3>Mode</h3>
                         </div>
                         <p id="stream-mode-desc" class="section-desc">Push sends audio to a remote SRT server. Local pull listener opens this encoder as the SRT endpoint.</p>
-                        <div class="segmented segmented--neutral" role="group" aria-label="Stream mode" aria-describedby="stream-mode-desc">
+                        <div class="segmented" role="group" aria-label="Stream mode" aria-describedby="stream-mode-desc">
                             <button type="button" class="segmented-btn"
                                     :aria-pressed="streamForm.mode !== 'listener'"
                                     @click="setStreamMode('caller')">
@@ -1028,7 +1085,6 @@
                             <span class="icon-container" x-html="icons.encoding"></span>
                             <h3>Encoding</h3>
                         </div>
-                        <p class="section-desc">Audio codec and bitrate.</p>
                         <div class="form">
                             <div class="row">
                                 <div class="group">
@@ -1036,15 +1092,15 @@
                                     <select id="stream-codec" x-model="streamForm.codec" @change="streamForm.bitrate = 0; markStreamFormDirty()">
                                         <option value="mp3" :disabled="!mp3Available" x-text="mp3Available ? 'MP3' : 'MP3 (needs libmp3lame)'">MP3</option>
                                         <option value="opus">Opus</option>
-                                        <option value="pcm">PCM (uncompressed)</option>
+                                        <option value="pcm">PCM</option>
                                     </select>
                                 </div>
                                 <div class="group" x-show="streamForm.codec !== 'pcm'">
                                     <label for="stream-bitrate">Bitrate</label>
                                     <select id="stream-bitrate" x-model.number="streamForm.bitrate" @change="markStreamFormDirty()">
-                                        <option value="0" x-text="'Default (' + CODEC_DEFAULT_BITRATE[streamForm.codec] + ' kbit/s)'"></option>
+                                        <option value="0" x-text="CODEC_DEFAULT_BITRATE[streamForm.codec] + ' kbit/s (default)'"></option>
                                         <template x-for="br in (CODEC_BITRATES[streamForm.codec] || [])" :key="br">
-                                            <option :value="br" x-text="br + ' kbit/s'"></option>
+                                            <option :value="br" :selected="br === streamForm.bitrate" x-text="br + ' kbit/s'"></option>
                                         </template>
                                     </select>
                                 </div>
@@ -1052,35 +1108,9 @@
                         </div>
                     </div>
 
-                    <!-- Stream Status Section - Only in edit mode (yellow/warning) -->
-                    <div class="section" data-variant="warning" x-show="isEditMode" x-cloak>
-                        <div class="section-header">
-                            <span class="icon-container" x-html="icons.power"></span>
-                            <h3>Stream Status</h3>
-                        </div>
-                        <p class="section-desc">Disabling stops the stream to this server. Changes apply on save.</p>
-                        <div class="segmented" role="group" aria-label="Stream status">
-                            <button type="button" class="segmented-btn"
-                                    :aria-pressed="!streamForm.enabled"
-                                    @click="streamForm.enabled = false; markStreamFormDirty()">
-                                Disabled
-                            </button>
-                            <button type="button" class="segmented-btn"
-                                    :aria-pressed="streamForm.enabled"
-                                    @click="streamForm.enabled = true; markStreamFormDirty()">
-                                Enabled
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Danger Zone Section - Only in edit mode -->
-                    <div class="section" data-variant="danger" x-show="isEditMode" x-cloak>
-                        <div class="section-header">
-                            <span class="icon-container" x-html="icons.warning"></span>
-                            <h3>Danger Zone</h3>
-                        </div>
-                        <p class="section-desc">Permanently delete this stream configuration.</p>
-                        <button class="btn" data-variant="danger" data-block type="button" tabindex="0"
+                    <!-- Delete - Only in edit mode -->
+                    <div class="form-end" x-show="isEditMode" x-cloak>
+                        <button class="btn" data-variant="danger" type="button" tabindex="0"
                                 @click="deleteStream(streamForm.id)">
                             Delete Stream
                         </button>
@@ -1101,28 +1131,48 @@
 
             <div class="panels">
                 <div class="panel">
+                    <!-- Status Section - Only in edit mode -->
+                    <div class="section" x-show="isRecorderEditMode" x-cloak>
+                        <div class="section-header">
+                            <span class="icon-container" x-html="icons.power"></span>
+                            <h3>Recorder Status</h3>
+                        </div>
+                        <p class="section-desc">Control the recorder state. Changes apply on save.</p>
+                        <div class="segmented" role="group" aria-label="Recorder status">
+                            <button type="button" class="segmented-btn"
+                                    :aria-pressed="!recorderForm.enabled"
+                                    @click="recorderForm.enabled = false; markRecorderFormDirty()">
+                                Disabled
+                            </button>
+                            <button type="button" class="segmented-btn"
+                                    :aria-pressed="recorderForm.enabled"
+                                    @click="recorderForm.enabled = true; markRecorderFormDirty()">
+                                Enabled
+                            </button>
+                        </div>
+                    </div>
+
                     <!-- Recorder Info Section -->
                     <div class="section">
                         <div class="section-header">
                             <span class="icon-container" x-html="icons.microphone"></span>
                             <h3>Recorder Info</h3>
                         </div>
-                        <p class="section-desc">Configure the recorder name and behavior.</p>
                         <div class="form">
                             <div class="row">
                                 <div class="group" data-wide>
                                     <label for="recorder-name">Name</label>
                                     <input id="recorder-name" type="text" placeholder="Main Archive"
                                            x-model="recorderForm.name" @input="markRecorderFormDirty()">
+                                    <span class="input-hint" x-show="isRecorderEditMode && recorderForm.recording_mode === 'ondemand'">ID for the API: <code x-text="recorderForm.id"></code></span>
                                 </div>
                                 <div class="group" data-wide>
                                     <label for="recorder-recording-mode">Recording Mode</label>
                                     <select id="recorder-recording-mode" x-model="recorderForm.recording_mode" @change="markRecorderFormDirty()" aria-describedby="recorder-recording-mode-hint">
-                                        <option value="hourly">Hourly (auto-starts with encoder)</option>
-                                        <option value="ondemand">On-Demand (API-controlled)</option>
+                                        <option value="hourly">Hourly</option>
+                                        <option value="ondemand">On-Demand</option>
                                     </select>
-                                    <span id="recorder-recording-mode-hint" class="input-hint" x-show="recorderForm.recording_mode === 'hourly'">Rotates at each hour boundary, starts automatically with encoder.</span>
-                                    <span class="input-hint" x-show="recorderForm.recording_mode === 'ondemand'" aria-hidden="true">Start/stop via API calls. Stops at max duration (configured in settings).</span>
+                                    <span id="recorder-recording-mode-hint" class="input-hint" x-text="recorderForm.recording_mode === 'hourly' ? 'Starts with the encoder, a new file every hour.' : 'Start and stop it on the dashboard or through the API. The time limit is under Settings, Recording.'"></span>
                                 </div>
                             </div>
                             <div class="row">
@@ -1131,22 +1181,32 @@
                                     <select id="recorder-codec" x-model="recorderForm.codec" @change="recorderForm.bitrate = 0; markRecorderFormDirty()">
                                         <option value="mp3" :disabled="!mp3Available" x-text="mp3Available ? 'MP3' : 'MP3 (needs libmp3lame)'">MP3</option>
                                         <option value="opus">Opus</option>
-                                        <option value="pcm">PCM (uncompressed)</option>
+                                        <option value="pcm">PCM</option>
                                     </select>
                                 </div>
                                 <div class="group" x-show="recorderForm.codec !== 'pcm'">
                                     <label for="recorder-bitrate">Bitrate</label>
                                     <select id="recorder-bitrate" x-model.number="recorderForm.bitrate" @change="markRecorderFormDirty()">
-                                        <option value="0" x-text="'Default (' + CODEC_DEFAULT_BITRATE[recorderForm.codec] + ' kbit/s)'"></option>
+                                        <option value="0" x-text="CODEC_DEFAULT_BITRATE[recorderForm.codec] + ' kbit/s (default)'"></option>
                                         <template x-for="br in (CODEC_BITRATES[recorderForm.codec] || [])" :key="br">
-                                            <option :value="br" x-text="br + ' kbit/s'"></option>
+                                            <option :value="br" :selected="br === recorderForm.bitrate" x-text="br + ' kbit/s'"></option>
                                         </template>
                                     </select>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- Storage Section -->
+                    <div class="section">
+                        <div class="section-header">
+                            <span class="icon-container" x-html="icons.folder"></span>
+                            <h3>Storage</h3>
+                        </div>
+                        <div class="form">
                             <div class="row">
                                 <div class="group" data-wide>
-                                    <label for="recorder-storage">Storage</label>
+                                    <label for="recorder-storage">Save to</label>
                                     <select id="recorder-storage" x-model="recorderForm.storage_mode" @change="markRecorderFormDirty()">
                                         <option value="local">Local only</option>
                                         <option value="s3">S3 only</option>
@@ -1174,7 +1234,6 @@
                             <span class="icon-container" x-html="icons.folder"></span>
                             <h3>Local Storage</h3>
                         </div>
-                        <p class="section-desc">Configure local directory for recordings.</p>
                         <div class="form">
                             <div class="group">
                                 <label for="recorder-local-path">Local Path</label>
@@ -1193,7 +1252,6 @@
                             <span class="icon-container" x-html="icons.cloud"></span>
                             <h3>S3 Storage</h3>
                         </div>
-                        <p class="section-desc">Configure S3-compatible storage for recordings.</p>
                         <div class="form">
                             <div class="row">
                                 <div class="group" data-wide>
@@ -1240,57 +1298,9 @@
                                 x-text="testStates.recorderS3.text">Test Connection</button>
                     </div>
 
-                    <!-- Status Section - Only in edit mode -->
-                    <div class="section" data-variant="warning" x-show="isRecorderEditMode" x-cloak>
-                        <div class="section-header">
-                            <span class="icon-container" x-html="icons.power"></span>
-                            <h3>Recorder Status</h3>
-                        </div>
-                        <p class="section-desc">Control the recorder state. Changes apply on save.</p>
-                        <div class="segmented" role="group" aria-label="Recorder status">
-                            <button type="button" class="segmented-btn"
-                                    :aria-pressed="!recorderForm.enabled"
-                                    @click="recorderForm.enabled = false; markRecorderFormDirty()">
-                                Disabled
-                            </button>
-                            <button type="button" class="segmented-btn"
-                                    :aria-pressed="recorderForm.enabled"
-                                    @click="recorderForm.enabled = true; markRecorderFormDirty()">
-                                Enabled
-                            </button>
-                        </div>
-
-                        <!-- Recording Controls - Only when on-demand mode -->
-                        <template x-if="recorderForm.recording_mode === 'ondemand'">
-                            <div class="form" data-spaced>
-                                <div class="group">
-                                    <label>Recording Control</label>
-                                    <template x-if="['running', 'starting'].includes(recorderStatuses[recorderForm.id]?.state)">
-                                        <button class="btn" data-variant="danger" type="button" tabindex="0"
-                                                @click="recorderAction(recorderForm.id, 'stop')">
-                                            Stop Recording
-                                        </button>
-                                    </template>
-                                    <template x-if="!['running', 'starting'].includes(recorderStatuses[recorderForm.id]?.state)">
-                                        <button class="btn" data-variant="primary" type="button" tabindex="0"
-                                                @click="recorderAction(recorderForm.id, 'start')"
-                                                :disabled="!recorderForm.enabled || !recordingAvailable">
-                                            Start Recording
-                                        </button>
-                                    </template>
-                                </div>
-                            </div>
-                        </template>
-                    </div>
-
-                    <!-- Danger Zone Section - Only in edit mode -->
-                    <div class="section" data-variant="danger" x-show="isRecorderEditMode" x-cloak>
-                        <div class="section-header">
-                            <span class="icon-container" x-html="icons.warning"></span>
-                            <h3>Danger Zone</h3>
-                        </div>
-                        <p class="section-desc">Permanently delete this recorder configuration.</p>
-                        <button class="btn" data-variant="danger" data-block type="button" tabindex="0"
+                    <!-- Delete - Only in edit mode -->
+                    <div class="form-end" x-show="isRecorderEditMode" x-cloak>
+                        <button class="btn" data-variant="danger" type="button" tabindex="0"
                                 @click="deleteRecorder(recorderForm.id)">
                             Delete Recorder
                         </button>

@@ -2,14 +2,20 @@ import { expect, test } from 'bun:test';
 
 import { loadApp } from './appHarness.js';
 
-test('the status bar names each problem once, next to the label', () => {
+test('the status bar links each problem once to the block it is about', () => {
     const { app } = loadApp();
-    const streams = { severity: 'critical', message: '1 of 2 streams down' };
-    const imbalance = { severity: 'warning', message: 'Channel imbalance' };
+    const imbalance = { name: 'channel_imbalance', severity: 'warning', message: 'Channel imbalance' };
+    const targets = () => app.statusIssues().map(issue => `${issue.message}: ${issue.target}`);
 
-    expect(app.statusDetails()).toBe('');
-    app.ready = { label: 'Off air', components: [{ severity: 'ok', message: '' }, streams, imbalance] };
-    expect(app.statusDetails()).toBe('1 of 2 streams down, Channel imbalance');
-    app.ready = { label: 'Channel imbalance', components: [imbalance] };
-    expect(app.statusDetails()).toBe('');
+    expect(targets()).toEqual([]);
+    app.ready = { label: 'Off air', components: [
+        { name: 'process', severity: 'ok', message: '' },
+        imbalance,
+        { name: 'streams', severity: 'critical', message: 'All streams down' },
+        { name: 'recording_storage', severity: 'warning', message: 'Storage low' },
+        { name: 'uploads', severity: 'warning', message: 'Uploads overdue' },
+    ] };
+    expect(targets()).toEqual(['Channel imbalance: audio-source', 'All streams down: streams', 'Storage low: recorders', 'Uploads overdue: events']);
+    app.ready.label = 'Channel imbalance';
+    expect(app.statusIssues().map(issue => issue.isLabel)).toEqual([true, false, false, false]);
 });
