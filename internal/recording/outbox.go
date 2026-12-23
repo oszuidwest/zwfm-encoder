@@ -258,14 +258,16 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	case !info.Mode().IsRegular():
 		o.persistRecovered(t, ticketFailed, "recording is not a regular file")
 		return true
-	case info.Size() == 0 && t.SyncedBytes == 0 && t.State == ticketRecording:
+	case info.Size() == 0 && t.State == ticketLost:
+		return true // Already reported, with its own reason.
+	case info.Size() == 0 && t.SyncedBytes == 0:
 		if err := o.discard(t); err != nil {
 			slog.Warn("cannot discard empty interrupted recording", "path", t.Path, "error", err)
 			return true
 		}
 		return false
 	case info.Size() == 0:
-		o.persistRecovered(t, ticketLost, cmp.Or(t.LastError, "synced audio is gone after a crash"))
+		o.persistRecovered(t, ticketLost, "synced audio is gone after a crash")
 		return true
 	}
 	if err := syncFile(t.Path); err != nil {
