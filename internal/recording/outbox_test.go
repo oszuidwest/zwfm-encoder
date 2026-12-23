@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -184,14 +185,10 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 				}
 			}
 			tk := ticket{Path: path, Dest: tt.dest, SyncedBytes: tt.synced, Discarded: tt.discarded}
-			if err := ob.newTicket(&tk); err != nil {
+			err := ob.newTicket(&tk)
+			tk.State, tk.LastError = cmp.Or(tt.state, ticketRecording), "first reason"
+			if err := errors.Join(err, ob.update(&tk)); err != nil {
 				t.Fatal(err)
-			}
-			if tt.state != "" {
-				tk.State, tk.LastError = tt.state, "first reason"
-				if err := ob.update(&tk); err != nil {
-					t.Fatal(err)
-				}
 			}
 
 			interrupted := 0
@@ -201,7 +198,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 			}
 			waitRecovered(reloaded)
 			assertTicketState(t, reloaded, path, tt.want)
-			if kept, _ := ticketFor(reloaded, path); tt.want == tt.state && kept.LastError != tk.LastError {
+			if kept, _ := ticketFor(reloaded, path); kept.State == tk.State && kept.LastError != tk.LastError {
 				t.Fatalf("reason after a restart = %q, want %q", kept.LastError, tk.LastError)
 			}
 			// /ready tells lost recordings from failed ones.
