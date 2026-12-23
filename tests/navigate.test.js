@@ -133,14 +133,14 @@ test.each(['Stream', 'Recorder'])('a finished deletion closes only the form of t
 });
 
 test('saving settings keeps what someone else saved since they were opened', async () => {
-    const config = { audio_input: 'a', zabbix_host: 'old', zabbix_port: 10051 };
+    const config = { audio_input: 'a', zabbix_host: 'old', zabbix_port: 10051, graph_tenant_id: 'old', graph_client_id: 'old' };
     const bodies = [];
-    let online = true;
+    let answer = () => Response.json(config);
     const { app } = loadApp({
         console: { error() {} },
         document: { querySelector: () => ({ content: 'token' }) },
         fetch: async (_url, init) => {
-            if (!init?.body) return Response.json(config, { status: online ? 200 : 500 });
+            if (!init?.body) return answer();
             bodies.push(JSON.parse(init.body));
             return Response.json({ error: 'failed' }, { status: 500 });
         },
@@ -149,12 +149,22 @@ test('saving settings keeps what someone else saved since they were opened', asy
     await app.navigate('settings');
     app.settingsForm.audioInput = 'b';
     app.settingsForm.zabbix.port = 10052;
-    for (const host of ['new', 'newer']) { // A failed save can be tried again.
-        config.zabbix_host = host;
+    // A failed save can be tried again. A typed secret goes with the application it was typed for.
+    for (const [saved, typed, tenant, client] of [
+        ['new', {}, 'new', 'new'],
+        ['newer', { clientSecret: 'typed' }, 'old', 'old'],
+        ['newest', { clientId: 'mine' }, 'old', 'mine'],
+    ]) {
+        config.zabbix_host = config.graph_tenant_id = config.graph_client_id = saved;
+        Object.assign(app.settingsForm.graph, typed);
         await app.saveSettings();
-        expect(bodies.pop()).toMatchObject({ audio_input: 'b', zabbix_host: host, zabbix_port: 10052 });
+        expect(bodies.pop()).toMatchObject({
+            audio_input: 'b', zabbix_host: saved, zabbix_port: 10052,
+            graph_tenant_id: tenant, graph_client_id: client, graph_client_secret: app.settingsForm.graph.clientSecret,
+        });
     }
-    online = false;
-    await app.saveSettings();
-    expect([bodies.length, app.saving, app.view]).toEqual([0, false, 'settings']);
+    for (answer of [() => Response.json({}, { status: 500 }), () => new Response('{"audio_in')]) {
+        await app.saveSettings();
+        expect([bodies.length, app.saving, app.view]).toEqual([0, false, 'settings']);
+    }
 });

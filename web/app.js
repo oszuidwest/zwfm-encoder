@@ -521,6 +521,7 @@ document.addEventListener('alpine:init', () => {
             const request = ++this.configRequests;
             try {
                 const data = await requestJSON(API.CONFIG);
+                if (!data) throw new Error('The answer was cut off');
                 // Loads can finish out of order; an older answer never replaces a newer one.
                 if (request < this.configApplied) return true;
                 this.configApplied = request;
@@ -897,6 +898,10 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
             const form = mergeEdits(this.settingsForm, this.settingsOpened, settingsFromConfig(this.config));
+            if (form.graph.clientSecret) { // A new secret only works with the application it was typed for.
+                const { tenantId, clientId } = this.settingsForm.graph;
+                Object.assign(form.graph, { tenantId, clientId });
+            }
 
             const payload = {
                 audio_input: form.audioInput,
