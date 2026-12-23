@@ -29,13 +29,26 @@ test('the sidebar asks before it drops edits, and never reloads the open view', 
     expect(loads).toBe(1);
 });
 
-test('settings that finish loading late leave a newly opened form alone', async () => {
+test('settings that finish loading late leave a later choice alone', async () => {
     const { app } = loadApp();
-    app.loadConfig = async () => {};
+    const loads = [];
+    app.loadConfig = () => new Promise((resolve) => loads.push(resolve));
 
-    const opening = app.navigate('settings');
+    const first = app.navigate('settings');
+    app.navigate('dashboard');
+    loads[0]();
+    await first;
+    expect(app.view).toBe('dashboard');
+
+    const second = app.navigate('settings');
+    const third = app.navigate('settings');
+    loads[1]();
+    await second;
+    expect(app.view).toBe('dashboard');
+
     app.showStreamForm();
-    await opening;
+    loads[2]();
+    await third;
     expect(app.view).toBe('stream-form');
 });
 

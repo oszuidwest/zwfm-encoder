@@ -305,6 +305,7 @@ const normalizeEventGroups = (groups = {}) => ({
 document.addEventListener('alpine:init', () => {
     Alpine.data('encoderApp', () => ({
         view: 'dashboard',
+        dashboardLoad: null, // The configuration load of the last return to the dashboard
         settingsTab: 'audio',
 
         cardsOpen: readStorageObject(STORAGE_KEYS.SETTINGS_CARDS, {
@@ -878,6 +879,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         navigate(view) {
+            this.dashboardLoad = null; // A later choice wins from settings that are still loading.
             if (view === this.view || !this.confirmDiscard()) return;
             if (view === 'settings') return this.showSettings();
             this.showDashboard();
@@ -889,13 +891,14 @@ document.addEventListener('alpine:init', () => {
             this.settingsDirty = false;
             this.streamFormDirty = false;
             this.recorderFormDirty = false;
-            return this.loadConfig();
+            this.dashboardLoad = this.loadConfig();
         },
 
         async showSettings() {
-            await this.showDashboard();
-            // Keep any form opened while the dashboard was refreshing.
-            if (this.view !== 'dashboard') return;
+            this.showDashboard();
+            const load = this.dashboardLoad;
+            await load;
+            if (this.view !== 'dashboard' || this.dashboardLoad !== load) return;
 
             // Create form copy from config (convert ms to seconds for UI)
             this.settingsForm = {
