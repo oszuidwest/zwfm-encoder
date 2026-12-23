@@ -1149,5 +1149,7 @@ func (m *Manager) recordListenerEncoderFailure(
 
 func (m *Manager) stopListenerAfterRetryEnd(streamID string, stream *Stream, reason string) {
 	slog.Info("listener encoder monitoring stopped", "stream_id", streamID, "reason", reason)
+	// Keep the entry visible to Stop until the listener has released its port.
+	stream.fanout.Shutdown()
 	m.removeIfOwned(streamID, stream)
 }

@@ -266,3 +266,24 @@ func TestStopAndStartBeforeRetryLeaveNewEntryAlone(t *testing.T) {
 		t.Fatalf("new entry status = %+v (present %v), want no retries and no error", got, ok)
 	}
 }
+
+func TestRemovedListenerClosesBeforeStoppedEvent(t *testing.T) {
+	stream := validStream()
+	stream.Mode, stream.Host, stream.Port = types.StreamModeListener, "127.0.0.1", testnet.FreeUDPPort(t)
+	m, _ := startStreamWith(t, fakeStart(exitsAtOnce), stream)
+	entry := m.current(stream.ID)
+	t.Cleanup(entry.fanout.Shutdown)
+	stopped := false
+	m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
+		if event == "stream_stopped" {
+			stopped = true
+			// DELETE can reach Stop while the monitor is logging this event.
+			m.Stop(stream.ID)
+			assertUDPPortAvailable(t, stream.Port)
+		}
+	})
+	m.MonitorAndRetry(stream.ID, entry, staticStreamContext{}, t.Context().Done())
+	if !stopped || m.current(stream.ID) != nil {
+		t.Fatal("listener removal did not finish")
+	}
+}
