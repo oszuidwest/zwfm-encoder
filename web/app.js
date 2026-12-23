@@ -219,6 +219,11 @@ const DEFAULT_RECORDER = {
 const storageNeedsLocal = (mode) => mode === 'local' || mode === 'both';
 const storageNeedsS3 = (mode) => mode === 's3' || mode === 'both';
 const streamMode = (stream) => stream?.mode || 'caller';
+// A value edited since the form opened wins; one left alone takes what is saved now.
+const mergeEdits = (form, opened, saved) => Object.fromEntries(Object.entries(saved).map(([key, value]) => {
+    if (typeof value === 'object') return [key, mergeEdits(form[key], opened[key], value)];
+    return [key, form[key] === opened[key] ? value : form[key]];
+}));
 const isWildcardHost = (host) => ['', '0.0.0.0', '::', '[::]'].includes(host || '');
 const recorderHasS3Secret = (form) => Boolean(
     form.s3_secret_access_key || (form.has_s3_secret && !form.clear_s3_secret)
@@ -459,6 +464,7 @@ document.addEventListener('alpine:init', () => {
             },
             recordingApiKey: ''
         },
+        settingsOpened: {},
         settingsDirty: false,
         saving: false,
 
@@ -902,8 +908,14 @@ document.addEventListener('alpine:init', () => {
             if (this.view !== 'dashboard' || this.dashboardLoad !== load) return;
             if (this.configApplied < request) return; // The load failed; a save would write old values back.
 
-            // Create form copy from config (convert ms to seconds for UI)
-            this.settingsForm = {
+            this.settingsForm = this.settingsFromConfig();
+            this.settingsOpened = this.settingsFromConfig();
+            this.view = 'settings';
+        },
+
+        // The saved settings as the form shows them, with seconds for milliseconds.
+        settingsFromConfig() {
+            return {
                 audioInput: this.config.audio_input || '',
                 silenceThreshold: this.config.silence_threshold ?? -40,
                 silenceDuration: msToSeconds(this.config.silence_duration_ms ?? 15000),
@@ -957,7 +969,6 @@ document.addEventListener('alpine:init', () => {
                 recordingApiKey: '', // Only populated after regenerate so hidden keys are not copyable.
                 recordingMaxDurationMinutes: this.config.recording_max_duration_minutes ?? 240
             };
-            this.view = 'settings';
         },
 
         markSettingsDirty() {
@@ -987,10 +998,17 @@ document.addEventListener('alpine:init', () => {
          * Sends single atomic POST to /api/settings.
          */
         async saveSettings() {
-            const form = this.settingsForm;
-            if (!form) return;
-
             this.saving = true;
+
+            // The save sends every field, so it needs the ones someone else saved meanwhile.
+            const load = this.loadConfig();
+            const request = this.configRequests;
+            await load;
+            if (this.configApplied < request) { // The load failed and said so.
+                this.saving = false;
+                return;
+            }
+            const form = mergeEdits(this.settingsForm, this.settingsOpened, this.settingsFromConfig());
 
             const payload = {
                 audio_input: form.audioInput,
@@ -1029,7 +1047,7 @@ document.addEventListener('alpine:init', () => {
                 this.showDashboard();
                 this.showToast('Settings saved', 'success');
             } catch (err) {
-                this.showRequestError(err, 'Failed to save settings', form);
+                this.showRequestError(err, 'Failed to save settings', this.settingsForm);
             } finally {
                 this.saving = false;
             }
@@ -1461,6 +1479,11 @@ document.addEventListener('alpine:init', () => {
             return `${recorder.recording_mode === 'hourly' ? 'Hourly' : 'On-Demand'} to ${storage[recorder.storage_mode]}`;
         },
 
+        recorderActions(recorder) {
+            if (recorder.recording_mode !== 'ondemand' || !recorder.enabled) return [];
+            return [['running', 'starting'].includes(this.recorderStatuses[recorder.id]?.state) ? 'stop' : 'start'];
+        },
+
         async testRecorderS3() {
             this.startTestState('recorderS3');
 
@@ -1528,7 +1551,6 @@ document.addEventListener('alpine:init', () => {
             return {
                 stateClass,
                 statusText,
-                active: ['running', 'starting'].includes(status.state),
                 showError,
                 lastError: status.error || ''
             };
