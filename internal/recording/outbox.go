@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -218,7 +219,7 @@ func parseTicketName(name string) (id string, seq uint64, ok bool) {
 // recover applies crash recovery to a loaded ticket and reports whether it is
 // kept. Lost tickets are checked again in case unavailable storage returned.
 func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
-	if t.State != ticketRecording && t.State != ticketReady && t.State != ticketLost {
+	if !slices.Contains([]ticketState{ticketRecording, ticketReady, ticketLost}, t.State) {
 		return true
 	}
 	if _, err := os.Lstat(t.Path + failedMarkerSuffix); err == nil {
@@ -229,12 +230,11 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	if t.State == ticketReady {
 		return true // The uploader verifies a missing file against S3.
 	}
-	if t.Discarded {
-		return !o.dropRecovered(t) // Never an upload: a file still there may be a replacement.
-	}
 	// An interrupted or previously lost recording.
 	info, err := os.Lstat(t.Path)
 	switch {
+	case t.Discarded && (err != nil || info.Size() > 0):
+		return !o.dropRecovered(t) // Never an upload: a file with content may be a replacement.
 	case errors.Is(err, os.ErrNotExist) && t.Dest != "":
 		t.ReadyAt = time.Now()
 		o.persistRecovered(t, ticketReady, err.Error())
@@ -246,7 +246,7 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	case !info.Mode().IsRegular():
 		o.persistRecovered(t, ticketFailed, "recording is not a regular file")
 		return true
-	case info.Size() == 0 && t.SyncedBytes == 0 && t.State == ticketRecording:
+	case info.Size() == 0 && (t.Discarded || t.SyncedBytes == 0 && t.State == ticketRecording):
 		if err := o.discard(t); err != nil {
 			slog.Warn("cannot discard empty interrupted recording", "path", t.Path, "error", err)
 			return true
