@@ -1265,7 +1265,7 @@
             margin-bottom: var(--space-6);
         }
 
-        .group label {
+        .group > label {
             display: block;
             font-size: var(--text-base);
             font-weight: 600;
