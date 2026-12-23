@@ -52,21 +52,21 @@ test('settings that finish loading late leave a later choice alone', async () =>
     expect(app.view).toBe('stream-form');
 });
 
-test('a finished deletion closes only the form of the deleted stream', async () => {
+test.each(['Stream', 'Recorder'])('a finished deletion closes only the form of the deleted item: %s', async (kind) => {
     const { app } = loadApp({
         document: { querySelector: () => ({ content: 'token' }) },
         confirm: () => true,
         fetch: async () => ({ ok: true, json: async () => null }),
     });
     Object.assign(app, { loadConfig() {}, showToast() {} });
-    app.config.streams = [{ id: 'a' }, { id: 'b' }];
+    app.config.streams = app.config.recorders = [{ id: 'a' }, { id: 'b' }];
 
-    app.showStreamForm('a');
-    const deleting = app.deleteStream('a');
-    app.showStreamForm('b');
+    app[`show${kind}Form`]('a');
+    const deleting = app[`delete${kind}`]('a');
+    app[`show${kind}Form`]('b');
     await deleting;
-    expect(app.view).toBe('stream-form');
+    expect(app.view).toBe(`${kind.toLowerCase()}-form`);
 
-    await app.deleteStream('b');
+    await app[`delete${kind}`]('b');
     expect(app.view).toBe('dashboard');
 });
