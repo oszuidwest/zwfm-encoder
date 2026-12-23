@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,4 +118,71 @@ func TestDirectoryBarrierIsRetried(t *testing.T) {
 			}
 		})
 	}
+}
+
+// I3: after a crash between removing an unused file and its ticket, the next
+// start drops the ticket instead of waiting for the file. The copied spool is
+// what the crash leaves.
+func TestCrashWhileDiscardingLeavesNoUpload(t *testing.T) {
+	reserve := func(t *testing.T, r *GenericRecorder) *recordingOutput {
+		output, err := r.reserveRecordingOutput(filepath.Join(t.TempDir(), "rec.mp3"), new(r.Config()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return output
+	}
+	for name, discard := range map[string]func(*testing.T, *GenericRecorder){
+		"unused reservation":    func(t *testing.T, r *GenericRecorder) { reserve(t, r).discard() },
+		"segment without audio": func(t *testing.T, r *GenericRecorder) { startCaptureTestRecorder(t, r); r.Stop() },
+		"empty file after a crash": func(t *testing.T, r *GenericRecorder) {
+			closeErr := reserve(t, r).file.Close()
+			if _, err := openRecovered(r.spoolDir, func(*ticket) {}); err != nil || closeErr != nil {
+				t.Fatal(err, closeErr)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, crashed := testS3Recorder(), t.TempDir()
+			cfg.RecordingMode = types.RecordingOnDemand
+			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+			original := removeEmptyRecording
+			t.Cleanup(func() { removeEmptyRecording = original })
+			removeEmptyRecording = func(path string) error {
+				return errors.Join(original(path), os.CopyFS(crashed, os.DirFS(r.spoolDir)))
+			}
+			discard(t, r)
+			removeEmptyRecording = original
+			left, _ := filepath.Glob(filepath.Join(crashed, "outbox", "*"+ticketSuffix))
+			if len(left) != 1 {
+				t.Fatalf("tickets at the crash = %v, want one", left)
+			}
+			// A state older versions know, so they keep the ticket too.
+			if data, err := os.ReadFile(left[0]); err != nil || !strings.Contains(string(data), `"state": "recording"`) {
+				t.Fatalf("ticket at the crash = %s, %v; want state recording", data, err)
+			}
+			restarted, err := openRecovered(crashed, func(*ticket) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if left := restarted.snapshot(); len(left) != 0 {
+				t.Fatalf("tickets after a restart = %+v, want none", left)
+			}
+		})
+	}
+}
+
+// A full spool cannot store that a file is discarded; the file goes anyway.
+func TestFullSpoolDoesNotKeepUnusedFile(t *testing.T) {
+	cfg, path := testS3Recorder(), filepath.Join(t.TempDir(), "rec.mp3")
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+	output, err := r.reserveRecordingOutput(path, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := fsync
+	t.Cleanup(func() { fsync = original })
+	fsync = func(*os.File) error { return errDiskFull }
+	output.discard()
+	assertTicketState(t, r.outbox, path, "")
+	assertNoRecording(t, path)
 }

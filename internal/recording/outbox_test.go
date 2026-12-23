@@ -151,17 +151,19 @@ func TestOutboxUpdateSkipsTakenGenerations(t *testing.T) {
 func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name   string
-		dest   string
-		synced int64
-		file   *string     // nil: no file
-		marker bool        // a .failed marker beside the file
-		state  ticketState // the state before the restart; default recording
-		want   ticketState
+		name      string
+		dest      string
+		discarded bool
+		synced    int64
+		file      *string     // nil: no file
+		marker    bool        // a .failed marker beside the file
+		state     ticketState // the state before the restart; default recording
+		want      ticketState
 	}{
 		{name: "audio, local only", file: ptr("partial hour"), want: ""},
 		{name: "empty, never synced", dest: "d", file: ptr(""), want: ""},
 		{name: "missing, never synced", dest: "d", want: ticketReady},
+		{name: "discarded, file not removed yet", dest: "d", discarded: true, file: ptr("silence"), want: ticketReady},
 		{name: "empty after a sync", dest: "d", synced: 10, file: ptr(""), want: ticketLost},
 		{name: "missing after a sync", dest: "d", synced: 10, want: ticketReady},
 		{name: "shorter than synced", dest: "d", synced: 100, file: ptr("partial"), want: ticketReady},
@@ -191,7 +193,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			tk := ticket{Path: path, Dest: tt.dest, SyncedBytes: tt.synced}
+			tk := ticket{Path: path, Dest: tt.dest, SyncedBytes: tt.synced, Discarded: tt.discarded}
 			if err := ob.newTicket(&tk); err != nil {
 				t.Fatal(err)
 			}

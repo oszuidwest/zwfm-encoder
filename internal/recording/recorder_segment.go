@@ -312,15 +312,6 @@ func (o *recordingOutput) release() (int64, error) {
 	return info.Size(), nil
 }
 
-// remove deletes a released output, then its ticket; one that is already gone
-// counts as removed. When the removal fails, the ticket keeps the file out of uploads.
-func (o *recordingOutput) remove() error {
-	if err := removeEmptyRecording(o.file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove empty recording: %w", err)
-	}
-	return o.outbox.remove(&o.ticket)
-}
-
 // discard is for unstarted reservations; never remove an unrelated replacement.
 func (o *recordingOutput) discard() {
 	if _, err := o.release(); err != nil {
@@ -332,7 +323,7 @@ func (o *recordingOutput) discard() {
 		slog.Warn("cannot discard recording reservation", "file", o.file.Name(), "error", err)
 		return
 	}
-	if err := o.remove(); err != nil {
+	if err := o.outbox.discard(&o.ticket); err != nil {
 		o.outbox.fail(&o.ticket, err)
 		slog.Warn("failed to discard recording reservation", "file", o.file.Name(), "error", err)
 	}
@@ -489,7 +480,7 @@ func (r *GenericRecorder) finishOutput(seg *segment, cause error) error {
 		empty = size == 0
 	}
 	if ownErr == nil && empty {
-		discardErr := seg.output.remove()
+		discardErr := seg.output.outbox.discard(&seg.output.ticket)
 		if discardErr == nil {
 			slog.Info("discarded recording without audio", "id", r.id, "file", filepath.Base(seg.file))
 			return err

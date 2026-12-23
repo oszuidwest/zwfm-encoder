@@ -59,6 +59,7 @@ type ticket struct {
 	Attempts          int         `json:"attempts,omitempty"`
 	NextAttempt       time.Time   `json:"next_attempt,omitzero"`
 	LastError         string      `json:"last_error,omitempty"`
+	Discarded         bool        `json:"discarded,omitempty"` // The encoder is removing the file: a missing one is not waited for.
 	recovering        bool        // Loaded and not checked by crash recovery yet: never delivered.
 }
 
@@ -231,6 +232,8 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	// An interrupted or previously lost recording.
 	info, err := os.Lstat(t.Path)
 	switch {
+	case errors.Is(err, os.ErrNotExist) && t.Discarded:
+		return !o.dropRecovered(t)
 	case errors.Is(err, os.ErrNotExist) && t.Dest != "":
 		t.ReadyAt = time.Now()
 		o.persistRecovered(t, ticketReady, err.Error())
@@ -243,11 +246,11 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 		o.persistRecovered(t, ticketFailed, "recording is not a regular file")
 		return true
 	case info.Size() == 0 && t.SyncedBytes == 0:
-		if err := os.Remove(t.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := o.discard(t); err != nil {
 			slog.Warn("cannot remove empty interrupted recording", "path", t.Path, "error", err)
 			return true
 		}
-		return !o.dropRecovered(t)
+		return false
 	case info.Size() == 0:
 		o.persistRecovered(t, ticketLost, "synced audio is gone after a crash")
 		return true
@@ -316,6 +319,20 @@ func (o *outbox) fail(t *ticket, cause error) {
 		}
 	}
 	o.publish(t)
+}
+
+// discard deletes a recording without audio, then its ticket; a file that is
+// already gone counts as removed. When the removal fails, the ticket keeps the
+// file out of uploads.
+func (o *outbox) discard(t *ticket) error {
+	t.Discarded = true
+	if err := o.write(t); err != nil { // A full spool must not keep the file.
+		slog.Warn("cannot mark discarded recording", "path", t.Path, "error", err)
+	}
+	if err := removeEmptyRecording(t.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove empty recording: %w", err)
+	}
+	return o.remove(t)
 }
 
 // remove deletes a ticket the caller owns, all its generations included.
