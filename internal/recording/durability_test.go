@@ -151,8 +151,9 @@ func TestInterruptedDiscardIsFinishedAfterRestart(t *testing.T) {
 	}
 }
 
-// I3: removing a ticket whose first write was not durable does not make it so.
-func TestRemovalDoesNotPersistAFailedFirstWrite(t *testing.T) {
+// I3: removing a ticket whose first write was not durable does not make it so,
+// and a retry syncs a removal that was not durable yet.
+func TestTicketRemovalSyncsOnlyTheRemoval(t *testing.T) {
 	ob := openRecovered(t, t.TempDir())
 	tk := ticket{Path: "rec.mp3"}
 	original := syncDir
@@ -161,14 +162,19 @@ func TestRemovalDoesNotPersistAFailedFirstWrite(t *testing.T) {
 	if err := ob.newTicket(&tk); !errors.Is(err, errDiskFull) {
 		t.Fatalf("new ticket = %v, want %v", err, errDiskFull)
 	}
+	if err := ob.remove(&tk); !errors.Is(err, errDiskFull) {
+		t.Fatalf("remove = %v, want %v", err, errDiskFull)
+	}
+	synced := false
 	syncDir = func(dir string) error {
+		synced = true
 		if stored, _ := filepath.Glob(filepath.Join(ob.dir, "*"+ticketSuffix)); len(stored) > 0 {
 			t.Error("the outbox was synced with the ticket still in it")
 		}
 		return original(dir)
 	}
-	if err := ob.remove(&tk); err != nil {
-		t.Fatal(err)
+	if err := ob.remove(&tk); err != nil || !synced {
+		t.Fatalf("retried remove = %v, synced %t; want a synced removal", err, synced)
 	}
 }
 

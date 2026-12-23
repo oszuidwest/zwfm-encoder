@@ -375,7 +375,7 @@ func (o *outbox) remove(t *ticket) error {
 			return err
 		}
 	}
-	if newestSeq > 1 { // A first generation replaced none; if its own sync failed, this would make it durable.
+	if newestSeq != 1 { // A first generation replaced none; if its own sync failed, this would make it durable.
 		if err := syncDir(o.dir); err != nil {
 			return err
 		}

@@ -296,7 +296,8 @@ outbox.
     retries; local-only tickets wait for another restart. Empty synced files become `lost`.
     To discard a file, the recorder renames it to `<ticket ID>.discarded` in the
     same directory, removes the ticket and then that file. If the renamed file is
-    there, recovery and the uploader finish the discard and leave the old path alone.
+    there, recovery and the uploader finish the discard and leave the old path
+    alone, unless the ticket failed or has a `.failed` marker.
   - A missing `ready` file is delivered only if HEAD confirms its ticket ID;
     otherwise it retries with backoff and overdue alerting.
   - `delivered` with the local file gone → only the ticket is removed; S3
