@@ -506,8 +506,10 @@
     .icon-btn[data-variant="edit"] {
         min-width: var(--touch-target);
         min-height: var(--touch-target);
-        padding: 0.25rem;
-        background: none;
+        /* The hover colour stays inside the touch target, clear of the status below it. */
+        padding: var(--space-2);
+        border-radius: calc(var(--radius-md) + var(--space-2));
+        background: none content-box;
         color: var(--text-secondary);
     }
 
@@ -516,7 +518,7 @@
     }
 
     .icon-btn[data-variant="edit"]:hover {
-        background: var(--brand-tint);
+        background-color: var(--brand-tint);
         color: var(--brand);
     }
 
