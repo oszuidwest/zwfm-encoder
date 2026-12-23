@@ -43,7 +43,6 @@
         /* Neutral scale */
         --neutral-50: #f8fafc;
         --neutral-100: #f1f5f9;
-        --neutral-200: #e2e8f0;
         --neutral-300: #cbd5e1;
         --neutral-400: #94a3b8;
         --neutral-500: #64748b;
@@ -51,7 +50,6 @@
         --neutral-700: #334155;
         --neutral-800: #1e293b;
         --neutral-900: #0f172a;
-        --neutral-950: #020617;
 
         /* Surfaces */
         --surface-page: #f4f6f8;
@@ -210,22 +208,6 @@
         outline: none;
         border-color: var(--brand);
         box-shadow: 0 0 0 3px var(--focus-ring), 0 1px 0 rgb(15 23 42 / 3%);
-    }
-
-    input.field-error, select.field-error {
-        border-color: var(--danger);
-        box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent);
-    }
-
-    input.field-error:focus, select.field-error:focus {
-        border-color: var(--danger);
-    }
-
-    .error-text {
-        display: block;
-        color: var(--danger);
-        font-size: 0.75rem;
-        margin-top: var(--space-1);
     }
 
     input::placeholder {
