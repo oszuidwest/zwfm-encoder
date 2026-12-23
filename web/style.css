@@ -1342,7 +1342,7 @@
     }
 
 
-    /* Footer links and version/legal affordances. */
+    /* Footer of the login page: links, version and copyright. */
     @scope (.footer) {
         :scope {
             padding: 1.5rem 0 1rem;
@@ -2432,7 +2432,7 @@
         .container:has(> .app-header) {
             max-width: calc(var(--sidebar-width) + 76rem);
             margin: 0;
-            padding: 1.5rem 2rem 0 calc(var(--sidebar-width) + 2rem);
+            padding: 1.5rem 2rem 1.5rem calc(var(--sidebar-width) + 2rem);
         }
 
         .alert-banner {
@@ -2492,10 +2492,9 @@
             color: var(--brand);
         }
 
-        /* One left edge for every view, so nothing jumps between them. The footer is centred below each of them. */
+        /* One left edge for every view, so nothing jumps between them. */
         .settings,
-        #events-view,
-        .app-header:not([data-view="dashboard"]) ~ .footer {
+        #events-view {
             max-width: 46rem;
         }
     }

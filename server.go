@@ -38,7 +38,6 @@ type loginData struct {
 
 type indexData struct {
 	CSRFToken   string
-	Version     string
 	Year        int
 	StationName string
 	PrimaryCSS  template.CSS
@@ -488,7 +487,6 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		if err := indexTmpl.Execute(w, indexData{
 			CSRFToken:   s.sessions.CSRFToken(r),
-			Version:     Version,
 			Year:        time.Now().Year(),
 			StationName: cfg.StationName,
 			//nolint:gosec // CSS from validated hex colors
