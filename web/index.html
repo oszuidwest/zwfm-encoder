@@ -71,40 +71,41 @@
         </template>
     </div>
 
-    <main id="main-content" class="container" tabindex="-1">
+    <div class="container">
         <noscript>
             <p class="noscript-message">This application requires JavaScript to function.</p>
         </noscript>
 
+        <header class="app-header" :data-view="view" :inert="saving" x-cloak>
+            <div class="brand">
+                <span class="logo" x-html="icons.appLogo"></span>
+                <h1 class="title">{{.StationName}}</h1>
+            </div>
+            <div class="actions">
+                <button class="icon-btn home" type="button" :aria-current="view !== 'settings' ? 'page' : null" @click="navigate('dashboard')">
+                    <span class="icon-container" x-html="icons.home"></span>
+                    <span class="label">Dashboard</span>
+                </button>
+                <button class="icon-btn" type="button" tabindex="0" title="Settings" aria-label="Settings" :aria-current="view === 'settings' ? 'page' : null" @click="navigate('settings')">
+                    <span class="icon-container" x-html="icons.settings"></span>
+                    <span class="label">Settings</span>
+                </button>
+                <button class="icon-btn" type="button" title="Sign out" aria-label="Sign out" @click="signOut()">
+                    <span class="icon-container" x-html="icons.logout"></span>
+                    <span class="label">Sign out</span>
+                </button>
+            </div>
+        </header>
+
+        <main id="main-content" tabindex="-1">
         <!-- Dashboard -->
         <div id="dashboard-view" x-show="view === 'dashboard'" x-cloak>
-            <header class="app-header">
-                <div class="brand">
-                    <span class="logo" x-html="icons.appLogo"></span>
-                    <div class="name">
-                        <h1 class="title">{{.StationName}}</h1>
-                        <span class="status-pill" role="status" x-show="ready" :data-level="ready?.level">
-                            <span x-effect="setText($el, ready?.label ?? '')"></span>
-                            <span class="visually-hidden" x-effect="setText($el, (ready?.components ?? []).filter(c => c.severity !== 'ok').map(c => `${c.severity}: ${c.message}.`).join(' '))"></span>
-                        </span>
-                    </div>
-                </div>
-                <div class="actions">
-                    <button class="icon-btn" type="button" tabindex="0" title="Settings" aria-label="Settings" @click="showSettings()">
-                        <span class="icon-container" x-html="icons.settings"></span>
-                    </button>
-                    <button class="icon-btn" type="button" title="Sign out" aria-label="Sign out" @click="signOut()">
-                        <span class="icon-container" x-html="icons.logout"></span>
-                    </button>
-                </div>
-            </header>
-
-            <template x-for="c in (ready?.components ?? []).filter(c => c.severity !== 'ok')" :key="c.name">
-                <div class="alert" :data-variant="c.severity === 'critical' ? 'danger' : c.severity">
-                    <span class="icon-container" x-html="icons.warning"></span>
-                    <div><span x-text="c.message"></span></div>
-                </div>
-            </template>
+            <div class="station-status" role="status" x-show="ready" :data-level="ready?.level">
+                <span class="icon-container" aria-hidden="true" x-show="ready?.level !== 'pending'" x-html="ready?.level === 'ok' ? icons.check : icons.warning"></span>
+                <strong x-effect="setText($el, ready?.label ?? '')"></strong>
+                <span aria-hidden="true" x-effect="setText($el, statusDetails())"></span>
+                <span class="visually-hidden" x-effect="setText($el, (ready?.components ?? []).filter(c => c.severity !== 'ok').map(c => `${c.severity}: ${c.message}.`).join(' '))"></span>
+            </div>
 
             <div class="banner" x-show="version.update_available && version.latest" x-cloak>
             <span class="icon-container" x-html="icons.refresh"></span>
@@ -112,7 +113,7 @@
             <a rel="noopener" href="https://github.com/oszuidwest/zwfm-encoder/releases" title="View release on GitHub" target="_blank">View release</a>
         </div>
 
-        <section class="card">
+        <section class="card audio-source">
             <div class="header" data-theme="brand">
                 <h2>Audio Source</h2>
                 <span class="badge">Input</span>
@@ -290,7 +291,7 @@
         <!-- Settings -->
         <div id="settings-view" class="settings" :inert="saving" x-show="view === 'settings'" x-cloak>
             <header class="nav">
-                <button class="nav-btn" type="button" tabindex="0" @click="cancelSettings()" :disabled="saving">Cancel</button>
+                <button class="nav-btn" type="button" tabindex="0" @click="showDashboard()" :disabled="saving">Cancel</button>
                 <h2>Settings</h2>
                 <button class="nav-btn" data-variant="save" type="button" tabindex="0" @click="saveSettings()" :disabled="!settingsDirty || saving" x-text="saving ? 'Saving...' : 'Save'">Save</button>
             </header>
@@ -307,8 +308,8 @@
 
             <div class="panels">
                 <!-- Audio Panel: Incident Detection / Metering / Audio Dumps / Recording API -->
-                <div class="panel" role="tabpanel" id="panel-audio" aria-labelledby="tab-audio" x-show="settingsTab === 'audio'">
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.silence }">
+                <div class="panel card" role="tabpanel" id="panel-audio" aria-labelledby="tab-audio" x-show="settingsTab === 'audio'">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('silence')" :aria-expanded="cardsOpen.silence" aria-controls="card-silence">
                             <span class="channel-icon icon-container" x-html="icons.silence"></span>
                             <span class="channel-titles">
@@ -324,15 +325,15 @@
                         <div class="channel-body" id="card-silence" x-show="cardsOpen.silence" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">
                         <p class="section-desc">Alert when audio drops below threshold for extended periods.</p>
                         <div class="form">
-                            <div class="group">
-                                <label for="silence-threshold">Threshold</label>
-                                <div class="input-group">
-                                    <input id="silence-threshold" type="number" max="-1" min="-60" step="1" x-model.number="settingsForm.silenceThreshold" @input="markSettingsDirty()" aria-describedby="silence-threshold-hint">
-                                    <span class="input-unit">dB</span>
-                                </div>
-                                <span id="silence-threshold-hint" class="input-hint">Audio below this level is considered silence.</span>
-                            </div>
                             <div class="row">
+                                <div class="group" data-wide>
+                                    <label for="silence-threshold">Threshold</label>
+                                    <div class="input-group">
+                                        <input id="silence-threshold" type="number" max="-1" min="-60" step="1" x-model.number="settingsForm.silenceThreshold" @input="markSettingsDirty()" aria-describedby="silence-threshold-hint">
+                                        <span class="input-unit">dB</span>
+                                    </div>
+                                    <span id="silence-threshold-hint" class="input-hint">Audio below this level is considered silence.</span>
+                                </div>
                                 <div class="group">
                                     <label for="silence-duration">Silence Duration</label>
                                     <div class="input-group">
@@ -353,7 +354,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.imbalance }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('imbalance')" :aria-expanded="cardsOpen.imbalance" aria-controls="card-imbalance">
                             <span class="channel-icon icon-container" x-html="icons.balance"></span>
                             <span class="channel-titles">
@@ -369,15 +370,15 @@
                         <div class="channel-body" id="card-imbalance" x-show="cardsOpen.imbalance" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">
                         <p class="section-desc">Alert when the left and right channels differ by too much for too long (e.g. a dead channel). Only evaluated while audio is above the silence threshold.</p>
                         <div class="form">
-                            <div class="group">
-                                <label for="imbalance-threshold">Threshold</label>
-                                <div class="input-group">
-                                    <input id="imbalance-threshold" type="number" max="59" min="1" step="1" x-model.number="settingsForm.channelImbalanceThreshold" @input="markSettingsDirty()" aria-describedby="imbalance-threshold-hint">
-                                    <span class="input-unit">dB</span>
-                                </div>
-                                <span id="imbalance-threshold-hint" class="input-hint">L/R level difference above which imbalance is detected.</span>
-                            </div>
                             <div class="row">
+                                <div class="group" data-wide>
+                                    <label for="imbalance-threshold">Threshold</label>
+                                    <div class="input-group">
+                                        <input id="imbalance-threshold" type="number" max="59" min="1" step="1" x-model.number="settingsForm.channelImbalanceThreshold" @input="markSettingsDirty()" aria-describedby="imbalance-threshold-hint">
+                                        <span class="input-unit">dB</span>
+                                    </div>
+                                    <span id="imbalance-threshold-hint" class="input-hint">L/R level difference above which imbalance is detected.</span>
+                                </div>
                                 <div class="group">
                                     <label for="imbalance-duration">Imbalance Duration</label>
                                     <div class="input-group">
@@ -398,7 +399,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.metering }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('metering')" :aria-expanded="cardsOpen.metering" aria-controls="card-metering">
                             <span class="channel-icon icon-container" x-html="icons.metering"></span>
                             <span class="channel-titles">
@@ -428,7 +429,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.dumps }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('dumps')" :aria-expanded="cardsOpen.dumps" aria-controls="card-dumps">
                             <span class="channel-icon icon-container" x-html="icons.audioArchive"></span>
                             <span class="channel-titles">
@@ -462,7 +463,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.recording }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('recording')" :aria-expanded="cardsOpen.recording" aria-controls="card-recording">
                             <span class="channel-icon icon-container" x-html="icons.key"></span>
                             <span class="channel-titles">
@@ -511,8 +512,8 @@
                 </div>
 
                 <!-- Notifications -->
-                <div class="panel" role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" x-show="settingsTab === 'notifications'">
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.webhook }">
+                <div class="panel card" role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" x-show="settingsTab === 'notifications'">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('webhook')" :aria-expanded="cardsOpen.webhook" aria-controls="channel-webhook">
                             <span class="channel-icon icon-container" x-html="icons.link"></span>
                             <span class="channel-titles">
@@ -554,7 +555,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.email }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('email')" :aria-expanded="cardsOpen.email" aria-controls="channel-email">
                             <span class="channel-icon icon-container" x-html="icons.email"></span>
                             <span class="channel-titles">
@@ -622,7 +623,7 @@
                         </div>
                         </div>
                     </div>
-                    <div class="channel" :class="{ 'channel--open': cardsOpen.zabbix }">
+                    <div class="channel">
                         <button type="button" class="channel-head" @click="toggleCard('zabbix')" :aria-expanded="cardsOpen.zabbix" aria-controls="channel-zabbix">
                             <span class="channel-icon icon-container" x-html="icons.monitoring"></span>
                             <span class="channel-titles">
@@ -638,11 +639,11 @@
                         <div class="channel-body" id="channel-zabbix" x-show="cardsOpen.zabbix" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">
                         <p class="section-desc">Zabbix trapper items for audio and upload alerts.</p>
                         <div class="form">
-                            <div class="group">
-                                <label for="zabbix-server">Server</label>
-                                <input id="zabbix-server" type="text" placeholder="zabbix.example.com" x-model="settingsForm.zabbix.server" @input="markSettingsDirty()">
-                            </div>
                             <div class="row">
+                                <div class="group" data-wide="double">
+                                    <label for="zabbix-server">Server</label>
+                                    <input id="zabbix-server" type="text" placeholder="zabbix.example.com" x-model="settingsForm.zabbix.server" @input="markSettingsDirty()">
+                                </div>
                                 <div class="group">
                                     <label for="zabbix-port">Port</label>
                                     <input id="zabbix-port" type="number" min="1" max="65535" placeholder="10051" x-model.number="settingsForm.zabbix.port" @input="markSettingsDirty()">
@@ -661,10 +662,10 @@
                                     <label for="zabbix-imbalance-key">Imbalance Key</label>
                                     <input id="zabbix-imbalance-key" type="text" placeholder="imbalance.alert" x-model="settingsForm.zabbix.imbalanceKey" @input="markSettingsDirty()">
                                 </div>
-                            </div>
-                            <div class="group">
-                                <label for="zabbix-upload-key">Upload Key</label>
-                                <input id="zabbix-upload-key" type="text" placeholder="upload.alert" x-model="settingsForm.zabbix.uploadKey" @input="markSettingsDirty()">
+                                <div class="group" data-wide>
+                                    <label for="zabbix-upload-key">Upload Key</label>
+                                    <input id="zabbix-upload-key" type="text" placeholder="upload.alert" x-model="settingsForm.zabbix.uploadKey" @input="markSettingsDirty()">
+                                </div>
                             </div>
                             <div class="group">
                                 <label>Events</label>
@@ -967,23 +968,21 @@
                             <h3 x-text="streamForm.mode === 'listener' ? 'Local Listener' : 'Server Connection'">Server Connection</h3>
                         </div>
                         <div class="form">
-                            <div x-show="streamForm.mode !== 'listener'">
-                                <div class="group">
+                            <div class="row" x-show="streamForm.mode !== 'listener'">
+                                <div class="group" data-wide="double">
                                     <label for="stream-host">Host</label>
                                     <input id="stream-host" type="text" placeholder="stream.example.com"
                                            x-model="streamForm.host" @input="markStreamFormDirty()">
                                 </div>
-                                <div class="row">
-                                    <div class="group">
-                                        <label for="stream-port">Port</label>
-                                        <input id="stream-port" type="number"
-                                               x-model.number="streamForm.port" @input="markStreamFormDirty()">
-                                    </div>
-                                    <div class="group">
-                                        <label for="stream-streamid">Stream ID</label>
-                                        <input id="stream-streamid" type="text" placeholder="studio"
-                                               x-model="streamForm.stream_id" @input="markStreamFormDirty()">
-                                    </div>
+                                <div class="group">
+                                    <label for="stream-port">Port</label>
+                                    <input id="stream-port" type="number"
+                                           x-model.number="streamForm.port" @input="markStreamFormDirty()">
+                                </div>
+                                <div class="group">
+                                    <label for="stream-streamid">Stream ID</label>
+                                    <input id="stream-streamid" type="text" placeholder="studio"
+                                           x-model="streamForm.stream_id" @input="markStreamFormDirty()">
                                 </div>
                             </div>
                             <div class="row" x-show="streamForm.mode === 'listener'" x-cloak>
@@ -1082,7 +1081,7 @@
                         </div>
                         <p class="section-desc">Permanently delete this stream configuration.</p>
                         <button class="btn" data-variant="danger" data-block type="button" tabindex="0"
-                                @click="deleteStream(streamForm.id, true)">
+                                @click="deleteStream(streamForm.id)">
                             Delete Stream
                         </button>
                     </div>
@@ -1110,19 +1109,21 @@
                         </div>
                         <p class="section-desc">Configure the recorder name and behavior.</p>
                         <div class="form">
-                            <div class="group">
-                                <label for="recorder-name">Name</label>
-                                <input id="recorder-name" type="text" placeholder="Main Archive"
-                                       x-model="recorderForm.name" @input="markRecorderFormDirty()">
-                            </div>
-                            <div class="group">
-                                <label for="recorder-recording-mode">Recording Mode</label>
-                                <select id="recorder-recording-mode" x-model="recorderForm.recording_mode" @change="markRecorderFormDirty()" aria-describedby="recorder-recording-mode-hint">
-                                    <option value="hourly">Hourly (auto-starts with encoder)</option>
-                                    <option value="ondemand">On-Demand (API-controlled)</option>
-                                </select>
-                                <span id="recorder-recording-mode-hint" class="input-hint" x-show="recorderForm.recording_mode === 'hourly'">Rotates at each hour boundary, starts automatically with encoder.</span>
-                                <span class="input-hint" x-show="recorderForm.recording_mode === 'ondemand'" aria-hidden="true">Start/stop via API calls. Stops at max duration (configured in settings).</span>
+                            <div class="row">
+                                <div class="group" data-wide>
+                                    <label for="recorder-name">Name</label>
+                                    <input id="recorder-name" type="text" placeholder="Main Archive"
+                                           x-model="recorderForm.name" @input="markRecorderFormDirty()">
+                                </div>
+                                <div class="group" data-wide>
+                                    <label for="recorder-recording-mode">Recording Mode</label>
+                                    <select id="recorder-recording-mode" x-model="recorderForm.recording_mode" @change="markRecorderFormDirty()" aria-describedby="recorder-recording-mode-hint">
+                                        <option value="hourly">Hourly (auto-starts with encoder)</option>
+                                        <option value="ondemand">On-Demand (API-controlled)</option>
+                                    </select>
+                                    <span id="recorder-recording-mode-hint" class="input-hint" x-show="recorderForm.recording_mode === 'hourly'">Rotates at each hour boundary, starts automatically with encoder.</span>
+                                    <span class="input-hint" x-show="recorderForm.recording_mode === 'ondemand'" aria-hidden="true">Start/stop via API calls. Stops at max duration (configured in settings).</span>
+                                </div>
                             </div>
                             <div class="row">
                                 <div class="group">
@@ -1144,7 +1145,7 @@
                                 </div>
                             </div>
                             <div class="row">
-                                <div class="group">
+                                <div class="group" data-wide>
                                     <label for="recorder-storage">Storage</label>
                                     <select id="recorder-storage" x-model="recorderForm.storage_mode" @change="markRecorderFormDirty()">
                                         <option value="local">Local only</option>
@@ -1152,17 +1153,17 @@
                                         <option value="both">Local + S3</option>
                                     </select>
                                 </div>
-                            </div>
-                            <div class="group">
-                                <label for="recorder-retention">Retention</label>
-                                <div class="input-group">
-                                    <input id="recorder-retention" type="number" min="0" max="365"
-                                           x-model.number="recorderForm.retention_days"
-                                           @input="markRecorderFormDirty()"
-                                           aria-describedby="recorder-retention-hint">
-                                    <span class="input-unit">days</span>
+                                <div class="group" data-wide>
+                                    <label for="recorder-retention">Retention</label>
+                                    <div class="input-group">
+                                        <input id="recorder-retention" type="number" min="0" max="365"
+                                               x-model.number="recorderForm.retention_days"
+                                               @input="markRecorderFormDirty()"
+                                               aria-describedby="recorder-retention-hint">
+                                        <span class="input-unit">days</span>
+                                    </div>
+                                    <span id="recorder-retention-hint" class="input-hint">Files older than this are automatically deleted. Set to 0 to keep forever.</span>
                                 </div>
-                                <span id="recorder-retention-hint" class="input-hint">Files older than this are automatically deleted. Set to 0 to keep forever.</span>
                             </div>
                         </div>
                     </div>
@@ -1194,38 +1195,42 @@
                         </div>
                         <p class="section-desc">Configure S3-compatible storage for recordings.</p>
                         <div class="form">
-                            <div class="group">
-                                <label for="recorder-endpoint">S3 Endpoint</label>
-                                <input id="recorder-endpoint" type="url" placeholder="https://s3.eu-west-1.amazonaws.com"
-                                       x-model="recorderForm.s3_endpoint"
-                                       @input="markRecorderFormDirty()"
-                                       aria-describedby="recorder-endpoint-hint">
-                                <span id="recorder-endpoint-hint" class="input-hint">Leave empty for AWS S3 default endpoint.</span>
+                            <div class="row">
+                                <div class="group" data-wide>
+                                    <label for="recorder-endpoint">S3 Endpoint</label>
+                                    <input id="recorder-endpoint" type="url" placeholder="https://s3.eu-west-1.amazonaws.com"
+                                           x-model="recorderForm.s3_endpoint"
+                                           @input="markRecorderFormDirty()"
+                                           aria-describedby="recorder-endpoint-hint">
+                                    <span id="recorder-endpoint-hint" class="input-hint">Leave empty for AWS S3 default endpoint.</span>
+                                </div>
+                                <div class="group" data-wide>
+                                    <label for="recorder-bucket">S3 Bucket</label>
+                                    <input id="recorder-bucket" type="text" placeholder="my-recordings"
+                                           x-model="recorderForm.s3_bucket"
+                                           @input="markRecorderFormDirty()">
+                                </div>
                             </div>
-                            <div class="group">
-                                <label for="recorder-bucket">S3 Bucket</label>
-                                <input id="recorder-bucket" type="text" placeholder="my-recordings"
-                                       x-model="recorderForm.s3_bucket"
-                                       @input="markRecorderFormDirty()">
-                            </div>
-                            <div class="group">
-                                <label for="recorder-access-key">Access Key ID</label>
-                                <input id="recorder-access-key" type="text" placeholder="AKIAIOSFODNN7EXAMPLE"
-                                       x-model="recorderForm.s3_access_key_id"
-                                       @input="markRecorderFormDirty()">
-                            </div>
-                            <div class="group">
-                                <label for="recorder-secret-key">Secret Access Key</label>
-                                <input id="recorder-secret-key" type="password"
-                                       :placeholder="recorderForm.clear_s3_secret ? '(will be cleared on save)' : (isRecorderEditMode && recorderForm.has_s3_secret ? '••••••••' : (isRecorderEditMode ? 'Leave empty to keep' : 'Enter secret key'))"
-                                       x-model="recorderForm.s3_secret_access_key"
-                                       @input="markRecorderFormDirty()"
-                                       :disabled="recorderForm.clear_s3_secret"
-                                       aria-describedby="recorder-secret-key-hint">
-                                <span id="recorder-secret-key-hint" class="input-hint" x-show="isRecorderEditMode">Leave empty to keep, type new value to replace, or click Clear to remove on save.</span>
-                                <div class="secret-actions">
-                                    <button class="btn" data-variant="danger" data-size="sm" type="button" tabindex="0" x-show="isRecorderEditMode && recorderForm.has_s3_secret && !recorderForm.clear_s3_secret" @click="clearRecorderS3Secret()">Clear saved secret</button>
-                                    <button class="btn" data-variant="secondary" data-size="sm" type="button" tabindex="0" x-show="recorderForm.clear_s3_secret" @click="undoClearRecorderS3Secret()">Undo clear</button>
+                            <div class="row">
+                                <div class="group" data-wide>
+                                    <label for="recorder-access-key">Access Key ID</label>
+                                    <input id="recorder-access-key" type="text" placeholder="AKIAIOSFODNN7EXAMPLE"
+                                           x-model="recorderForm.s3_access_key_id"
+                                           @input="markRecorderFormDirty()">
+                                </div>
+                                <div class="group" data-wide>
+                                    <label for="recorder-secret-key">Secret Access Key</label>
+                                    <input id="recorder-secret-key" type="password"
+                                           :placeholder="recorderForm.clear_s3_secret ? '(will be cleared on save)' : (isRecorderEditMode && recorderForm.has_s3_secret ? '••••••••' : (isRecorderEditMode ? 'Leave empty to keep' : 'Enter secret key'))"
+                                           x-model="recorderForm.s3_secret_access_key"
+                                           @input="markRecorderFormDirty()"
+                                           :disabled="recorderForm.clear_s3_secret"
+                                           aria-describedby="recorder-secret-key-hint">
+                                    <span id="recorder-secret-key-hint" class="input-hint" x-show="isRecorderEditMode">Leave empty to keep, type new value to replace, or click Clear to remove on save.</span>
+                                    <div class="secret-actions">
+                                        <button class="btn" data-variant="danger" data-size="sm" type="button" tabindex="0" x-show="isRecorderEditMode && recorderForm.has_s3_secret && !recorderForm.clear_s3_secret" @click="clearRecorderS3Secret()">Clear saved secret</button>
+                                        <button class="btn" data-variant="secondary" data-size="sm" type="button" tabindex="0" x-show="recorderForm.clear_s3_secret" @click="undoClearRecorderS3Secret()">Undo clear</button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1286,13 +1291,15 @@
                         </div>
                         <p class="section-desc">Permanently delete this recorder configuration.</p>
                         <button class="btn" data-variant="danger" data-block type="button" tabindex="0"
-                                @click="deleteRecorder(recorderForm.id, true)">
+                                @click="deleteRecorder(recorderForm.id)">
                             Delete Recorder
                         </button>
                     </div>
                 </div>
             </div>
         </div>
+
+        </main>
 
         <footer class="footer">
             <div class="links">
@@ -1305,7 +1312,7 @@
             </div>
             <div class="copyright">© {{.Year}} Streekomroep ZuidWest • MIT License</div>
         </footer>
-    </main>
+    </div>
 
     <script src="/icons.js"></script>
     <script src="/eventHelpers.js"></script>

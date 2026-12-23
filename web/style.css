@@ -24,6 +24,7 @@
 
         /* Status colors */
         --success: #16a34a;
+        --success-strong: #15803d; /* carries white text */
         --warning: #eab308;
         --danger: #dc2626;
         --danger-hover: #b91c1c;
@@ -121,6 +122,7 @@
         --space-9: 2rem;
 
         /* Size and shape */
+        --sidebar-width: 16.5rem;
         --touch-target: 2.75rem;
         --radius-sm: 0.25rem;
         --radius-md: 0.5rem;
@@ -130,7 +132,6 @@
         /* Elevation */
         --shadow-xs: 0 1px 1px rgb(15 23 42 / 5%);
         --shadow-sm: 0 1px 2px rgb(15 23 42 / 6%), 0 1px 3px rgb(15 23 42 / 8%);
-        --shadow-md: 0 8px 20px rgb(15 23 42 / 10%);
         --shadow-lg: 0 18px 36px rgb(15 23 42 / 16%);
         --shadow-inset: inset 0 1px 3px rgb(15 23 42 / 16%);
 
@@ -192,6 +193,10 @@
 
     a {
         color: var(--brand);
+    }
+
+    button, input, select {
+        font-family: inherit;
     }
 
     input, select {
@@ -325,13 +330,13 @@
         border-radius: var(--radius-md);
         background: var(--surface-card);
         color: var(--text-primary);
-        box-shadow: var(--shadow-lg);
         text-decoration: none;
         transform: translateY(calc(-100% - var(--space-8)));
         transition: transform var(--transition-fast);
     }
 
     .skip-link:focus {
+        box-shadow: var(--shadow-lg);
         transform: translateY(0);
     }
 
@@ -372,7 +377,7 @@
         border-radius: var(--radius-md);
     }
 
-    :where(.btn, .icon-btn, .nav-btn, .add-btn, .mode-btn, .tab, .segmented-btn, .filter-pill):focus-visible {
+    :where(.btn, .icon-btn, .nav-btn, .add-btn, .mode-btn, .tab, .segmented-btn, .filter-pill, .channel-head):focus-visible {
         outline: 2px solid var(--brand);
         outline-offset: 2px;
     }
@@ -496,7 +501,7 @@
         min-height: var(--touch-target);
         padding: 0.25rem;
         background: none;
-        color: var(--border-strong);
+        color: var(--text-secondary);
     }
 
     .icon-btn:active {
@@ -613,12 +618,9 @@
     }
 
     .badge {
-        background: var(--overlay-light);
-        padding: 0.25rem 0.75rem;
-        border-radius: var(--radius-md);
+        padding: 0 0.25rem;
         font-size: var(--text-base);
-        font-weight: 600;
-        border: 1px solid var(--overlay-strong);
+        font-weight: 500;
     }
 
     .input-group {
@@ -710,36 +712,14 @@
             stroke-width: 8px;
         }
 
-        .name {
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 0.25rem 0.5rem;
-            min-width: 0;
-        }
-
         .title {
-            max-width: 100%;
             font-size: 1rem;
             font-weight: 600;
+            line-height: 1.25;
             color: var(--text-primary);
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
+            overflow-wrap: anywhere;
+            text-wrap: balance;
         }
-
-        .status-pill {
-            padding: 0.1875rem 0.5rem;
-            border-radius: var(--radius-md);
-            font-size: var(--text-sm);
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-
-        .status-pill[data-level="ok"] { background: var(--success-bg); }
-        .status-pill[data-level="pending"] { background: var(--stopped-bg); }
-        .status-pill[data-level="warning"] { background: var(--warning-bg); }
-        .status-pill[data-level="critical"] { background: var(--danger-bg); }
 
         .actions {
             display: flex;
@@ -748,18 +728,13 @@
         }
 
         .actions .icon-btn {
-            display: flex;
-            align-items: center;
-            justify-content: center;
             width: var(--touch-target);
             height: var(--touch-target);
             background: transparent;
             color: var(--text-secondary);
-            border: none;
-            box-shadow: none;
         }
 
-        .actions .icon-btn .icon-container {
+        .actions .icon-container {
             width: 1.25rem;
             height: 1.25rem;
         }
@@ -771,42 +746,67 @@
     }
 
 
-    /* Card shell used for dashboard panels and login content. */
+    /* The station verdict in one bar: its label, then the problems behind it. */
+    @scope (.station-status) {
+        :scope {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0 0.5rem;
+            margin-bottom: 1rem;
+            padding: 0.625rem 1rem;
+            border-radius: var(--radius-lg);
+            background: var(--neutral-500);
+            color: var(--text-inverse);
+            line-height: 1.5rem;
+        }
+
+        :scope[data-level="ok"] { background: var(--success-strong); }
+        :scope[data-level="warning"] { background: var(--warning); color: var(--neutral-900); }
+        :scope[data-level="critical"] { background: var(--danger); }
+
+        strong {
+            font-size: var(--text-lg);
+            font-weight: 600;
+        }
+
+        .icon-container {
+            width: 1.25rem;
+            height: 1.25rem;
+        }
+
+        .icon-container svg {
+            stroke-width: 2.5;
+        }
+    }
+
+
+    /* Card shell shared by the dashboard, settings and login. */
     @scope (.card) {
         :scope {
             background: var(--surface-card);
             border-radius: var(--radius-lg);
-            box-shadow: var(--shadow-sm);
+            box-shadow: var(--shadow-xs);
             border: 1px solid var(--border-default);
             overflow: hidden;
             margin-bottom: 1rem;
-            transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-        }
-
-        :scope:hover {
-            border-color: var(--border-strong);
-            box-shadow: var(--shadow-md);
         }
 
         .header {
-            padding: 1rem;
+            padding: 0.5rem 1rem 0.5rem 1.25rem;
             color: var(--text-inverse);
             display: flex;
             justify-content: space-between;
             align-items: center;
-            min-height: 3.75rem;
+            min-height: 3.25rem;
         }
 
-        .header[data-theme] {
-            background: linear-gradient(180deg, color-mix(in srgb, var(--header-bg) 92%, white 8%), var(--header-bg));
-        }
-
-        .header[data-theme="brand"] { --header-bg: var(--header-primary); }
-        .header[data-theme="slate"] { --header-bg: var(--header-secondary); }
+        .header[data-theme="brand"] { background: var(--header-primary); }
+        .header[data-theme="slate"] { background: var(--header-secondary); }
 
         .header h2 {
             font-size: var(--text-lg);
-            font-weight: 700;
+            font-weight: 600;
             text-wrap: balance;
         }
 
@@ -820,10 +820,11 @@
             display: flex;
             align-items: center;
             gap: 0.25rem;
-            background: var(--overlay-light);
+            min-height: 2.25rem;
+            background: none;
             border: 1px solid var(--overlay-strong);
             padding: 0.25rem 0.75rem;
-            border-radius: var(--radius-full);
+            border-radius: var(--radius-md);
             font-size: var(--text-base);
             font-weight: 500;
             color: var(--text-inverse);
@@ -832,11 +833,15 @@
         }
 
         .add-btn:hover {
-            background: var(--overlay-strong);
+            background: var(--overlay-light);
         }
 
         .body {
             padding: 1.25rem;
+        }
+
+        .body:has(> .outputs) {
+            padding-block: 0.25rem;
         }
 
         :scope[data-variant="login"] .body {
@@ -1103,15 +1108,6 @@
         :scope[data-variant="danger"] > .icon-container {
             color: var(--danger);
         }
-
-        :scope[data-variant="pending"] {
-            background: var(--stopped-bg);
-            border-color: var(--border-default);
-        }
-
-        :scope[data-variant="pending"] :is(span, p) {
-            color: var(--text-secondary);
-        }
     }
 
 
@@ -1162,21 +1158,16 @@
 
     /* Stream and recorder rows share the same output-list structure. */
     @scope (.outputs) {
-        :scope {
-            display: grid;
-            gap: var(--space-4);
-        }
-
         .item {
-            padding: var(--space-6);
-            background: var(--surface-tinted);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-md);
-            transition: border-color var(--transition-fast), background var(--transition-fast);
+            padding: 0.5rem 0 0.875rem;
         }
 
-        .item:hover {
-            background: color-mix(in srgb, var(--surface-card) 88%, var(--surface-elevated) 12%);
+        .item + .item {
+            border-top: 1px solid var(--border-default);
+        }
+
+        .empty-state {
+            margin-block: 1rem;
         }
 
         .item[data-deleting] {
@@ -1203,6 +1194,11 @@
             animation: connect-confirm var(--duration-attention) var(--ease-out);
         }
 
+        /* The pencil, not its touch target, lines up with the row's edge. */
+        .icon-btn {
+            margin-right: -0.75rem;
+        }
+
         .host {
             flex: 1;
             min-width: 0;
@@ -1218,7 +1214,7 @@
             align-items: center;
             flex-wrap: wrap;
             gap: var(--space-2) var(--space-4);
-            margin: var(--space-3) 0 0 1.25rem;
+            margin-left: 1.25rem;
             font-size: 0.8125rem;
         }
 
@@ -1258,12 +1254,9 @@
 
     /* Form layout primitives for settings, streams, and recorders. */
     @scope (.form) {
-        .group {
+        .group:not(:last-child),
+        .row:not(:last-child) > .group {
             margin-bottom: var(--space-6);
-        }
-
-        .group:last-child {
-            margin-bottom: 0;
         }
 
         .group label {
@@ -1285,7 +1278,7 @@
         .row {
             display: grid;
             grid-template-columns: 1fr 1fr;
-            gap: var(--space-5);
+            column-gap: var(--space-5);
         }
 
         .toggle {
@@ -1390,7 +1383,7 @@
     }
 
 
-    /* Settings view: tabs, panels, sections, and collapsible channel cards. */
+    /* Settings view: tabs, panels, sections, and collapsible channel rows. */
     @scope (.settings) {
         .nav {
             display: flex;
@@ -1582,25 +1575,13 @@
             text-wrap: pretty;
         }
 
-        /* Collapsible channel cards keep summaries visible until opened. */
-        .channel {
-            background: var(--surface-card);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-md);
-            margin-bottom: var(--space-6);
-            box-shadow: var(--shadow-sm);
-            overflow: hidden;
-            transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-        }
-
-        .channel:hover,
-        .channel--open {
-            border-color: var(--border-strong);
-            box-shadow: var(--shadow-md);
-        }
-
-        .channel:last-child {
+        /* Collapsible channels are rows in one block; summaries show until a row opens. */
+        .panel.card {
             margin-bottom: 0;
+        }
+
+        .channel + .channel {
+            border-top: 1px solid var(--border-default);
         }
 
         .channel-head {
@@ -1609,7 +1590,7 @@
             align-items: center;
             column-gap: var(--space-5);
             width: 100%;
-            min-height: 5rem;
+            min-height: 4.25rem;
             padding: var(--space-6);
             background: none;
             border: none;
@@ -1621,6 +1602,11 @@
 
         .channel-head:hover {
             background: var(--surface-elevated);
+        }
+
+        /* Drawn inside the row, because the block clips what sticks out. */
+        .channel-head:focus-visible {
+            outline-offset: -2px;
         }
 
         .channel-icon {
@@ -1669,7 +1655,7 @@
             text-overflow: ellipsis;
         }
 
-        .channel--open .channel-summary {
+        .channel-head[aria-expanded="true"] .channel-summary {
             display: none;
         }
 
@@ -1708,13 +1694,12 @@
             transition: transform var(--transition-normal);
         }
 
-        .channel--open .channel-chevron svg {
+        .channel-head[aria-expanded="true"] .channel-chevron svg {
             transform: rotate(180deg);
         }
 
         .channel-body {
-            padding: var(--space-6) var(--space-7) var(--space-7);
-            border-top: 1px solid var(--border-default);
+            padding: var(--space-3) var(--space-6) var(--space-7);
         }
 
         .channel-body-enter {
@@ -2437,6 +2422,149 @@
         .event-trail-detail {
             flex-basis: 100%;
             padding-left: calc(4rem + var(--space-4));
+        }
+    }
+
+
+    /* On a phone the header belongs to the dashboard; other views have their own. */
+    @media (width < 900px) {
+        .app-header:not([data-view="dashboard"]),
+        .app-header .home,
+        .app-header .label {
+            display: none;
+        }
+
+        /* Takes a line of its own until the row has room for it. */
+        .form .row > [data-wide] {
+            grid-column: 1 / -1;
+        }
+    }
+
+    /* From here on the header is a sidebar. */
+    @media (min-width: 900px) {
+        .container:has(> .app-header) {
+            max-width: calc(var(--sidebar-width) + 76rem);
+            margin: 0;
+            padding: 1.5rem 2rem 0 calc(var(--sidebar-width) + 2rem);
+        }
+
+        .alert-banner {
+            margin-left: var(--sidebar-width);
+        }
+
+        .app-header {
+            position: fixed;
+            inset: 0 auto 0 0;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 1.25rem;
+            width: var(--sidebar-width);
+            margin: 0;
+            padding: 1.25rem 1rem;
+            overflow-y: auto;
+            border-width: 0 1px 0 0;
+            border-radius: 0;
+            box-shadow: none;
+        }
+
+        .app-header .brand {
+            flex: none;
+        }
+
+        .app-header .actions {
+            flex: 1;
+            flex-direction: column;
+            align-items: stretch;
+        }
+
+        .app-header .icon-btn {
+            justify-content: flex-start;
+            gap: 0.75rem;
+            width: auto;
+            padding: 0 0.75rem;
+            font-size: 1rem;
+            font-weight: 500;
+            line-height: 1.25;
+            color: var(--text-primary);
+        }
+
+        .app-header .icon-btn:last-child {
+            margin-top: auto;
+        }
+
+        .app-header .icon-container {
+            color: var(--text-secondary);
+        }
+
+        .app-header .icon-btn[aria-current] {
+            background: var(--brand-tint);
+            font-weight: 600;
+        }
+
+        .app-header .icon-btn[aria-current] .icon-container {
+            color: var(--brand);
+        }
+
+        /* Settings and forms are the phone layout in a wider column, with related fields side by side. */
+        .settings {
+            max-width: 46rem;
+            margin-inline: auto;
+        }
+
+        .settings .nav {
+            padding-top: 0;
+        }
+
+        .form .row:has(> :nth-child(3)) {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+
+        .form .row:has(> [data-wide="double"]) {
+            grid-template-columns: 2fr 1fr 1fr;
+        }
+
+        /* A number on its own is as wide as one of three in a row. */
+        .settings .form > .group > .input-group {
+            max-width: calc((100% - 2 * var(--space-5)) / 3);
+        }
+
+        .settings .btn-group .btn {
+            flex: none;
+        }
+
+        .settings .checkbox-group {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
+        }
+    }
+
+    /* Wide enough for two columns next to the sidebar. */
+    @media (min-width: 1100px) {
+        #dashboard-view {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            align-items: start;
+            column-gap: 1rem;
+        }
+
+        #dashboard-view > :not(.card),
+        #dashboard-view > .audio-source {
+            grid-column: 1 / -1;
+        }
+
+        .audio-source .body {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+            align-items: center;
+            column-gap: 2rem;
+        }
+
+        .audio-source .vu {
+            margin-top: 0;
+        }
+
+        .audio-source .alert {
+            grid-column: 1 / -1;
         }
     }
 
