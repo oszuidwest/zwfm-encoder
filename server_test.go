@@ -376,7 +376,7 @@ func dialWebSocket(t *testing.T, serverURL, session string) *websocket.Conn {
 func TestWebSocketRouteServesSessionUntilDisconnect(t *testing.T) {
 	t.Parallel()
 
-	cfg := freshServer(t).config
+	cfg, _ := freshConfig(t)
 	s := NewServer(cfg, newTestEncoder(t, cfg))
 	t.Cleanup(s.version.Stop)
 	s.wsBroadcastOnce.Do(func() {}) // No periodic messages between the ones below.
