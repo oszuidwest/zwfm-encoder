@@ -157,7 +157,8 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 		{name: "discarded, file removed", dest: "d", discarded: true, want: ""},
 		{name: "discarded, file removed, local only", discarded: true, want: ""},
 		{name: "discarded, file not removed yet", dest: "d", discarded: true, file: ptr("silence"), want: ""},
-		{name: "discarded, empty file not removed yet", dest: "d", discarded: true, synced: 10, file: ptr(""), want: ""},
+		{name: "discarded, empty file not removed yet", dest: "d", discarded: true, file: ptr(""), want: ""},
+		{name: "discarded after a sync, empty replacement", dest: "d", discarded: true, synced: 10, file: ptr(""), want: ""},
 		{name: "lost before its first sync", dest: "d", file: ptr(""), state: ticketLost, want: ticketLost},
 		{name: "empty after a sync", dest: "d", synced: 10, file: ptr(""), want: ticketLost},
 		{name: "missing after a sync", dest: "d", synced: 10, want: ticketReady},
@@ -208,7 +209,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 				t.Fatalf("backlog after a restart = %+v, want %+v", b, want)
 			}
 			_, statErr := os.Stat(path)
-			if keepsFile := tt.file != nil && (*tt.file != "" || tt.want == ticketLost); keepsFile != (statErr == nil) {
+			if keepsFile := tt.file != nil && cmp.Or(*tt.file != "", tt.synced > 0, tt.want == ticketLost); keepsFile != (statErr == nil) {
 				t.Fatalf("file kept = %t, want %t", statErr == nil, keepsFile)
 			}
 			if wantLogged := tt.file != nil && *tt.file != "" && !tt.marker && !tt.discarded && (tt.state == "" || tt.state == ticketLost); (interrupted == 1) != wantLogged {

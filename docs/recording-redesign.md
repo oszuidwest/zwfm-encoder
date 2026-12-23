@@ -295,8 +295,8 @@ outbox.
   - Missing interrupted files stay protected: S3 tickets become `ready` for
     retries; local-only tickets wait for another restart. Empty synced files become `lost`.
     A `recording` ticket marked `discarded`, which is written before the recorder
-    removes a file without audio, goes. An empty file goes too; a file with content
-    stays, as it may be another one.
+    removes a file without audio, goes. An empty file goes too if the ticket has no
+    synced audio; any other file stays, as it may be another one.
   - A missing `ready` file is delivered only if HEAD confirms its ticket ID;
     otherwise it retries with backoff and overdue alerting.
   - `delivered` with the local file gone → only the ticket is removed; S3

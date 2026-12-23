@@ -233,8 +233,8 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	// An interrupted or previously lost recording.
 	info, err := os.Lstat(t.Path)
 	switch {
-	case t.Discarded && (err != nil || info.Size() > 0):
-		return !o.dropRecovered(t) // Never an upload: a file with content may be a replacement.
+	case t.Discarded && (err != nil || info.Size() > 0 || t.SyncedBytes > 0):
+		return !o.dropRecovered(t) // Never an upload: a file still there may be a replacement.
 	case errors.Is(err, os.ErrNotExist) && t.Dest != "":
 		t.ReadyAt = time.Now()
 		o.persistRecovered(t, ticketReady, err.Error())
@@ -246,7 +246,7 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	case !info.Mode().IsRegular():
 		o.persistRecovered(t, ticketFailed, "recording is not a regular file")
 		return true
-	case info.Size() == 0 && (t.Discarded || t.SyncedBytes == 0 && t.State == ticketRecording):
+	case info.Size() == 0 && t.SyncedBytes == 0 && t.State == ticketRecording:
 		if err := o.discard(t); err != nil {
 			slog.Warn("cannot discard empty interrupted recording", "path", t.Path, "error", err)
 			return true

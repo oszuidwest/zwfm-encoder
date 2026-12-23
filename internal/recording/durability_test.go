@@ -144,8 +144,7 @@ func TestDiscardMarksTicketBeforeRemovingFile(t *testing.T) {
 	assertTicketState(t, reloaded, tk.Path, "")
 }
 
-// I3: a reservation whose ticket could not be made durable leaves no file and
-// no upload after a restart.
+// I3: a discard only marks a ticket that was stored before.
 func TestDiscardCreatesNoTicket(t *testing.T) {
 	spool := t.TempDir()
 	ob := openRecovered(t, spool)
@@ -158,6 +157,8 @@ func TestDiscardCreatesNoTicket(t *testing.T) {
 	}
 }
 
+// I3: a reservation whose ticket could not be made durable leaves no file and
+// no upload after a restart.
 func TestFailedReservationLeavesNoUpload(t *testing.T) {
 	cfg, path := testS3Recorder(), filepath.Join(t.TempDir(), "rec.mp3")
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
