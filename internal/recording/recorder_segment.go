@@ -249,12 +249,12 @@ func (r *GenericRecorder) reserveRecordingOutput(path string, cfg *types.Recorde
 	} else if cfg.StorageMode != types.StorageLocal {
 		slog.Warn("S3 not configured but storage mode requires it", "id", cfg.ID, "mode", cfg.StorageMode)
 	}
-	err = syncDir(filepath.Dir(path))
-	if err == nil {
-		err = r.outbox.newTicket(&t)
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return nil, errors.Join(fmt.Errorf("sync recording directory: %w", err), file.Close(), os.Remove(path)) // #nosec G703 -- The reservation this call created.
 	}
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("create recording ticket: %w", err), file.Close(), os.Remove(path)) // #nosec G703 -- The reservation this call created.
+	if err := r.outbox.newTicket(&t); err != nil {
+		// A failed write can still have left a ticket on disk.
+		return nil, errors.Join(fmt.Errorf("create recording ticket: %w", err), file.Close(), r.outbox.discard(&t))
 	}
 	return &recordingOutput{file: file, outbox: r.outbox, ticket: t}, nil
 }

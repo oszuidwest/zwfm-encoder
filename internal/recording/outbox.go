@@ -59,7 +59,7 @@ type ticket struct {
 	Attempts          int         `json:"attempts,omitempty"`
 	NextAttempt       time.Time   `json:"next_attempt,omitzero"`
 	LastError         string      `json:"last_error,omitempty"`
-	Discarded         bool        `json:"discarded,omitempty"` // The encoder is removing the file: a missing one is not waited for.
+	Discarded         bool        `json:"discarded,omitempty"` // The file is being removed on purpose: a missing one is not waited for.
 	recovering        bool        // Loaded and not checked by crash recovery yet: never delivered.
 }
 
@@ -247,7 +247,7 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 		return true
 	case info.Size() == 0 && t.SyncedBytes == 0:
 		if err := o.discard(t); err != nil {
-			slog.Warn("cannot remove empty interrupted recording", "path", t.Path, "error", err)
+			slog.Warn("cannot discard empty interrupted recording", "path", t.Path, "error", err)
 			return true
 		}
 		return false
@@ -321,9 +321,9 @@ func (o *outbox) fail(t *ticket, cause error) {
 	o.publish(t)
 }
 
-// discard deletes a recording without audio, then its ticket; a file that is
-// already gone counts as removed. When the removal fails, the ticket keeps the
-// file out of uploads.
+// discard deletes a recording without audio, then its ticket. It marks the
+// ticket first, so a crash in between does not leave one that waits for the
+// file. When the removal fails, the ticket keeps the file out of uploads.
 func (o *outbox) discard(t *ticket) error {
 	t.Discarded = true
 	if err := o.write(t); err != nil { // A full spool must not keep the file.
