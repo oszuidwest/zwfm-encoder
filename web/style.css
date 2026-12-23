@@ -1260,8 +1260,7 @@
 
     /* Form layout primitives for settings, streams, and recorders. */
     @scope (.form) {
-        .group:not(:last-child),
-        .row:not(:last-child) {
+        :scope > :not(:last-child) {
             margin-bottom: var(--space-6);
         }
 
@@ -1285,10 +1284,6 @@
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: var(--space-6) var(--space-5);
-        }
-
-        .row > .group {
-            margin-bottom: 0;
         }
 
         .toggle {
@@ -1336,7 +1331,6 @@
             font-weight: 500;
             color: var(--text-primary);
             cursor: pointer;
-            margin-bottom: 0;
         }
 
         .checkbox-label input[type="checkbox"] {
@@ -1388,7 +1382,6 @@
         .copyright {
             margin-top: 0.5rem;
             font-size: 0.75rem;
-            color: var(--text-secondary);
         }
     }
 
