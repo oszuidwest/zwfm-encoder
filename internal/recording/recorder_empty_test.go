@@ -91,9 +91,9 @@ func TestFailedFinalizeRemovesUntouchedPlaceholder(t *testing.T) {
 
 func TestFailedPlaceholderRemovalIsReportedWithTheFinalizeError(t *testing.T) {
 	t.Setenv(fakeEncoderFailFinalizeEnv, "1")
-	originalRemove := removeEmptyRecording
-	removeEmptyRecording = func(path string) error { return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission} }
-	t.Cleanup(func() { removeEmptyRecording = originalRemove })
+	original := setAside
+	setAside = func(path, _ string) error { return &os.PathError{Op: "rename", Path: path, Err: os.ErrPermission} }
+	t.Cleanup(func() { setAside = original })
 	r, eventPath := errorTestRecorder(t, localOnDemandRecorder(t, "failed-removal"))
 	file := startCaptureTestRecorder(t, r)
 	r.Stop()

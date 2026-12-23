@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,7 +59,6 @@ type ticket struct {
 	Attempts          int         `json:"attempts,omitempty"`
 	NextAttempt       time.Time   `json:"next_attempt,omitzero"`
 	LastError         string      `json:"last_error,omitempty"`
-	Discarded         bool        `json:"discarded,omitempty"` // The file is being removed on purpose: never uploaded or waited for.
 	recovering        bool        // Loaded and not checked by crash recovery yet: never delivered.
 }
 
@@ -84,6 +82,9 @@ func destinationID(recorderID, endpoint, bucket string) string {
 // failedMarkerSuffix marks a recording as failed when its ticket could not be
 // updated, so a restart does not deliver it.
 const failedMarkerSuffix = ".failed"
+
+// discardedPath names the file of t while it is being discarded.
+func (t *ticket) discardedPath() string { return t.Path + "." + t.ID + ".discarded" }
 
 type outbox struct {
 	dir string
@@ -219,7 +220,7 @@ func parseTicketName(name string) (id string, seq uint64, ok bool) {
 // recover applies crash recovery to a loaded ticket and reports whether it is
 // kept. Lost tickets are checked again in case unavailable storage returned.
 func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
-	if !slices.Contains([]ticketState{ticketRecording, ticketReady, ticketLost}, t.State) {
+	if t.State != ticketRecording && t.State != ticketReady && t.State != ticketLost {
 		return true
 	}
 	if _, err := os.Lstat(t.Path + failedMarkerSuffix); err == nil {
@@ -227,14 +228,15 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 		o.persistRecovered(t, ticketFailed, cmp.Or(t.LastError, "recording failed"))
 		return true
 	}
+	if _, err := os.Lstat(t.discardedPath()); err == nil {
+		return !o.dropRecovered(t) // An interrupted discard; a file at Path is not ours.
+	}
 	if t.State == ticketReady {
 		return true // The uploader verifies a missing file against S3.
 	}
 	// An interrupted or previously lost recording.
 	info, err := os.Lstat(t.Path)
 	switch {
-	case t.Discarded && (err != nil || info.Size() > 0 || t.SyncedBytes > 0):
-		return !o.dropRecovered(t) // Never an upload: a file still there may be a replacement.
 	case errors.Is(err, os.ErrNotExist) && t.Dest != "":
 		t.ReadyAt = time.Now()
 		o.persistRecovered(t, ticketReady, err.Error())
@@ -322,17 +324,12 @@ func (o *outbox) fail(t *ticket, cause error) {
 	o.publish(t)
 }
 
-// discard deletes a recording without audio, then its ticket. It marks the
-// ticket first: recovery drops a marked ticket instead of uploading its file.
-// When the removal fails, the ticket keeps the file out of uploads.
+// discard drops a recording without audio. It first gives the file a name of
+// this ticket alone, so recovery can tell an interrupted discard from a file on
+// unavailable storage. The ticket goes next and the file last. When the rename
+// fails, the ticket keeps the file out of uploads.
 func (o *outbox) discard(t *ticket) error {
-	if t.Seq > 0 { // Only a stored ticket: a discard never creates one.
-		t.Discarded = true
-		if err := o.write(t); err != nil { // A full spool must not keep the file.
-			slog.Warn("cannot mark discarded recording", "path", t.Path, "error", err)
-		}
-	}
-	if err := removeEmptyRecording(t.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := setAside(t.Path, t.discardedPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove empty recording: %w", err)
 	}
 	return o.remove(t)
@@ -379,8 +376,10 @@ func (o *outbox) remove(t *ticket) error {
 			return err
 		}
 	}
-	if err := os.Remove(t.Path + failedMarkerSuffix); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- The marker of a recorder-reserved output.
-		slog.Warn("cannot remove failed-recording marker", "path", t.Path, "error", err)
+	for _, path := range []string{t.Path + failedMarkerSuffix, t.discardedPath()} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- Names beside a recorder-reserved output.
+			slog.Warn("cannot remove file of a finished ticket", "path", path, "error", err)
+		}
 	}
 	o.mu.Lock()
 	delete(o.tickets, t.ID)

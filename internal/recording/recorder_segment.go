@@ -31,8 +31,9 @@ var reserveRecordingFile = func(path string) (*os.File, error) {
 // checkRecordingPath lets lifecycle tests hold directory validation on a slow mount.
 var checkRecordingPath = util.CheckPathWritable
 
-// removeEmptyRecording lets tests reproduce a failed unlink without relying on mount permissions.
-var removeEmptyRecording = os.Remove
+// setAside renames a recording that is being discarded; tests make it fail
+// without relying on mount permissions.
+var setAside = os.Rename
 
 // syncInterval is how often a running recording is synced to disk (D4);
 // tests shorten it.

@@ -142,23 +142,23 @@ func TestOutboxUpdateSkipsTakenGenerations(t *testing.T) {
 func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		dest      string
-		discarded bool
-		synced    int64
-		file      *string     // nil: no file
-		marker    bool        // a .failed marker beside the file
-		state     ticketState // the state before the restart; default recording
-		want      ticketState
+		name   string
+		dest   string
+		aside  bool // The file is renamed for a discard.
+		synced int64
+		file   *string     // nil: no file
+		marker bool        // a .failed marker beside the file
+		state  ticketState // the state before the restart; default recording
+		want   ticketState
 	}{
 		{name: "audio, local only", file: ptr("partial hour"), want: ""},
 		{name: "empty, never synced", dest: "d", file: ptr(""), want: ""},
 		{name: "missing, never synced", dest: "d", want: ticketReady},
-		{name: "discarded, file removed", dest: "d", discarded: true, want: ""},
-		{name: "discarded, file removed, local only", discarded: true, want: ""},
-		{name: "discarded, file not removed yet", dest: "d", discarded: true, file: ptr("silence"), want: ""},
-		{name: "discarded, empty file not removed yet", dest: "d", discarded: true, file: ptr(""), want: ""},
-		{name: "discarded after a sync, empty replacement", dest: "d", discarded: true, synced: 10, file: ptr(""), want: ""},
+		{name: "discard interrupted", dest: "d", aside: true, want: ""},
+		{name: "discard interrupted, local only", aside: true, want: ""},
+		{name: "discard interrupted, storage unavailable at the last start", dest: "d", aside: true, state: ticketReady, want: ""},
+		{name: "discard interrupted, another file at the path", dest: "d", aside: true, file: ptr("other"), want: ""},
+		{name: "discard interrupted, an empty file at the path", dest: "d", aside: true, file: ptr(""), want: ""},
 		{name: "lost before its first sync", dest: "d", file: ptr(""), state: ticketLost, want: ticketLost},
 		{name: "empty after a sync", dest: "d", synced: 10, file: ptr(""), want: ticketLost},
 		{name: "missing after a sync", dest: "d", synced: 10, want: ticketReady},
@@ -181,16 +181,19 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tt.marker {
-				if err := os.WriteFile(path+failedMarkerSuffix, []byte("trailer\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			tk := ticket{Path: path, Dest: tt.dest, SyncedBytes: tt.synced, Discarded: tt.discarded}
+			tk := ticket{Path: path, Dest: tt.dest, SyncedBytes: tt.synced}
 			err := ob.newTicket(&tk)
 			tk.State, tk.LastError = cmp.Or(tt.state, ticketRecording), "first reason"
 			if err := errors.Join(err, ob.update(&tk)); err != nil {
 				t.Fatal(err)
+			}
+
+			for name, exists := range map[string]bool{path + failedMarkerSuffix: tt.marker, tk.discardedPath(): tt.aside} {
+				if exists {
+					if err := os.WriteFile(name, []byte("beside"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 
 			interrupted := 0
@@ -209,10 +212,10 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 				t.Fatalf("backlog after a restart = %+v, want %+v", b, want)
 			}
 			_, statErr := os.Stat(path)
-			if keepsFile := tt.file != nil && cmp.Or(*tt.file != "", tt.synced > 0, tt.want == ticketLost); keepsFile != (statErr == nil) {
+			if keepsFile := tt.file != nil && cmp.Or(*tt.file != "", tt.aside, tt.want == ticketLost); keepsFile != (statErr == nil) {
 				t.Fatalf("file kept = %t, want %t", statErr == nil, keepsFile)
 			}
-			if wantLogged := tt.file != nil && *tt.file != "" && !tt.marker && !tt.discarded && (tt.state == "" || tt.state == ticketLost); (interrupted == 1) != wantLogged {
+			if wantLogged := tt.file != nil && *tt.file != "" && !tt.marker && !tt.aside && (tt.state == "" || tt.state == ticketLost); (interrupted == 1) != wantLogged {
 				t.Fatalf("interrupted events = %d, want logged %t", interrupted, wantLogged)
 			}
 		})

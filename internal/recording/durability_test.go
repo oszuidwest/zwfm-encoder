@@ -119,41 +119,25 @@ func TestDirectoryBarrierIsRetried(t *testing.T) {
 	}
 }
 
-// I3: a discard marks the ticket before the file goes, so a crash after that
-// leaves no upload and no reserved name. The mark keeps a state older versions
-// know: they delete a ticket with an unknown state, also when its file is still
-// there.
-func TestDiscardMarksTicketBeforeRemovingFile(t *testing.T) {
-	spool := t.TempDir()
+// I3: a discard that stops with its ticket still on disk leaves no upload and no
+// file after a restart.
+func TestInterruptedDiscardLeavesNoUpload(t *testing.T) {
+	spool, dir := t.TempDir(), t.TempDir()
 	ob := openRecovered(t, spool)
-	tk := ticket{Path: filepath.Join(spool, "rec.mp3")} // Local only.
-	if err := errors.Join(os.WriteFile(tk.Path, nil, 0o600), ob.newTicket(&tk)); err != nil {
+	tk := ticket{Path: filepath.Join(dir, "rec.mp3"), Dest: "d"}
+	if err := errors.Join(os.WriteFile(tk.Path, []byte("silence"), 0o600), ob.newTicket(&tk)); err != nil {
 		t.Fatal(err)
 	}
-	var atRemoval []ticket
-	original := removeEmptyRecording
-	t.Cleanup(func() { removeEmptyRecording = original })
-	removeEmptyRecording = func(path string) error {
-		atRemoval, _ = ob.load()
-		return original(path)
+	original := syncDir
+	t.Cleanup(func() { syncDir = original })
+	syncDir = func(string) error { return errDiskFull }
+	if err := ob.discard(&tk); !errors.Is(err, errDiskFull) {
+		t.Fatalf("discard = %v, want %v", err, errDiskFull)
 	}
-	reloaded := openRecovered(t, spool)
-	if len(atRemoval) != 1 || !atRemoval[0].Discarded || atRemoval[0].State != ticketRecording {
-		t.Fatalf("tickets when the file is removed = %+v, want one discarded in state recording", atRemoval)
-	}
-	assertTicketState(t, reloaded, tk.Path, "")
-}
-
-// I3: a discard only marks a ticket that was stored before.
-func TestDiscardCreatesNoTicket(t *testing.T) {
-	spool := t.TempDir()
-	ob := openRecovered(t, spool)
-	// The spool is not empty, so its removal fails and the discard stops there.
-	if err := ob.discard(&ticket{ID: "never-stored", State: ticketRecording, Path: spool}); err == nil {
-		t.Fatal("discard removed a directory with content")
-	}
-	if stored, err := filepath.Glob(filepath.Join(ob.dir, "*"+ticketSuffix)); err != nil || len(stored) > 0 {
-		t.Fatalf("tickets after a discard without one = %v, %v", stored, err)
+	syncDir = original
+	assertTicketState(t, openRecovered(t, spool), tk.Path, "")
+	if left, err := os.ReadDir(dir); err != nil || len(left) > 0 {
+		t.Fatalf("files after a restart = %v, %v", left, err)
 	}
 }
 
