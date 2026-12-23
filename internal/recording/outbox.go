@@ -272,8 +272,9 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 	return true
 }
 
+// persistRecovered keeps a ticket in a new state; that also ends a discard.
 func (o *outbox) persistRecovered(t *ticket, state ticketState, reason string) {
-	t.State, t.LastError = state, reason
+	t.State, t.LastError, t.Discarded = state, reason, false
 	if err := o.write(t); err != nil {
 		slog.Warn("cannot persist recovered ticket", "id", t.ID, "error", err)
 	}

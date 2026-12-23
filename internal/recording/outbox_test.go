@@ -200,6 +200,9 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 			}
 			waitRecovered(reloaded)
 			assertTicketState(t, reloaded, path, tt.want)
+			if kept, _ := ticketFor(reloaded, path); kept.Discarded {
+				t.Fatal("a kept ticket is still marked as discarded")
+			}
 			// /ready tells lost recordings from failed ones.
 			want := map[ticketState]UploadBacklog{ticketReady: {Pending: 1}, ticketFailed: {Failed: 1}, ticketLost: {Lost: 1}}[tt.want]
 			if b := (&Manager{outbox: reloaded, uploader: &uploader{now: time.Now}}).UploadBacklog(); b != want {
