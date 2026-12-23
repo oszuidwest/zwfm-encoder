@@ -41,11 +41,7 @@ func newTestEncoder(t *testing.T, cfg *config.Config) *encoder.Encoder {
 func TestStreamEditsReachARunningEncoder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "config.json")
-		cfg := config.New(path)
-		if err := cfg.Load(); err != nil {
-			t.Fatal(err)
-		}
+		cfg, path := freshConfig(t)
 		cfg.Audio.Input = "studio"
 		s := &Server{config: cfg, encoder: newTestEncoder(t, cfg)}
 		if err := s.encoder.Start(); err != nil {
@@ -86,7 +82,7 @@ func TestStreamEditsReachARunningEncoder(t *testing.T) {
 		assertStatus(t, sendByID(s.handleDeleteStream, http.MethodDelete, id, http.NoBody), http.StatusNoContent)
 		assertState("a delete", types.ProcessStopped)
 		events, _, err := eventlog.ReadLast(s.encoder.EventLogPath(), 1, 0, eventlog.FilterStream)
-		if last := mustJSON(t, events); err != nil || !strings.Contains(last, `"stream_stopped"`) || !strings.Contains(last, "not-an-ip:9000") {
+		if last := mustJSON(t, events); err != nil || !strings.Contains(last, `"stream_stopped"`) || !strings.Contains(last, `"stream_name":"not-an-ip:9000"`) {
 			t.Fatalf("delete logged %s, %v, want stream_stopped with the stream's name", last, err)
 		}
 	})

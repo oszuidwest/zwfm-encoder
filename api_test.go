@@ -46,11 +46,8 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 		{"regenerate-key", "warning", http.StatusOK},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			cfg := config.New(filepath.Join(dir, "config.json"))
-			if err := cfg.Load(); err != nil {
-				t.Fatal(err)
-			}
+			cfg, path := freshConfig(t)
+			dir := filepath.Dir(path)
 			update := validBaselineSettings(cfg)
 			update.AudioInput = "test-input"
 			listAudioDevice(t, update.AudioInput)
@@ -100,11 +97,7 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 
 func TestRegenerateKeyFailedSaveKeepsOldKey(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "config.json")
-	cfg := config.New(path)
-	if err := cfg.Load(); err != nil {
-		t.Fatal(err)
-	}
+	cfg, path := freshConfig(t)
 	oldKey := cfg.RecordingAPIKey()
 	// A directory in place of the file makes the rename fail, so nothing commits.
 	if err := os.Remove(path); err != nil {
@@ -698,12 +691,19 @@ func TestBuildHealthResponse(t *testing.T) {
 	}
 }
 
-func freshServer(t *testing.T) *Server {
+func freshConfig(t *testing.T) (cfg *config.Config, path string) {
 	t.Helper()
-	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
+	path = filepath.Join(t.TempDir(), "config.json")
+	cfg = config.New(path)
 	if err := cfg.Load(); err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
+	return cfg, path
+}
+
+func freshServer(t *testing.T) *Server {
+	t.Helper()
+	cfg, _ := freshConfig(t)
 	return &Server{config: cfg}
 }
 func decodeError(t *testing.T, body []byte) string {
@@ -920,10 +920,7 @@ func TestResolveS3TestSecret(t *testing.T) {
 // seededServer applies an update with valid defaults for unrelated required settings.
 func seededServer(t *testing.T, upd *config.SettingsUpdate) *Server {
 	t.Helper()
-	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	if err := cfg.Load(); err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
+	cfg, _ := freshConfig(t)
 	if upd.SilenceThreshold == 0 {
 		upd.SilenceThreshold = -40
 	}
@@ -1067,11 +1064,7 @@ func TestHandleAPIConfigReportsRecordingAPIKeyPresence(t *testing.T) {
 func TestSettingsRoundTripThroughAPIEveryField(t *testing.T) {
 	// Keep this test serial: the injected device list is package-wide.
 	listAudioDevice(t, validAPISettingsString("AudioInput"))
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	cfg := config.New(configPath)
-	if err := cfg.Load(); err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
+	cfg, configPath := freshConfig(t)
 	s := &Server{config: cfg, encoder: &encoder.Encoder{}}
 	var update *config.SettingsUpdate
 	for pass := range 3 {
