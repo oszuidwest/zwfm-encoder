@@ -2,6 +2,8 @@ package recording
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -253,6 +255,16 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 		}
 	}()
 	size := info.Size()
+	if t.SHA256 != "" {
+		// The path can name another file by now, such as after a share came back.
+		digest := sha256.New()
+		if _, err := io.Copy(digest, file); err != nil {
+			return fmt.Errorf("read recording before upload: %w", err)
+		}
+		if hex.EncodeToString(digest.Sum(nil)) != t.SHA256 {
+			return fmt.Errorf("the file at %s is not the recording that was finalized", t.Path)
+		}
+	}
 	if size == 0 {
 		return errRecordingLost
 	}

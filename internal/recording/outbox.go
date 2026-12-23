@@ -55,6 +55,7 @@ type ticket struct {
 	Codec             string      `json:"codec,omitempty"`
 	DeleteAfterUpload bool        `json:"delete_after_upload,omitempty"`
 	SyncedBytes       int64       `json:"synced_bytes,omitempty"`
+	SHA256            string      `json:"sha256,omitempty"` // What the encoder wrote; empty for an interrupted recording.
 	ReadyAt           time.Time   `json:"ready_at,omitzero"`
 	Attempts          int         `json:"attempts,omitempty"`
 	NextAttempt       time.Time   `json:"next_attempt,omitzero"`

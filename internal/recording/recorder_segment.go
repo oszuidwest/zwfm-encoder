@@ -2,8 +2,11 @@ package recording
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"os"
@@ -140,7 +143,7 @@ func (r *GenericRecorder) openSegment(job *prepareJob) (*segment, string, error)
 	select {
 	case <-r.exited: // Removed while the reservation hung: start nothing.
 	default:
-		result, err = startSegmentEncoder(&job.cfg, output.file)
+		result, err = startSegmentEncoder(&job.cfg, io.MultiWriter(inProcessRecordingSink(output.file), output.digest))
 	}
 	if err != nil {
 		job.lock.Lock()
@@ -176,9 +179,9 @@ func (r *GenericRecorder) reserveOutput(job *prepareJob) (*recordingOutput, erro
 
 var inProcessRecordingSink = func(f *os.File) io.Writer { return f }
 
-// startSegmentEncoder borrows the reserved file until the encoder finishes.
-var startSegmentEncoder = func(cfg *types.Recorder, file *os.File) (proc.Process, error) {
-	return proc.AsProcess(pcmts.StartEncoder(context.Background(), inProcessRecordingSink(file), cfg.Codec, cfg.Bitrate))
+// startSegmentEncoder borrows the output until the encoder finishes.
+var startSegmentEncoder = func(cfg *types.Recorder, out io.Writer) (proc.Process, error) {
+	return proc.AsProcess(pcmts.StartEncoder(context.Background(), out, cfg.Codec, cfg.Bitrate))
 }
 
 func (r *GenericRecorder) abandon(seg *segment) {
@@ -221,6 +224,7 @@ func prepareRecordingDir(storageMode types.StorageMode, dir string) error {
 // Its ticket belongs to the recorder until the output is committed.
 type recordingOutput struct {
 	file   *os.File
+	digest hash.Hash // SHA-256 of what the encoder wrote.
 	outbox *outbox
 	ticket ticket
 }
@@ -259,7 +263,7 @@ func (r *GenericRecorder) reserveRecordingOutput(path string, cfg *types.Recorde
 		r.outbox.publish(&t)
 		return nil, errors.Join(fmt.Errorf("create recording ticket: %w", err), file.Close(), r.outbox.discard(&t))
 	}
-	return &recordingOutput{file: file, outbox: r.outbox, ticket: t}, nil
+	return &recordingOutput{file: file, digest: sha256.New(), outbox: r.outbox, ticket: t}, nil
 }
 
 // sync makes what the encoder wrote so far durable and records how much that
@@ -285,6 +289,7 @@ func (o *recordingOutput) commit() error {
 	if o.ticket.Dest == "" {
 		return o.outbox.remove(&o.ticket)
 	}
+	o.ticket.SHA256 = hex.EncodeToString(o.digest.Sum(nil))
 	o.ticket.State, o.ticket.ReadyAt = ticketReady, time.Now()
 	return o.outbox.update(&o.ticket)
 }

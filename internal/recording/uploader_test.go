@@ -954,6 +954,38 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 	}
 }
 
+// The path of a waiting recording can come to name another file, such as when a
+// share returns: that file is neither uploaded nor removed.
+func TestUploadRefusesAnotherFileAtThePath(t *testing.T) {
+	t.Parallel()
+	store, cfg := newIdentityStore(t)
+	cfg.RecordingMode = types.RecordingOnDemand
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+	file := startCaptureTestRecorder(t, r)
+	recorded, other := []byte("recorded"), []byte("another!") // The same size.
+	r.WriteAudio(recorded)
+	r.Stop()
+	if err := errors.Join(os.Rename(file, file+".own"), os.WriteFile(file, other, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: r.spoolDir})
+	deliverDue(t, restarted)
+	assertTicketState(t, restarted.outbox, file, ticketReady)
+	assertRecordedCapture(t, file, other)
+
+	if err := os.Rename(file+".own", file); err != nil {
+		t.Fatal(err)
+	}
+	restarted.outbox.retryAllNow()
+	deliverDue(t, restarted)
+	assertDelivered(t, restarted, file)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.keys) != 1 || !bytes.Equal(store.objects[store.keys[0]].body, recorded) {
+		t.Fatalf("uploaded %q; want only the recording", store.objects)
+	}
+}
+
 func TestUploaderStopIsTerminal(t *testing.T) {
 	for _, started := range []bool{false, true} {
 		u := &uploader{outbox: &outbox{}, now: time.Now}
