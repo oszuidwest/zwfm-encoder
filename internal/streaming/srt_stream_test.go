@@ -101,7 +101,7 @@ func TestCallerStreamLifecycle(t *testing.T) {
 			if status.State != types.ProcessRunning || status.Error != "" || status.RetryCount != 0 {
 				t.Fatalf("status = %+v, want running without error or retries", status)
 			}
-			if started := events.last("stream_started"); started.mode != "caller" || started.message != "Connecting to "+stream.Endpoint() {
+			if started := events.last("stream_started"); started.name != stream.Endpoint() || started.mode != "caller" || started.message != "Connecting to "+stream.Endpoint() {
 				t.Fatalf("stream_started = %+v", started)
 			}
 			m.Stop(stream.ID)

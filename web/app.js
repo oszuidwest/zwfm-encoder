@@ -305,6 +305,7 @@ const normalizeEventGroups = (groups = {}) => ({
 document.addEventListener('alpine:init', () => {
     Alpine.data('encoderApp', () => ({
         view: 'dashboard',
+        dashboardLoad: null, // The configuration load of the last return to the dashboard
         settingsTab: 'audio',
 
         cardsOpen: readStorageObject(STORAGE_KEYS.SETTINGS_CARDS, {
@@ -512,6 +513,14 @@ document.addEventListener('alpine:init', () => {
             if (el.textContent !== text) el.textContent = text;
         },
 
+        // The problems behind the station verdict, without one the label already names.
+        statusDetails() {
+            return (this.ready?.components ?? [])
+                .filter(c => c.severity !== 'ok' && c.message !== this.ready.label)
+                .map(c => c.message)
+                .join(', ');
+        },
+
         get isEditMode() {
             return this.streamForm.id !== '';
         },
@@ -548,6 +557,8 @@ document.addEventListener('alpine:init', () => {
             await this.loadConfig();
             this.connectWebSocket();
             document.addEventListener('keydown', (e) => this.handleGlobalKeydown(e));
+            // The sidebar stays in reach on a scrolled page, but the next view starts at its top.
+            for (const key of ['view', 'settingsTab']) this.$watch(key, () => window.scrollTo(0, 0));
         },
 
         // Shared refresh for startup, config_changed, form entry and the return to the dashboard.
@@ -584,25 +595,17 @@ document.addEventListener('alpine:init', () => {
             const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName);
 
             // Escape: close secondary views.
-            if (event.key === 'Escape') {
-                if (this.view === 'settings') {
-                    this.cancelSettings();
-                    event.preventDefault();
-                } else if (this.view === 'stream-form' || this.view === 'recorder-form') {
-                    this.showDashboard();
-                    event.preventDefault();
-                }
+            if (event.key === 'Escape' && this.view !== 'dashboard') {
+                this.showDashboard();
+                event.preventDefault();
                 return;
             }
 
-            // Enter: Save settings (works from input fields, but not textarea/select)
-            if (event.key === 'Enter' && this.view === 'settings' && this.settingsDirty) {
-                const isTextareaOrSelect = ['TEXTAREA', 'SELECT'].includes(event.target.tagName);
-                if (!isTextareaOrSelect) {
-                    this.saveSettings();
-                    event.preventDefault();
-                    return;
-                }
+            // Enter: Save settings from an input field; on a button it presses that button.
+            if (event.key === 'Enter' && event.target.tagName === 'INPUT' && this.view === 'settings' && this.settingsDirty) {
+                this.saveSettings();
+                event.preventDefault();
+                return;
             }
 
             // Arrow keys: Navigate tabs in settings view
@@ -611,35 +614,31 @@ document.addEventListener('alpine:init', () => {
                     this.navigateTab(event.key === 'ArrowRight' ? 1 : -1);
                     event.preventDefault();
                 } else if (event.key === 'Home') {
-                    this.showTab(this.settingsTabs[0].id);
+                    this.focusTab(this.settingsTabs[0].id);
                     event.preventDefault();
                 } else if (event.key === 'End') {
-                    this.showTab(this.settingsTabs[this.settingsTabs.length - 1].id);
+                    this.focusTab(this.settingsTabs[this.settingsTabs.length - 1].id);
                     event.preventDefault();
                 }
             }
         },
 
         /**
-         * Navigates to adjacent tab in settings and focuses the tab button.
+         * Navigates to the adjacent tab in settings.
          * @param {number} direction - 1 for next, -1 for previous
          */
         navigateTab(direction) {
             const currentIndex = this.settingsTabs.findIndex(t => t.id === this.settingsTab);
             const newIndex = (currentIndex + direction + this.settingsTabs.length) % this.settingsTabs.length;
-            const newTabId = this.settingsTabs[newIndex].id;
-            this.showTab(newTabId);
-            // Focus the new tab button for continued keyboard navigation
-            this.$nextTick(() => {
-                document.getElementById(`tab-${newTabId}`)?.focus();
-            });
+            this.focusTab(this.settingsTabs[newIndex].id);
         },
 
-        // Reloads the saved configuration, unless a form holds unsaved edits; showDashboard() reloads once it closes.
-        refreshConfig() {
-            if (this.view !== 'settings' && this.view !== 'stream-form' && this.view !== 'recorder-form') {
-                this.loadConfig();
-            }
+        // Shows a tab and focuses its button for continued keyboard navigation.
+        focusTab(tabId) {
+            this.showTab(tabId);
+            this.$nextTick(() => {
+                document.getElementById(`tab-${tabId}`)?.focus();
+            });
         },
 
         // The server queues config_changed on every connection, so the tab
@@ -663,8 +662,9 @@ document.addEventListener('alpine:init', () => {
                     this.drawWaveform();
                 } else if (msg.type === 'status') {
                     this.handleStatus(msg);
-                } else if (msg.type === 'config_changed') {
-                    this.refreshConfig();
+                } else if (msg.type === 'config_changed' && this.view === 'dashboard') {
+                    // In a form, defer the refresh until showDashboard().
+                    this.loadConfig();
                 }
             };
 
@@ -872,23 +872,35 @@ document.addEventListener('alpine:init', () => {
 
 
         // Navigation
+        // The sidebar asks before it drops edits; Cancel and Escape already mean that.
+        confirmDiscard() {
+            const dirty = this.settingsDirty || this.streamFormDirty || this.recorderFormDirty;
+            return !dirty || confirm('Discard unsaved changes?');
+        },
+
+        navigate(view) {
+            this.dashboardLoad = null; // A later choice wins from settings that are still loading.
+            if (view === this.view || !this.confirmDiscard()) return;
+            if (view === 'settings') return this.showSettings();
+            this.showDashboard();
+        },
+
         showDashboard() {
             this.clearToasts();
             this.view = 'dashboard';
-            this.loadConfig();
             this.settingsDirty = false;
             this.streamFormDirty = false;
             this.recorderFormDirty = false;
+            this.dashboardLoad = this.loadConfig();
         },
 
-        /**
-         * Navigates to settings view and creates form copy from fresh config.
-         * Always fetches fresh data from server before opening.
-         */
         async showSettings() {
-            this.clearToasts();
-            // Fetch fresh config before opening settings
-            await this.loadConfig();
+            this.showDashboard();
+            const load = this.dashboardLoad;
+            const request = this.configRequests;
+            await load;
+            if (this.view !== 'dashboard' || this.dashboardLoad !== load) return;
+            if (this.configApplied < request) return; // The load failed; a save would write old values back.
 
             // Create form copy from config (convert ms to seconds for UI)
             this.settingsForm = {
@@ -946,7 +958,6 @@ document.addEventListener('alpine:init', () => {
                 recordingMaxDurationMinutes: this.config.recording_max_duration_minutes ?? 240,
                 platform: this.config.platform || ''
             };
-            this.settingsDirty = false;
             this.view = 'settings';
         },
 
@@ -970,10 +981,6 @@ document.addEventListener('alpine:init', () => {
 
         undoClearGraphSecret() {
             if (undoClearSecretField(this.settingsForm.graph, 'clientSecret', 'clearSecret')) this.markSettingsDirty();
-        },
-
-        cancelSettings() {
-            this.showDashboard();
         },
 
         /**
@@ -1283,9 +1290,8 @@ document.addEventListener('alpine:init', () => {
         /**
          * Deletes stream via REST API with confirmation.
          * @param {string} id - Stream ID to delete
-         * @param {boolean} [returnToDashboard=false] - Navigate to dashboard after delete
          */
-        async deleteStream(id, returnToDashboard = false) {
+        async deleteStream(id) {
             const stream = this.streams.find(s => s.id === id);
             if (!stream) return;
 
@@ -1296,8 +1302,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 await requestJSON(`${API.STREAMS}/${id}`, { method: 'DELETE' });
 
-                // Success - config_changed will trigger loadConfig()
-                if (returnToDashboard) this.showDashboard();
+                if (this.view === 'stream-form' && this.streamForm.id === id) this.showDashboard();
                 this.showToast('Stream deleted', 'success');
             } catch (err) {
                 delete this.deletingStreams[id];
@@ -1453,9 +1458,8 @@ document.addEventListener('alpine:init', () => {
         /**
          * Deletes a recorder via REST API with confirmation.
          * @param {string} id - Recorder ID to delete
-         * @param {boolean} returnToDashboard - Navigate to dashboard after delete
          */
-        async deleteRecorder(id, returnToDashboard = false) {
+        async deleteRecorder(id) {
             const recorder = this.recorders.find(r => r.id === id);
             if (!recorder) return;
 
@@ -1466,8 +1470,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 await requestJSON(`${API.RECORDERS}/${id}`, { method: 'DELETE' });
 
-                // Success - config_changed will trigger loadConfig()
-                if (returnToDashboard) this.showDashboard();
+                if (this.view === 'recorder-form' && this.recorderForm.id === id) this.showDashboard();
                 this.showToast('Recorder deleted', 'success');
             } catch (err) {
                 delete this.deletingRecorders[id];
@@ -2012,6 +2015,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         async signOut() {
+            if (!this.confirmDiscard()) return;
             try {
                 await requestJSON('/logout', { method: 'POST' });
                 window.location.assign('/login');

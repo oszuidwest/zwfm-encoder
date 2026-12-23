@@ -58,11 +58,10 @@ type StartEncoderFunc func(ctx context.Context, stream *types.Stream) (proc.Proc
 
 // Manager orchestrates multiple streams.
 type Manager struct {
-	startEncoder  StartEncoderFunc
-	streams       map[string]*Stream
-	mu            sync.RWMutex // Protects streams map
-	onEvent       EventCallback
-	getStreamName func(string) string
+	startEncoder StartEncoderFunc
+	streams      map[string]*Stream
+	mu           sync.RWMutex // Protects streams map
+	onEvent      EventCallback
 }
 
 // Stream represents a managed SRT stream to a server.
@@ -70,6 +69,7 @@ type Stream struct {
 	cancel     context.CancelCauseFunc // Stop owns cancellation, including a not-yet-published process.
 	result     proc.Process
 	state      types.ProcessState
+	name       string           // launch-time name, for events after the stream left the config
 	mode       types.StreamMode // snapshot of the launch-time mode, already defaulted via ModeOrDefault
 	lastError  string
 	startTime  time.Time
@@ -129,42 +129,28 @@ func NewManagerWith(start StartEncoderFunc) *Manager {
 	return &Manager{startEncoder: start, streams: make(map[string]*Stream)}
 }
 
-// SetEventCallback configures the event handler and stream name resolver.
-func (m *Manager) SetEventCallback(cb EventCallback, getStreamName func(string) string) {
+// SetEventCallback configures the event handler.
+func (m *Manager) SetEventCallback(cb EventCallback) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onEvent = cb
-	m.getStreamName = getStreamName
 }
 
-func (m *Manager) emitEventWithMode(
-	streamID string,
-	mode types.StreamMode,
-	event string,
-	message string,
-	errMsg string,
-	retryCount int,
-) {
+func (m *Manager) emitEvent(streamID string, stream *Stream, event, message, errMsg string, retryCount int) {
 	m.mu.RLock()
 	cb := m.onEvent
-	getName := m.getStreamName
-	modeText := ""
-	if mode != "" {
-		modeText = string(mode.OrDefault())
-	} else if stream, exists := m.streams[streamID]; exists && stream.mode != "" {
-		modeText = string(stream.mode.OrDefault())
-	}
 	m.mu.RUnlock()
-
-	if cb == nil {
-		return
+	if cb != nil {
+		cb(streamID, stream.name, string(stream.mode), event, message, errMsg, retryCount)
 	}
+}
 
-	var name string
-	if getName != nil {
-		name = getName(streamID)
+func (m *Manager) emitStarted(streamID string, stream *Stream) {
+	prefix := "Connecting to "
+	if stream.mode == types.StreamModeListener {
+		prefix = "Listening on "
 	}
-	cb(streamID, name, modeText, event, message, errMsg, retryCount)
+	m.emitEvent(streamID, stream, "stream_started", prefix+stream.name, "", 0)
 }
 
 // maybeEmitStable emits stream_stable only for the same running, unfailed stream instance.
@@ -179,7 +165,7 @@ func (m *Manager) maybeEmitStable(id string, started *Stream, failed context.Con
 	}
 	m.mu.Unlock()
 	if stable {
-		m.emitEventWithMode(id, started.mode, "stream_stable", "Stream connected and stable", "", 0)
+		m.emitEvent(id, started, "stream_stable", "Stream connected and stable", "", 0)
 	}
 }
 
@@ -241,7 +227,7 @@ func (m *Manager) StartIfActive(stream *types.Stream, active func() bool) (*Stre
 // A non-nil expected restricts the launch to replacing that exact entry, so a
 // retry monitor cannot revive a stream that Stop already removed.
 func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bool) (*Stream, error) {
-	placeholder, ctx, err := m.claimStream(stream, stream.ModeOrDefault(), expected, active)
+	placeholder, ctx, err := m.claimStream(stream, expected, active)
 	if placeholder == nil {
 		return nil, err
 	}
@@ -249,7 +235,7 @@ func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bo
 	// encoder then refuses to start, and the listener binds only while it owns
 	// the claim.
 	var started *Stream
-	if stream.ModeOrDefault() == types.StreamModeListener {
+	if placeholder.mode == types.StreamModeListener {
 		started, err = m.startListenerFanout(ctx, stream, placeholder)
 	} else {
 		started, err = m.startCaller(ctx, stream, placeholder, dialSRT(stream, callerSRTConfig(stream)))
@@ -270,7 +256,7 @@ func (m *Manager) start(stream *types.Stream, expected *Stream, active func() bo
 // the lock: the writer's error path acquires m.mu, and waiting while holding
 // the lock would deadlock.
 func (m *Manager) claimStream(
-	stream *types.Stream, mode types.StreamMode, expected *Stream, active func() bool,
+	stream *types.Stream, expected *Stream, active func() bool,
 ) (placeholder *Stream, ctx context.Context, err error) {
 	if err := stream.Validate(); err != nil {
 		return nil, nil, err
@@ -292,41 +278,44 @@ func (m *Manager) claimStream(
 		return nil, nil, nil // Stopped or replaced since the caller observed it
 	}
 
-	// Preserve retry state and capture old stream for writer cleanup
-	var oldStream *Stream
-	retryCount := 0
-	backoff := util.NewBackoff(types.InitialRetryDelay, types.MaxRetryDelay)
-	if exists {
-		oldStream = existing
-		if existing.backoff != nil {
-			retryCount = existing.retryCount
-			backoff = existing.backoff
-		}
-	}
-
 	// The placeholder has no result, audioCh, or writer - those are created
 	// after the encoder or fanout starts successfully.
 	ctx, cancel := context.WithCancelCause(context.Background())
 	placeholder = &Stream{
-		cancel:     cancel,
-		state:      types.ProcessStarting,
-		mode:       mode,
-		retryCount: retryCount,
-		backoff:    backoff,
+		cancel: cancel,
+		state:  types.ProcessStarting,
+		name:   stream.Endpoint(),
+		mode:   stream.ModeOrDefault(),
+	}
+	if exists && existing.backoff != nil {
+		placeholder.retryCount = existing.retryCount
+		placeholder.backoff = existing.backoff
+	} else {
+		placeholder.backoff = util.NewBackoff(types.InitialRetryDelay, types.MaxRetryDelay)
 	}
 	m.streams[stream.ID] = placeholder
 	m.mu.Unlock()
 
-	if oldStream != nil {
-		m.stopStreamResources(stream.ID, oldStream)
+	if exists {
+		m.stopStreamResources(stream.ID, existing)
 	}
 
 	return placeholder, ctx, nil
 }
 
-func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeholder *Stream, dial dialFunc) (*Stream, error) {
-	retryCount, backoff := placeholder.retryCount, placeholder.backoff
+func newRunningStream(placeholder *Stream) *Stream {
+	return &Stream{
+		cancel:     placeholder.cancel,
+		state:      types.ProcessRunning,
+		name:       placeholder.name,
+		mode:       placeholder.mode,
+		startTime:  time.Now(),
+		retryCount: placeholder.retryCount,
+		backoff:    placeholder.backoff,
+	}
+}
 
+func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeholder *Stream, dial dialFunc) (*Stream, error) {
 	slog.Info("starting stream", "stream_id", stream.ID, "host", stream.Host, "port", stream.Port, "codec", stream.Codec)
 
 	result, err := startSRTCaller(ctx, stream, dial, m.startEncoder)
@@ -334,16 +323,9 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
 
-	s := &Stream{
-		cancel:     placeholder.cancel,
-		result:     result,
-		state:      types.ProcessRunning,
-		mode:       stream.ModeOrDefault(),
-		startTime:  time.Now(),
-		retryCount: retryCount,
-		backoff:    backoff,
-		audioCh:    make(chan []byte, audioBufferSize),
-	}
+	s := newRunningStream(placeholder)
+	s.result = result
+	s.audioCh = make(chan []byte, audioBufferSize)
 	s.writerWg.Add(1)
 
 	m.mu.Lock()
@@ -370,14 +352,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		}
 	}(stream.ID)
 
-	m.emitEventWithMode(
-		stream.ID,
-		stream.ModeOrDefault(),
-		"stream_started",
-		fmt.Sprintf("Connecting to %s", stream.Endpoint()),
-		"",
-		0,
-	)
+	m.emitStarted(stream.ID, s)
 
 	return s, nil
 }
@@ -398,13 +373,11 @@ func (m *Manager) keepFailedStart(streamID string, placeholder *Stream, err erro
 		return nil, err
 	}
 	defer placeholder.inFlight.Done()
-	m.emitEventWithMode(streamID, placeholder.mode, "stream_error", "Stream failed", err.Error(), 0)
+	m.emitEvent(streamID, placeholder, "stream_error", "Stream failed", err.Error(), 0)
 	return placeholder, err
 }
 
 func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
-	retryCount, backoff := placeholder.retryCount, placeholder.backoff
-
 	fanout, err := srtfanout.NewServer(listenerFanoutConfig(stream))
 	if err != nil {
 		return m.keepFailedStart(stream.ID, placeholder, err)
@@ -426,15 +399,8 @@ func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream,
 		return m.keepFailedStart(stream.ID, placeholder, err)
 	}
 
-	s := &Stream{
-		cancel:     placeholder.cancel,
-		state:      types.ProcessRunning,
-		mode:       types.StreamModeListener,
-		startTime:  time.Now(),
-		retryCount: retryCount,
-		backoff:    backoff,
-		fanout:     fanout,
-	}
+	s := newRunningStream(placeholder)
+	s.fanout = fanout
 
 	if err := m.startListenerEncoderRun(ctx, stream.ID, s, stream); err != nil {
 		fanout.Shutdown()
@@ -454,14 +420,7 @@ func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream,
 	m.streams[stream.ID] = s
 	m.mu.Unlock()
 
-	m.emitEventWithMode(
-		stream.ID,
-		types.StreamModeListener,
-		"stream_started",
-		fmt.Sprintf("Listening on %s", stream.Endpoint()),
-		"",
-		0,
-	)
+	m.emitStarted(stream.ID, s)
 	return s, nil
 }
 
@@ -660,7 +619,7 @@ func (m *Manager) Stop(streamID string) {
 
 func (m *Manager) emitStopped(streamID string, stream *Stream) {
 	stream.inFlight.Wait()
-	m.emitEventWithMode(streamID, stream.mode, "stream_stopped", "Stream stopped by user", "", 0)
+	m.emitEvent(streamID, stream, "stream_stopped", "Stream stopped by user", "", 0)
 }
 
 // StopAll stops streams concurrently so a stalled encoder cannot delay the others.
@@ -815,7 +774,7 @@ func (m *Manager) emitIfOwned(streamID string, stream *Stream, event, message, e
 	stream.inFlight.Add(1)
 	m.mu.Unlock()
 	defer stream.inFlight.Done()
-	m.emitEventWithMode(streamID, stream.mode, event, message, errMsg, retries)
+	m.emitEvent(streamID, stream, event, message, errMsg, retries)
 	return true
 }
 
@@ -833,7 +792,7 @@ func (m *Manager) removeIfOwned(streamID string, stream *Stream) {
 	// The writer's error path acquires m.mu - waiting while holding
 	// the lock would deadlock.
 	if removed {
-		m.emitEventWithMode(streamID, stream.mode, "stream_stopped", "Stream stopped", "", 0)
+		m.emitEvent(streamID, stream, "stream_stopped", "Stream stopped", "", 0)
 		m.stopStreamResources(streamID, stream)
 	}
 }
@@ -1105,14 +1064,7 @@ monitor:
 				m.stopEncoderRun(streamID, stream.detachEncoderRun(nil))
 				return
 			}
-			m.emitEventWithMode(
-				streamID,
-				types.StreamModeListener,
-				"stream_started",
-				fmt.Sprintf("Listening on %s", cfg.Endpoint()),
-				"",
-				0,
-			)
+			m.emitStarted(streamID, stream)
 			break
 		}
 	}
@@ -1197,5 +1149,7 @@ func (m *Manager) recordListenerEncoderFailure(
 
 func (m *Manager) stopListenerAfterRetryEnd(streamID string, stream *Stream, reason string) {
 	slog.Info("listener encoder monitoring stopped", "stream_id", streamID, "reason", reason)
+	// Keep the entry visible to Stop until the listener has released its port.
+	stream.fanout.Shutdown()
 	m.removeIfOwned(streamID, stream)
 }

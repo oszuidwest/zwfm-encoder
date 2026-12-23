@@ -26,7 +26,7 @@ func TestInputOutageRestoredFromPreparedLog(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = e.Stop(); _ = e.Close() })
-			e.openNativeCapture = fakeOpen("pcm")
+			e.OpenNativeCapture = fakeOpen("pcm")
 			e.inputStableDelay = 100 * time.Millisecond
 			wantRecovery := mode == "open" || mode == "rotated"
 			if wantRecovery && !e.inputLostAt.Equal(lostAt) {
