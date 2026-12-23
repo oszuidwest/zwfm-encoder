@@ -195,6 +195,21 @@ func TestWebhookChannelRejectsNonSuccessStatus(t *testing.T) {
 	}
 }
 
+func TestSendWebhookErrorsLeaveOutURL(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for webhookURL, want := range map[string]string{
+		"http://127.0.0.1/hook":       "failed to send webhook request: context canceled",
+		"http://127.0.0.1/hook?a#%zz": "webhook URL is invalid",
+	} {
+		if err := sendWebhook(ctx, webhookURL, &WebhookPayload{}); err == nil || err.Error() != want {
+			t.Errorf("sendWebhook error = %v, want %s", err, want)
+		}
+	}
+}
+
 func TestWebhookChannelSubscribesOnlyToEnabledEvents(t *testing.T) {
 	t.Parallel()
 

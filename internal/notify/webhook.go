@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/config"
@@ -199,12 +201,17 @@ func sendWebhook(ctx context.Context, webhookURL string, payload *WebhookPayload
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(jsonData))
 	if err != nil {
-		return util.WrapError("create webhook request", err)
+		// The parse error quotes part of the URL.
+		return errors.New("webhook URL is invalid")
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := webhookClient.Do(req)
 	if err != nil {
+		// A *url.Error prints the webhook URL, which can hold a token.
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			err = urlErr.Err
+		}
 		return util.WrapError("send webhook request", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
