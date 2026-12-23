@@ -74,7 +74,7 @@ Connect the audio output of your audio processor to the HiFiBerry input. The enc
 
 On Linux the encoder captures through the kernel's ALSA interface, without alsa-lib. `default:CARD=<card>` opens device 0 of the card; `hw:` and `plughw:` names select a card and device. alsa-lib names such as `dsnoop` and devices defined in `asound.conf` are not supported. The device must support 48 kHz and 1–64 channels in S16_LE, S32_LE, S24_LE or S24_3LE. The encoder converts these samples to 16-bit stereo but does not resample. The capture subdevice it opens cannot be shared with another program.
 
-If the input fails or stops delivering audio (none within 30 seconds of opening, or a 10-second gap), the encoder reopens it every 3 to 15 seconds until it returns; streams and recorders keep running. The first failure logs `input_lost` and alerts every configured channel; `input_restored` follows after 10 seconds of steady audio, with the outage duration. An outage stays open across encoder stops and process restarts, so it alerts once. Changing the input under Settings -> Audio restarts the encoder. Recordings keep running through restarts and outages: after a second without audio a recorder writes silence, so a file keeps pace with the clock. Only stopping the encoder or the service ends them.
+If the input fails or stops delivering audio (none within 30 seconds of opening, or a 10-second gap), the encoder reopens it every 3 to 15 seconds until it returns; streams and recorders keep running. The first failure logs `input_lost` and alerts every configured channel; `input_restored` follows after 10 seconds of steady audio, with the outage duration. An outage stays open across encoder stops and process restarts, so it alerts once. Saving a different input under Settings -> Audio restarts the encoder. Recordings keep running through restarts and outages: after a second without audio a recorder writes silence, so a file keeps pace with the clock. Only stopping the encoder or the service ends them.
 
 ### Dante-compatible input
 
@@ -154,7 +154,7 @@ The template has triggers for silence, input loss, channel imbalance, overdue up
 Each recorder writes to local disk, S3, or both, with retention cleanup. Configure recorders in the web interface.
 
 - **Hourly** recorders start a new file on every whole hour with no gap between files, named after the local time, such as `<prefix>-YYYY-MM-DD-HH-00.<ext>`; the first file is named after its start minute. A repeated hour at the end of daylight saving time gets a `-2` suffix.
-- **On-demand** recorders are started and stopped from the web interface or the [Recording API](#recording-api).
+- **On-demand** recorders are started and stopped from their dashboard row or through the [Recording API](#recording-api).
 
 File names and S3 keys (`recordings/<prefix>/<filename>`) use the recorder's `file_prefix`: its name with only letters, digits, `-` and `_` (spaces become `-`), cut to 64 characters, plus `-2`, `-3` and so on when another recorder already has it, ignoring case. It is set once, so renaming a recorder does not move its files. Existing files are never overwritten.
 

@@ -219,6 +219,13 @@ const DEFAULT_RECORDER = {
 const storageNeedsLocal = (mode) => mode === 'local' || mode === 'both';
 const storageNeedsS3 = (mode) => mode === 's3' || mode === 'both';
 const streamMode = (stream) => stream?.mode || 'caller';
+const eventSubscriptions = (events) => ({
+    silence_start: events?.silence_start ?? true,
+    silence_end: events?.silence_end ?? true,
+    audio_dump: events?.audio_dump ?? true,
+    channel_imbalance_start: events?.channel_imbalance_start ?? false,
+    channel_imbalance_end: events?.channel_imbalance_end ?? false
+});
 // The saved settings as the form shows them, with seconds for milliseconds.
 const settingsFromConfig = (config = {}) => ({
     audioInput: config.audio_input || '',
@@ -235,13 +242,7 @@ const settingsFromConfig = (config = {}) => ({
     },
     silenceWebhook: '', // Never pre-fill; empty = keep saved unless clearWebhook is true.
     clearWebhook: false,
-    webhookEvents: {
-        silence_start: config.webhook_events?.silence_start ?? true,
-        silence_end: config.webhook_events?.silence_end ?? true,
-        audio_dump: config.webhook_events?.audio_dump ?? true,
-        channel_imbalance_start: config.webhook_events?.channel_imbalance_start ?? false,
-        channel_imbalance_end: config.webhook_events?.channel_imbalance_end ?? false
-    },
+    webhookEvents: eventSubscriptions(config.webhook_events),
     zabbix: {
         server: config.zabbix_server || '',
         port: config.zabbix_port || 10051,
@@ -264,13 +265,7 @@ const settingsFromConfig = (config = {}) => ({
         fromAddress: config.graph_from_address || '',
         recipients: config.graph_recipients || ''
     },
-    emailEvents: {
-        silence_start: config.email_events?.silence_start ?? true,
-        silence_end: config.email_events?.silence_end ?? true,
-        audio_dump: config.email_events?.audio_dump ?? true,
-        channel_imbalance_start: config.email_events?.channel_imbalance_start ?? false,
-        channel_imbalance_end: config.email_events?.channel_imbalance_end ?? false
-    },
+    emailEvents: eventSubscriptions(config.email_events),
     recordingApiKey: '', // Only populated after regenerate so hidden keys are not copyable.
     recordingMaxDurationMinutes: config.recording_max_duration_minutes ?? 240
 });
@@ -1616,20 +1611,12 @@ document.addEventListener('alpine:init', () => {
             return TIME_FORMATTER.format(new Date(ts));
         },
 
-        formatRelativeEventTime(value) {
-            const time = typeof value === 'number' ? value : new Date(value).getTime();
-            if (!Number.isFinite(time)) return '';
-
+        formatRelativeEventTime(time) {
             const diff = Math.max(0, Date.now() - time);
             if (diff < MS_PER_MINUTE) return 'just now';
             if (diff < 60 * MS_PER_MINUTE) return RELATIVE_TIME_FORMATTER.format(-Math.floor(diff / MS_PER_MINUTE), 'minute');
             if (diff < MS_PER_DAY) return RELATIVE_TIME_FORMATTER.format(-Math.floor(diff / (60 * MS_PER_MINUTE)), 'hour');
             return RELATIVE_TIME_FORMATTER.format(-Math.floor(diff / MS_PER_DAY), 'day');
-        },
-
-        eventTimeValue(event) {
-            const time = new Date(event?.ts).getTime();
-            return Number.isFinite(time) ? time : 0;
         },
 
         eventWindowLimitMessage() {
@@ -1649,26 +1636,12 @@ document.addEventListener('alpine:init', () => {
         },
 
         eventItemWhen(item, section) {
-            if (item.when) return item.when;
+            if (!item.sortTs) return ''; // An event without a timestamp
 
-            const time = this.eventItemReferenceTime(item, section);
-            if (!time) return '';
-
-            const relative = this.formatRelativeEventTime(time);
-            if (!relative) return '';
+            const relative = this.formatRelativeEventTime(item.sortTs);
             if (section === 'routine') return `last ${relative}`;
             if (item.statusText === 'Ongoing') return `since ${relative}`;
             return relative;
-        },
-
-        eventItemReferenceTime(item, section) {
-            const events = item.events || [];
-            if (section === 'resolved' && events.length > 0) {
-                const lastTime = this.eventTimeValue(events[events.length - 1]);
-                if (lastTime) return lastTime;
-            }
-            if (Number.isFinite(item.sortTs)) return item.sortTs;
-            return this.eventTimeValue(events[0]);
         },
 
         eventRowKey(event, index) {
