@@ -1090,7 +1090,7 @@ monitor:
 				streamID,
 				stream,
 				"stream_started",
-				fmt.Sprintf("Listening on %s", cfg.Endpoint()),
+				fmt.Sprintf("Listening on %s", stream.name),
 				"",
 				0,
 			)
