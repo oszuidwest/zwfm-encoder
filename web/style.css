@@ -1261,7 +1261,7 @@
     /* Form layout primitives for settings, streams, and recorders. */
     @scope (.form) {
         .group:not(:last-child),
-        .row:not(:last-child) > .group {
+        .row:not(:last-child) {
             margin-bottom: var(--space-6);
         }
 
@@ -1284,7 +1284,11 @@
         .row {
             display: grid;
             grid-template-columns: 1fr 1fr;
-            column-gap: var(--space-5);
+            gap: var(--space-6) var(--space-5);
+        }
+
+        .row > .group {
+            margin-bottom: 0;
         }
 
         .toggle {
@@ -1392,8 +1396,10 @@
     /* Settings view: tabs, panels, sections, and collapsible channel rows. */
     @scope (.settings) {
         .nav {
-            display: flex;
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
             align-items: center;
+            justify-items: start;
             gap: 1rem;
             margin: -0.75rem 0 0.75rem;
             padding-block: 0.75rem;
@@ -1403,8 +1409,11 @@
             background: var(--surface-page);
         }
 
+        .nav > :last-child {
+            justify-self: end;
+        }
+
         .nav h2 {
-            flex: 1;
             font-size: 1.5rem;
             font-weight: 600;
             color: var(--text-primary);
