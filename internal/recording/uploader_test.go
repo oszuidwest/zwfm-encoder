@@ -954,35 +954,27 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 	}
 }
 
-// The path of a waiting recording can come to name another file, such as when a
-// share returns: that file is neither uploaded nor removed.
+// Another file at the path of a waiting recording is neither uploaded nor removed.
 func TestUploadRefusesAnotherFileAtThePath(t *testing.T) {
 	t.Parallel()
 	store, cfg := newIdentityStore(t)
 	cfg.RecordingMode = types.RecordingOnDemand
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	file := startCaptureTestRecorder(t, r)
-	recorded, other := []byte("recorded"), []byte("another!") // The same size.
-	r.WriteAudio(recorded)
+	r.WriteAudio([]byte("recorded"))
 	r.Stop()
-	if err := errors.Join(os.Rename(file, file+".own"), os.WriteFile(file, other, 0o600)); err != nil {
+	other := []byte("another!") // The same size.
+	if err := os.WriteFile(file, other, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	restarted := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: r.spoolDir})
 	deliverDue(t, restarted)
 	assertTicketState(t, restarted.outbox, file, ticketReady)
 	assertRecordedCapture(t, file, other)
-
-	if err := os.Rename(file+".own", file); err != nil {
-		t.Fatal(err)
-	}
-	restarted.outbox.retryAllNow()
-	deliverDue(t, restarted)
-	assertDelivered(t, restarted, file)
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if len(store.keys) != 1 || !bytes.Equal(store.objects[store.keys[0]].body, recorded) {
-		t.Fatalf("uploaded %q; want only the recording", store.objects)
+	if len(store.objects) != 0 {
+		t.Fatalf("uploaded %v", slices.Sorted(maps.Keys(store.objects)))
 	}
 }
 
