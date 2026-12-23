@@ -3,9 +3,8 @@ import { expect, test } from 'bun:test';
 import { loadApp } from './appHarness.js';
 
 test('the sidebar asks before it drops edits, and never reloads the open view', async () => {
-    const answers = [false, false, true];
     let prompts = 0;
-    const { app } = loadApp({ confirm: () => answers[prompts++] });
+    const { app } = loadApp({ confirm: () => ++prompts > 2 });
     let loads = 0;
     app.loadConfig = async () => { loads++; };
 
@@ -27,6 +26,14 @@ test('the sidebar asks before it drops edits, and never reloads the open view', 
     expect(prompts).toBe(3);
     expect(app.settingsDirty).toBe(true);
     expect(loads).toBe(1);
+
+    for (const dirty of ['settingsDirty', 'streamFormDirty', 'recorderFormDirty']) {
+        app.view = 'settings';
+        app[dirty] = true;
+        app.navigate('dashboard');
+        expect(app[dirty]).toBe(false);
+    }
+    expect(prompts).toBe(6);
 });
 
 test('settings that finish loading late leave a later choice alone', async () => {
@@ -50,6 +57,34 @@ test('settings that finish loading late leave a later choice alone', async () =>
     loads[2]();
     await third;
     expect(app.view).toBe('stream-form');
+});
+
+test('settings open only on a configuration loaded since the click', async () => {
+    const answers = [];
+    const { app } = loadApp({ fetch: () => new Promise((resolve, reject) => answers.push({ resolve, reject })) });
+
+    const initial = app.loadConfig();
+    answers[0].resolve(Response.json({}));
+    await initial;
+    const failing = app.navigate('settings');
+    answers[1].reject(new TypeError('Failed to fetch'));
+    await failing;
+    expect(app.view).toBe('dashboard');
+
+    const overtaken = app.navigate('settings');
+    const refresh = app.loadConfig(); // A config_changed answered before the click's own load.
+    answers[3].resolve(Response.json({}));
+    await refresh;
+    answers[2].resolve(Response.json({}));
+    await overtaken;
+    expect(app.view).toBe('settings');
+
+    app.showDashboard();
+    const opening = app.navigate('settings');
+    app.loadConfig(); // A config_changed that is still waiting for its answer.
+    answers[5].resolve(Response.json({}));
+    await opening;
+    expect(app.view).toBe('settings');
 });
 
 test.each(['Stream', 'Recorder'])('a finished deletion closes only the form of the deleted item: %s', async (kind) => {

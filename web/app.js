@@ -897,8 +897,10 @@ document.addEventListener('alpine:init', () => {
         async showSettings() {
             this.showDashboard();
             const load = this.dashboardLoad;
+            const request = this.configRequests;
             await load;
             if (this.view !== 'dashboard' || this.dashboardLoad !== load) return;
+            if (this.configApplied < request) return; // The load failed; a save would write old values back.
 
             // Create form copy from config (convert ms to seconds for UI)
             this.settingsForm = {
