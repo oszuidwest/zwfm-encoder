@@ -145,6 +145,14 @@ func (m *Manager) emitEvent(streamID string, stream *Stream, event, message, err
 	}
 }
 
+func (m *Manager) emitStarted(streamID string, stream *Stream) {
+	prefix := "Connecting to "
+	if stream.mode == types.StreamModeListener {
+		prefix = "Listening on "
+	}
+	m.emitEvent(streamID, stream, "stream_started", prefix+stream.name, "", 0)
+}
+
 // maybeEmitStable emits stream_stable only for the same running, unfailed stream instance.
 // Pointer identity protects fast restarts that reuse the stream ID.
 func (m *Manager) maybeEmitStable(id string, started *Stream, failed context.Context) {
@@ -350,14 +358,7 @@ func (m *Manager) startCaller(ctx context.Context, stream *types.Stream, placeho
 		}
 	}(stream.ID)
 
-	m.emitEvent(
-		stream.ID,
-		s,
-		"stream_started",
-		fmt.Sprintf("Connecting to %s", stream.Endpoint()),
-		"",
-		0,
-	)
+	m.emitStarted(stream.ID, s)
 
 	return s, nil
 }
@@ -435,14 +436,7 @@ func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream,
 	m.streams[stream.ID] = s
 	m.mu.Unlock()
 
-	m.emitEvent(
-		stream.ID,
-		s,
-		"stream_started",
-		fmt.Sprintf("Listening on %s", stream.Endpoint()),
-		"",
-		0,
-	)
+	m.emitStarted(stream.ID, s)
 	return s, nil
 }
 
@@ -1086,14 +1080,7 @@ monitor:
 				m.stopEncoderRun(streamID, stream.detachEncoderRun(nil))
 				return
 			}
-			m.emitEvent(
-				streamID,
-				stream,
-				"stream_started",
-				fmt.Sprintf("Listening on %s", stream.name),
-				"",
-				0,
-			)
+			m.emitStarted(streamID, stream)
 			break
 		}
 	}
