@@ -119,15 +119,12 @@ func TestDirectoryBarrierIsRetried(t *testing.T) {
 	}
 }
 
-// I3: a discard marks the ticket before the file goes, so a crash in between
+// I3: a discard marks the ticket before the file goes, so a crash after that
 // leaves no upload. The mark keeps a state older versions know: they delete a
 // ticket with an unknown state, also when its file is still there.
 func TestDiscardMarksTicketBeforeRemovingFile(t *testing.T) {
 	spool := t.TempDir()
-	ob, err := openRecovered(spool, func(*ticket) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	ob := openRecovered(t, spool)
 	tk := ticket{Path: filepath.Join(spool, "rec.mp3"), Dest: "d"}
 	if err := errors.Join(os.WriteFile(tk.Path, nil, 0o600), ob.newTicket(&tk)); err != nil {
 		t.Fatal(err)
@@ -139,10 +136,7 @@ func TestDiscardMarksTicketBeforeRemovingFile(t *testing.T) {
 		atRemoval, _ = ob.load()
 		return original(path)
 	}
-	reloaded, err := openRecovered(spool, func(*ticket) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	reloaded := openRecovered(t, spool)
 	if len(atRemoval) != 1 || !atRemoval[0].Discarded || atRemoval[0].State != ticketRecording {
 		t.Fatalf("tickets when the file is removed = %+v, want one discarded in state recording", atRemoval)
 	}
@@ -167,9 +161,9 @@ func TestFailedReservationLeavesNoUpload(t *testing.T) {
 	}
 	syncDir = original
 	assertNoRecording(t, path)
-	restarted, err := openRecovered(r.spoolDir, func(*ticket) {})
-	if err != nil {
-		t.Fatal(err)
+	if !r.outbox.hasPath(path) {
+		t.Fatal("a retry can reuse the name of a ticket still on disk")
 	}
+	restarted := openRecovered(t, r.spoolDir)
 	assertTicketState(t, restarted, path, "")
 }

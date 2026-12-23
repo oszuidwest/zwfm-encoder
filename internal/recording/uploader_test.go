@@ -381,10 +381,7 @@ func TestCloseAbortsMultipartUpload(t *testing.T) {
 	if len(store.multipart) != 0 || len(store.objects) != 0 {
 		t.Errorf("after Close: %d multipart uploads left open, %d objects", len(store.multipart), len(store.objects))
 	}
-	restarted, err := openRecovered(m.spoolDir, func(*ticket) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	restarted := openRecovered(t, m.spoolDir)
 	if got, _ := ticketFor(restarted, tk.Path); got.ID != tk.ID || got.State != ticketReady || got.Attempts != tk.Attempts || got.Key != tk.Key {
 		t.Errorf("ticket after Close = %+v, want it ready as before", got)
 	}

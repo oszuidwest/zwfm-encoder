@@ -322,8 +322,8 @@ func (o *outbox) fail(t *ticket, cause error) {
 }
 
 // discard deletes a recording without audio, then its ticket. It marks the
-// ticket first, so a crash in between does not leave one that waits for the
-// file. When the removal fails, the ticket keeps the file out of uploads.
+// ticket first: recovery drops a marked ticket whose file is gone. When the
+// removal fails, the ticket keeps the file out of uploads.
 func (o *outbox) discard(t *ticket) error {
 	t.Discarded = true
 	if err := o.write(t); err != nil { // A full spool must not keep the file.

@@ -237,10 +237,7 @@ func newTestRecorder(t testing.TB, cfg GenericRecorderConfig) *GenericRecorder {
 		cfg.SpoolDir = t.TempDir()
 	}
 	if cfg.Outbox == nil {
-		ob, err := openRecovered(cfg.SpoolDir, func(*ticket) {})
-		if err != nil {
-			t.Fatal(err)
-		}
+		ob := openRecovered(t, cfg.SpoolDir)
 		cfg.Outbox = ob
 	}
 	r := NewGenericRecorder(cfg)
