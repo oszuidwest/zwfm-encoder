@@ -591,11 +591,6 @@
         opacity: 0.8;
     }
 
-    .segmented-btn:disabled {
-        cursor: not-allowed;
-        opacity: 0.35;
-    }
-
     .segmented-btn[aria-pressed="true"] {
         background: var(--neutral-600);
         border-color: var(--neutral-600);

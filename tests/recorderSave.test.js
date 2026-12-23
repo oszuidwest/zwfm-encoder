@@ -65,4 +65,10 @@ test('switching the stream mode and back keeps what was filled in', () => {
     expect(app.streamForm).toMatchObject(push);
     app.setStreamMode('listener');
     expect(app.streamForm.port).toBe(9001);
+
+    // A bind address is no server to push to.
+    app.config.streams = [{ id: 'b', mode: 'listener', host: '0.0.0.0', port: 9000 }];
+    app.showStreamForm('b');
+    app.setStreamMode('caller');
+    expect(app.streamForm.host).toBe('');
 });

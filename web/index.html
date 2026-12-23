@@ -257,10 +257,10 @@
                                 <span class="host" x-text="recorder.name"></span>
                                 <template x-if="recorder.recording_mode === 'ondemand' && recorder.enabled">
                                     <button class="btn" data-variant="secondary" data-size="sm" type="button"
-                                            :disabled="recorderStatuses[recorder.id]?.state === 'stopping' || (!recorderActive(recorder.id) && !(recordingAvailable && encoderRunning))"
-                                            :aria-label="`${recorderActive(recorder.id) ? 'Stop' : 'Start'} ${recorder.name}`"
-                                            @click="recorderAction(recorder.id, recorderActive(recorder.id) ? 'stop' : 'start')"
-                                            x-text="recorderActive(recorder.id) ? 'Stop' : 'Start'"></button>
+                                            :disabled="recorderStatuses[recorder.id]?.state === 'stopping' || !(d.active || recordingAvailable && encoderRunning)"
+                                            :aria-label="`${d.active ? 'Stop' : 'Start'} ${recorder.name}`"
+                                            @click="recorderAction(recorder.id, d.active ? 'stop' : 'start')"
+                                            x-text="d.active ? 'Stop' : 'Start'"></button>
                                 </template>
                                 <button class="icon-btn" data-variant="edit" type="button" tabindex="0" title="Edit" aria-label="Edit recorder"
                                         @click="showRecorderForm(recorder.id)">
@@ -287,136 +287,37 @@
         <!-- Events -->
         <div id="events-view" x-show="view === 'events'" x-cloak>
             <h2 class="page-title">Events</h2>
-            <div class="panel events-panel" x-data="{ get groups() { return eventHistoryGroups } }" x-effect="if (eventFilter && eventGroupCount(groups, eventFilter) === 0) eventFilter = ''">
+            <div class="panel events-panel" x-effect="if (eventFilter && eventGroupCount(eventFilter) === 0) eventFilter = ''">
                 <div class="event-filter" role="group" aria-label="Filter events by status">
                     <button type="button" class="filter-pill" :class="{ active: !eventFilter }" :aria-pressed="(!eventFilter).toString()" @click="eventFilter = ''">All</button>
                     <template x-for="groupFilter in eventGroupFilters" :key="groupFilter.key">
-                        <button type="button" class="filter-pill" x-show="eventGroupCount(groups, groupFilter.key) > 0" :class="{ active: eventFilter === groupFilter.key }" :aria-pressed="(eventFilter === groupFilter.key).toString()" @click="eventFilter = groupFilter.key">
+                        <button type="button" class="filter-pill" x-show="eventGroupCount(groupFilter.key) > 0" :class="{ active: eventFilter === groupFilter.key }" :aria-pressed="(eventFilter === groupFilter.key).toString()" @click="eventFilter = groupFilter.key">
                             <span class="filter-dot" :class="groupFilter.key"></span>
                             <span x-text="groupFilter.label"></span>
-                            <span class="filter-pill-count" x-text="eventGroupCount(groups, groupFilter.key)"></span>
+                            <span class="filter-pill-count" x-text="eventGroupCount(groupFilter.key)"></span>
                         </button>
                     </template>
                 </div>
 
-                <div class="event-list" x-show="visibleEventGroupKeys(groups).length > 0">
-                    <template x-if="sectionVisible(groups, 'attention')">
+                <div class="event-list" x-show="visibleEventSections().length > 0">
+                    <template x-for="section in visibleEventSections()" :key="section.key">
                         <div>
-                            <div class="event-section-heading attention">
-                                <span>Needs attention</span>
-                            </div>
-                            <template x-for="item in groups.attention" :key="item.key">
+                            <div class="event-section-heading" :class="section.key" x-text="section.label"></div>
+                            <template x-for="item in eventHistoryGroups[section.key]" :key="item.key">
                                 <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
                                     <div class="event-row-main">
                                         <span class="event-state-dot"></span>
                                         <span class="event-title" x-text="item.title"></span>
                                         <span class="event-source" x-text="item.source"></span>
-                                        <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
-                                        <button type="button" class="event-toggle" x-show="eventItemHasTrail(item)" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
+                                        <span class="event-status" :class="section.key === 'activity' ? 'plain' : eventRowStateClass(item)" x-text="item.statusText"></span>
+                                        <button type="button" class="event-toggle" x-show="section.key === 'routine' || eventItemHasTrail(item)" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
                                     </div>
                                     <div class="event-row-meta">
                                         <template x-for="chip in item.chips" :key="chip">
                                             <span class="event-chip" x-text="chip"></span>
                                         </template>
                                         <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
-                                        <span class="event-when" x-text="eventItemWhen(item, 'attention')"></span>
-                                    </div>
-                                    <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
-                                        <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
-                                            <div class="event-trail-row">
-                                                <time class="event-trail-time" :datetime="trailEvent.ts" x-text="formatEventTime(trailEvent.ts)"></time>
-                                                <span class="event-trail-label" x-text="trailEvent.label || trailEvent.type"></span>
-                                                <span class="event-trail-detail" x-text="trailEvent.detail || trailEvent.msg || ''"></span>
-                                            </div>
-                                        </template>
-                                        <div class="event-trail-more" x-show="eventTrailMoreCount(item) > 0" x-text="'+' + eventTrailMoreCount(item) + ' older events'"></div>
-                                    </div>
-                                </article>
-                            </template>
-                        </div>
-                    </template>
-
-                    <template x-if="sectionVisible(groups, 'resolved')">
-                        <div>
-                            <div class="event-section-heading">
-                                <span>Resolved</span>
-                            </div>
-                            <template x-for="item in groups.resolved" :key="item.key">
-                                <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
-                                    <div class="event-row-main">
-                                        <span class="event-state-dot"></span>
-                                        <span class="event-title" x-text="item.title"></span>
-                                        <span class="event-source" x-text="item.source"></span>
-                                        <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
-                                        <button type="button" class="event-toggle" x-show="eventItemHasTrail(item)" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
-                                    </div>
-                                    <div class="event-row-meta">
-                                        <template x-for="chip in item.chips" :key="chip">
-                                            <span class="event-chip" x-text="chip"></span>
-                                        </template>
-                                        <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
-                                        <span class="event-when" x-text="eventItemWhen(item, 'resolved')"></span>
-                                    </div>
-                                    <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
-                                        <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
-                                            <div class="event-trail-row">
-                                                <time class="event-trail-time" :datetime="trailEvent.ts" x-text="formatEventTime(trailEvent.ts)"></time>
-                                                <span class="event-trail-label" x-text="trailEvent.label || trailEvent.type"></span>
-                                                <span class="event-trail-detail" x-text="trailEvent.detail || trailEvent.msg || ''"></span>
-                                            </div>
-                                        </template>
-                                        <div class="event-trail-more" x-show="eventTrailMoreCount(item) > 0" x-text="'+' + eventTrailMoreCount(item) + ' older events'"></div>
-                                    </div>
-                                </article>
-                            </template>
-                        </div>
-                    </template>
-
-                    <template x-if="sectionVisible(groups, 'activity')">
-                        <div>
-                            <div class="event-section-heading">
-                                <span>Activity</span>
-                            </div>
-                            <template x-for="item in groups.activity" :key="item.key">
-                                <article class="event-row" :class="eventRowStateClass(item)">
-                                    <div class="event-row-main">
-                                        <span class="event-state-dot"></span>
-                                        <span class="event-title" x-text="item.title"></span>
-                                        <span class="event-source" x-text="item.source"></span>
-                                        <span class="event-status plain" x-text="item.statusText"></span>
-                                    </div>
-                                    <div class="event-row-meta">
-                                        <template x-for="chip in item.chips" :key="chip">
-                                            <span class="event-chip" x-text="chip"></span>
-                                        </template>
-                                        <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
-                                        <span class="event-when" x-text="eventItemWhen(item, 'activity')"></span>
-                                    </div>
-                                </article>
-                            </template>
-                        </div>
-                    </template>
-
-                    <template x-if="sectionVisible(groups, 'routine')">
-                        <div>
-                            <div class="event-section-heading">
-                                <span>Routine</span>
-                            </div>
-                            <template x-for="item in groups.routine" :key="item.key">
-                                <article class="event-row" :class="eventRowStateClass(item) + (isEventRowOpen(item.key) ? ' is-open' : '')">
-                                    <div class="event-row-main">
-                                        <span class="event-state-dot"></span>
-                                        <span class="event-title" x-text="item.title"></span>
-                                        <span class="event-source" x-text="item.source"></span>
-                                        <span class="event-status" :class="eventRowStateClass(item)" x-text="item.statusText"></span>
-                                        <button type="button" class="event-toggle" :aria-label="eventToggleLabel(item)" :aria-expanded="isEventRowOpen(item.key).toString()" :aria-controls="eventTrailId(item)" @click="toggleEventRow(item.key)" x-html="icons.chevronDown"></button>
-                                    </div>
-                                    <div class="event-row-meta">
-                                        <template x-for="chip in item.chips" :key="chip">
-                                            <span class="event-chip" x-text="chip"></span>
-                                        </template>
-                                        <span class="event-detail" x-show="item.detail" x-text="item.detail"></span>
-                                        <span class="event-when" x-text="eventItemWhen(item, 'routine')"></span>
+                                        <span class="event-when" x-text="eventItemWhen(item, section.key)"></span>
                                     </div>
                                     <div class="event-trail" :id="eventTrailId(item)" x-show="isEventRowOpen(item.key)">
                                         <template x-for="(trailEvent, trailIndex) in visibleEventTrail(item)" :key="eventRowKey(trailEvent, trailIndex)">
@@ -437,7 +338,7 @@
                 <div class="event-empty event-error" x-show="eventsError && !eventsLoading">
                     <p x-text="eventsError"></p>
                 </div>
-                <div class="event-empty" x-show="!eventsError && !eventsLoading && visibleEventGroupKeys(groups).length === 0">
+                <div class="event-empty" x-show="!eventsError && !eventsLoading && visibleEventSections().length === 0">
                     <p x-text="eventFilter ? 'No matching events' : 'No events yet'"></p>
                 </div>
                 <div class="event-loading" x-show="eventsLoading">
@@ -505,10 +406,6 @@
                                 <span class="channel-name">Silence Detection</span>
                                 <span class="channel-summary" x-text="audioCardStatus('silence').summary"></span>
                             </span>
-                            <span class="channel-status"
-                                  x-show="audioCardStatus('silence').pill"
-                                  :class="audioCardStatus('silence').pill?.cls"
-                                  x-text="audioCardStatus('silence').pill?.label"></span>
                             <span class="channel-chevron icon-container" x-html="icons.chevronDown" aria-hidden="true"></span>
                         </button>
                         <div class="channel-body" id="card-silence" x-show="cardsOpen.silence" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">
@@ -550,10 +447,6 @@
                                 <span class="channel-name">Channel Imbalance</span>
                                 <span class="channel-summary" x-text="audioCardStatus('imbalance').summary"></span>
                             </span>
-                            <span class="channel-status"
-                                  x-show="audioCardStatus('imbalance').pill"
-                                  :class="audioCardStatus('imbalance').pill?.cls"
-                                  x-text="audioCardStatus('imbalance').pill?.label"></span>
                             <span class="channel-chevron icon-container" x-html="icons.chevronDown" aria-hidden="true"></span>
                         </button>
                         <div class="channel-body" id="card-imbalance" x-show="cardsOpen.imbalance" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">
@@ -595,10 +488,6 @@
                                 <span class="channel-name">Metering</span>
                                 <span class="channel-summary" x-text="audioCardStatus('metering').summary"></span>
                             </span>
-                            <span class="channel-status"
-                                  x-show="audioCardStatus('metering').pill"
-                                  :class="audioCardStatus('metering').pill?.cls"
-                                  x-text="audioCardStatus('metering').pill?.label"></span>
                             <span class="channel-chevron icon-container" x-html="icons.chevronDown" aria-hidden="true"></span>
                         </button>
                         <div class="channel-body" id="card-metering" x-show="cardsOpen.metering" x-cloak x-transition:enter="channel-body-enter" x-transition:leave="channel-body-leave">

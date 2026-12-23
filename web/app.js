@@ -71,7 +71,6 @@ const EVENT_GROUP_FILTERS = [
     { key: 'activity', label: 'Activity' },
     { key: 'routine', label: 'Routine' },
 ];
-const EVENT_GROUP_FILTER_KEYS = EVENT_GROUP_FILTERS.map(filter => filter.key);
 
 /**
  * Performs an API request with an optional JSON body. Returns the parsed
@@ -882,10 +881,8 @@ document.addEventListener('alpine:init', () => {
             if (view === this.view || !this.confirmDiscard()) return;
             if (view === 'settings') return this.showSettings();
             this.showDashboard();
-            if (view === 'events') {
-                this.view = view;
-                void this.loadEvents();
-            }
+            this.view = view;
+            if (view === 'events') void this.loadEvents();
         },
 
         showDashboard() {
@@ -1067,16 +1064,15 @@ document.addEventListener('alpine:init', () => {
             return streamMode(stream) === 'listener';
         },
 
-        // Each mode keeps its own address and encoding, so a look at the other one loses nothing. A stream has one password.
+        // The other mode's address and encoding wait in otherMode, so a look at it loses nothing. A stream has one password.
         setStreamMode(mode) {
             const form = this.streamForm;
-            const previousMode = streamMode(form);
-            if (previousMode === mode) return;
+            if (streamMode(form) === mode) return;
             const { host, port, stream_id, codec, bitrate } = form;
             const listener = { host: '', stream_id: '', codec: 'opus', bitrate: 0, port: this.isEditMode ? port : 9000 };
-            Object.assign(form, form.drafts?.[mode] ?? (mode === 'listener' ? listener : {}), {
+            Object.assign(form, form.otherMode ?? (mode === 'listener' ? listener : { host: '' }), {
                 mode,
-                drafts: { ...form.drafts, [previousMode]: { host, port, stream_id, codec, bitrate } }
+                otherMode: { host, port, stream_id, codec, bitrate }
             });
             this.markStreamFormDirty();
         },
@@ -1264,7 +1260,7 @@ document.addEventListener('alpine:init', () => {
             const stream = this.streams.find(s => s.id === id);
             if (!stream) return;
 
-            if (!confirm(`Delete "${stream.host}:${stream.port}"? This action cannot be undone.`)) return;
+            if (!confirm(`Delete "${this.streamTitle(stream)}"? This action cannot be undone.`)) return;
 
             this.deletingStreams[id] = stream.created_at;
 
@@ -1465,10 +1461,6 @@ document.addEventListener('alpine:init', () => {
             return `${recorder.recording_mode === 'hourly' ? 'Hourly' : 'On-Demand'} to ${storage[recorder.storage_mode]}`;
         },
 
-        recorderActive(id) {
-            return ['running', 'starting'].includes(this.recorderStatuses[id]?.state);
-        },
-
         async testRecorderS3() {
             this.startTestState('recorderS3');
 
@@ -1536,6 +1528,7 @@ document.addEventListener('alpine:init', () => {
             return {
                 stateClass,
                 statusText,
+                active: ['running', 'starting'].includes(status.state),
                 showError,
                 lastError: status.error || ''
             };
@@ -1639,7 +1632,7 @@ document.addEventListener('alpine:init', () => {
          * Always requests the full newest-first window (no server-side
          * filtering) so the server can pair problem/recovery events across it;
          * the status-section filter is applied in the template via
-         * sectionVisible().
+         * visibleEventSections().
          * @param {boolean} reset - If true, resets pagination and replaces events
          */
         async loadEvents(reset = true) {
@@ -1716,21 +1709,14 @@ document.addEventListener('alpine:init', () => {
 
         // eventGroupCount returns how many items the named section contributes.
         // Routine collapses to one row but reports its underlying event count.
-        eventGroupCount(groups, key) {
-            if (key === 'routine') return groups.routineCount || 0;
-            return (groups[key] || []).length;
+        eventGroupCount(key) {
+            return key === 'routine' ? this.eventHistoryGroups.routineCount : this.eventHistoryGroups[key].length;
         },
 
-        // sectionVisible reports whether a section should render given the active
-        // status filter: it must be non-empty and either unfiltered or selected.
-        sectionVisible(groups, key) {
-            return this.eventGroupCount(groups, key) > 0 &&
-                (!this.eventFilter || this.eventFilter === key);
-        },
-
-        // visibleEventGroupKeys lists the sections to render under the active filter.
-        visibleEventGroupKeys(groups) {
-            return EVENT_GROUP_FILTER_KEYS.filter(key => this.sectionVisible(groups, key));
+        // visibleEventSections lists the sections with events, or only the one the status filter selects.
+        visibleEventSections() {
+            return EVENT_GROUP_FILTERS.filter(({ key }) =>
+                this.eventGroupCount(key) > 0 && (!this.eventFilter || this.eventFilter === key));
         },
 
         eventItemWhen(item, section) {
@@ -1905,7 +1891,7 @@ document.addEventListener('alpine:init', () => {
             // The change is saved: leave the form that sent it, where Save would add it again.
             if (err.committed) {
                 const open = { 'stream-form': this.streamForm, 'recorder-form': this.recorderForm, settings: this.settingsForm }[this.view];
-                if (form && form === open) this.showDashboard();
+                if (form === open) this.showDashboard();
                 else this.loadConfig();
             }
             if (err.errors?.length) {
