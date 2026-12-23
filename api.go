@@ -396,12 +396,11 @@ func (s *Server) handleDeleteStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Stop before removing the config: the stream_stopped event looks up the name there.
-	s.encoder.StopStream(id)
-
 	err := s.config.RemoveStream(id)
-	// Catch any start that claimed the stream after the first stop.
-	s.encoder.StopStream(id)
+	if config.Committed(err) {
+		// Stop after the removal, so no later start can find the stream.
+		s.encoder.StopStream(id)
+	}
 	if err != nil {
 		s.writeConfigError(w, err)
 		return

@@ -116,7 +116,7 @@ func (o *captureOpener) opened() []*fakeCapture {
 func newNativeCaptureTestEncoder(t *testing.T, opener *captureOpener) (e *Encoder, logPath string) {
 	t.Helper()
 	e = newSourceLifecycleTestEncoder(t)
-	e.openNativeCapture = opener.Open
+	e.OpenNativeCapture = opener.Open
 	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
 	return e, attachEventLog(t, e)
 }
@@ -364,7 +364,7 @@ func TestOpenNativePassesTheDeviceAndAFailure(t *testing.T) {
 	t.Parallel()
 	errBusy := errors.New("device busy")
 	var device string
-	e := &Encoder{inputStartupTimeout: time.Minute, openNativeCapture: func(_ context.Context, d string) (audio.Source, error) {
+	e := &Encoder{inputStartupTimeout: time.Minute, OpenNativeCapture: func(_ context.Context, d string) (audio.Source, error) {
 		device = d
 		return (*fakeCapture)(nil), errBusy // a typed nil must not leak out
 	}}
@@ -379,7 +379,7 @@ func TestOpenNativeReportsACancel(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	e := &Encoder{inputStartupTimeout: time.Minute, openNativeCapture: hang}
+	e := &Encoder{inputStartupTimeout: time.Minute, OpenNativeCapture: hang}
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(20*time.Millisecond, cancel)
 	if _, err := e.openNative(ctx, "mic"); !errors.Is(err, context.Canceled) {

@@ -22,11 +22,11 @@ type streamEventRecorder struct {
 
 func recordStreamEvents(m *Manager) *streamEventRecorder {
 	r := &streamEventRecorder{}
-	m.SetEventCallback(func(_, _, mode, event, message, errMsg string, _ int) {
+	m.SetEventCallback(func(_, name, mode, event, message, errMsg string, _ int) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.events = append(r.events, streamEventForTest{mode: mode, event: event, message: message, err: errMsg})
-	}, nil)
+		r.events = append(r.events, streamEventForTest{name: name, mode: mode, event: event, message: message, err: errMsg})
+	})
 	return r
 }
 
@@ -255,7 +255,7 @@ func TestStopAndStartBeforeRetryLeaveNewEntryAlone(t *testing.T) {
 				restarted, restartErr = m.Start(stream)
 			}()
 		}
-	}, nil)
+	})
 	waitMonitorDone(t, startMonitor(t, m, stream))
 	waitDone(t, restartDone, "Stop and Start")
 
@@ -264,5 +264,26 @@ func TestStopAndStartBeforeRetryLeaveNewEntryAlone(t *testing.T) {
 	}
 	if got, ok := m.Statuses()[stream.ID]; !ok || got.RetryCount != 0 || got.Error != "" {
 		t.Fatalf("new entry status = %+v (present %v), want no retries and no error", got, ok)
+	}
+}
+
+func TestRemovedListenerClosesBeforeStoppedEvent(t *testing.T) {
+	stream := validStream()
+	stream.Mode, stream.Host, stream.Port = types.StreamModeListener, "127.0.0.1", testnet.FreeUDPPort(t)
+	m, _ := startStreamWith(t, fakeStart(exitsAtOnce), stream)
+	entry := m.current(stream.ID)
+	t.Cleanup(entry.fanout.Shutdown)
+	stopped := false
+	m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
+		if event == "stream_stopped" {
+			stopped = true
+			// DELETE can reach Stop while the monitor is logging this event.
+			m.Stop(stream.ID)
+			assertUDPPortAvailable(t, stream.Port)
+		}
+	})
+	m.MonitorAndRetry(stream.ID, entry, staticStreamContext{}, t.Context().Done())
+	if !stopped || m.current(stream.ID) != nil {
+		t.Fatal("listener removal did not finish")
 	}
 }

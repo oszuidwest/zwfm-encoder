@@ -23,6 +23,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/lame"
 	"github.com/oszuidwest/zwfm-encoder/internal/notify"
+	"github.com/oszuidwest/zwfm-encoder/internal/recording"
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
@@ -98,7 +99,7 @@ func startApp(configPath string) (*app, error) {
 	}
 	srv := NewServer(cfg, enc)
 
-	if err := enc.InitRecording(); err != nil {
+	if err := enc.InitRecording(recording.DefaultSpoolDir()); err != nil {
 		slog.Error("failed to initialize recording", "error", err)
 	}
 

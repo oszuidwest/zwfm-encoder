@@ -298,7 +298,7 @@ func TestInputOutageSpansStopAndStart(t *testing.T) {
 	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
 	e.inputStableDelay = 300 * time.Millisecond
 	var healthy atomic.Bool
-	e.openNativeCapture = func(ctx context.Context, device string) (audio.Source, error) {
+	e.OpenNativeCapture = func(ctx context.Context, device string) (audio.Source, error) {
 		mode := "exit"
 		if healthy.Load() {
 			mode = "pcm"
@@ -411,7 +411,7 @@ func newTestEncoderAt(t *testing.T, configPath, spool string) *Encoder {
 	}
 	e := &Encoder{
 		config:              cfg,
-		openNativeCapture:   fakeOpen("exit"),
+		OpenNativeCapture:   fakeOpen("exit"),
 		streamRestartDelay:  testStreamRestartDelay,
 		inputStableDelay:    types.StableThreshold,
 		inputStartupTimeout: inputStartupTimeout,
@@ -521,7 +521,7 @@ func TestSourceThatStopsDeliveringIsReopenedAndNeverRestored(t *testing.T) {
 	e.inputStableDelay = 3 * time.Second
 	e.inputStallTimeout = 3 * time.Second
 	var attempts atomic.Int32
-	e.openNativeCapture = func(ctx context.Context, device string) (audio.Source, error) {
+	e.OpenNativeCapture = func(ctx context.Context, device string) (audio.Source, error) {
 		mode := "burst"
 		if attempts.Add(1) == 1 {
 			mode = "exit"

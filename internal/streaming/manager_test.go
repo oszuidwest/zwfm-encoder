@@ -114,7 +114,7 @@ func TestMaybeEmitStableOnlyForSameRunningInstance(t *testing.T) {
 			var events []string
 			m.SetEventCallback(func(_, _, _, event, _, _ string, _ int) {
 				events = append(events, event)
-			}, nil)
+			})
 			started := &Stream{state: types.ProcessRunning}
 			tc.setup(m, started)
 			m.maybeEmitStable(id, started, t.Context())
@@ -142,7 +142,7 @@ func TestCallerIsStableOnlyWithItsConnection(t *testing.T) {
 				m := NewManagerWith(fakeStart(longRunning))
 				events := recordStreamEvents(m)
 				cfg := validStream()
-				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+				placeholder, ctx, _ := m.claimStream(cfg, nil, nil)
 				if _, err := m.startCaller(ctx, cfg, placeholder, dial); err != nil {
 					t.Fatal(err)
 				}
@@ -182,7 +182,7 @@ func TestCallerFailingAroundStableCheck(t *testing.T) {
 					time.Sleep(time.Second)
 				}
 			}
-			placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+			placeholder, ctx, _ := m.claimStream(cfg, nil, nil)
 			_, _ = m.startCaller(ctx, cfg, placeholder, connectedDial(conn))
 			startMonitor(t, m, cfg)
 			time.Sleep(3 * types.StableThreshold)
@@ -226,7 +226,7 @@ func TestStopDuringEventLogsStoppedLast(t *testing.T) {
 				m := NewManagerWith(tc.start)
 				during := tc.want[len(tc.want)-2]
 				events := stopDuring(m, during, time.Minute)
-				placeholder, ctx, _ := m.claimStream(cfg, cfg.ModeOrDefault(), nil, nil)
+				placeholder, ctx, _ := m.claimStream(cfg, nil, nil)
 				_, _ = m.startCaller(ctx, cfg, placeholder, connectedDial(conn))
 				if during != "stream_stable" {
 					close(conn.hangup)
@@ -265,27 +265,6 @@ func TestStopDuringListenerEventLogsStoppedLast(t *testing.T) {
 				t.Fatalf("Stop during %s logged %v, want %v", during, got, want)
 			}
 		})
-	}
-}
-
-func TestEmitEventIncludesRuntimeStreamMode(t *testing.T) {
-	t.Parallel()
-
-	const id = "listener-1"
-	m := NewManager()
-	m.streams[id] = &Stream{
-		state: types.ProcessRunning,
-		mode:  types.StreamModeListener,
-	}
-
-	var gotMode string
-	m.SetEventCallback(func(_, _, mode, _, _, _ string, _ int) {
-		gotMode = mode
-	}, nil)
-
-	m.emitEventWithMode(id, "", "stream_error", "Listener encoder failed", "boom", 0)
-	if gotMode != string(types.StreamModeListener) {
-		t.Fatalf("mode = %q, want %q", gotMode, types.StreamModeListener)
 	}
 }
 
@@ -683,16 +662,19 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 	m, events := startStreamWith(t, fakeStart(proctest.Behavior{IgnoreStdinEnd: true, TrapSignal: true, BlockStdin: true}), stream)
 	assertUDPPortUnavailable(t, port)
 	m.current(stream.ID).backoff = util.NewBackoff(10*time.Millisecond, 10*time.Millisecond)
-	done := startMonitor(t, m, stream)
+	// An encoder retry keeps the original listener even if its settings have changed.
+	edited := *stream
+	edited.Host = "0.0.0.0"
+	done := startMonitor(t, m, &edited)
 	run := waitListenerRun(t, m, stream.ID, nil)
 	m.WriteAudioFanOut([]byte{1})
 	waitForListenerWriterToTakeAudio(t, run)
 	run.result.(*proctest.Fake).CloseStdout()
 	waitListenerRun(t, m, stream.ID, run)
 	events.waitFor(t, "stream_started", 2)
-	wantMessage := "Listening on " + stream.Endpoint()
-	if got := events.last("stream_started"); got.mode != string(types.StreamModeListener) || got.message != wantMessage {
-		t.Fatalf("restart event = %+v, want listener mode and message %q", got, wantMessage)
+	want := streamEventForTest{name: stream.Endpoint(), mode: "listener", event: "stream_started", message: "Listening on " + stream.Endpoint()}
+	if got := events.last("stream_started"); got != want {
+		t.Fatalf("restart event = %+v, want %+v", got, want)
 	}
 	status := m.Statuses()[stream.ID]
 	if status.State != types.ProcessRunning || !status.EncoderRunning || status.RetryCount != 1 {
@@ -707,6 +689,7 @@ func TestMonitorListenerEncoderReleasesBlockedWriterAfterStdoutEnds(t *testing.T
 }
 
 type streamEventForTest struct {
+	name    string
 	mode    string
 	event   string
 	message string
