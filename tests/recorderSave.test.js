@@ -34,9 +34,8 @@ test('the recorder form keeps retention 0 and sends a cleared field as the defau
 });
 
 test('a save that failed after it was written leaves the form for the reloaded list', async () => {
-    // A form opened while the save was in flight stays open, as does a stream draft during an audio input save.
-    // The stream form is saving (inert, deaf to Escape) only while its own request is in flight.
-    for (const [committed, during, view] of [[true, null, 'dashboard'], [false, null, 'stream-form'], [true, 'reopen', 'stream-form'], [true, 'audio', 'stream-form']]) {
+    // A form opened while the save was in flight stays open. The form is saving (inert, deaf to Escape) while its request is in flight.
+    for (const [committed, reopen, view] of [[true, false, 'dashboard'], [false, false, 'stream-form'], [true, true, 'stream-form']]) {
         let loads = 0;
         const { app } = loadApp({
             document: { querySelector: () => ({ content: 'token' }) },
@@ -45,11 +44,37 @@ test('a save that failed after it was written leaves the form for the reloaded l
         Object.assign(app, { loadConfig() { loads++; }, showToast() {} });
         app.showStreamForm();
         app.streamForm.host = 'srt.example';
-        const save = during === 'audio' ? app.updateAudioInput() : app.submitStreamForm();
-        expect(app.saving).toBe(during !== 'audio');
-        if (app.saving) app.handleGlobalKeydown({ key: 'Escape', target: {}, preventDefault() {} });
-        if (during === 'reopen') app.showStreamForm();
+        const save = app.submitStreamForm();
+        expect(app.saving).toBe(true);
+        app.handleGlobalKeydown({ key: 'Escape', target: {}, preventDefault() {} });
+        if (reopen) app.showStreamForm();
         await save;
         expect([app.view, loads, app.saving]).toEqual([view, committed ? 1 : 0, false]);
     }
+});
+
+test('switching the stream mode and back keeps what was filled in', () => {
+    const { app } = loadApp();
+    const push = { mode: 'caller', host: 'srt.example', port: 9999, stream_id: 'studio', codec: 'mp3', bitrate: 320 };
+    app.config.streams = [{ id: 'a', ...push }];
+    app.showStreamForm('a');
+    app.setStreamMode('listener');
+    expect(app.streamForm).toMatchObject({ mode: 'listener', host: '', stream_id: '', codec: 'opus', bitrate: 0 });
+    app.streamForm.port = 9001;
+    app.setStreamMode('caller');
+    expect(app.streamForm).toMatchObject(push);
+    app.setStreamMode('listener');
+    expect(app.streamForm.port).toBe(9001);
+
+    // A bind address is no server to push to.
+    app.config.streams = [{ id: 'b', mode: 'listener', host: '0.0.0.0', port: 9000 }];
+    app.showStreamForm('b');
+    app.setStreamMode('caller');
+    expect(app.streamForm.host).toBe('');
+});
+
+test('the bitrate list shows a saved bitrate that is no preset', () => {
+    const { app } = loadApp();
+    expect([...app.bitrateOptions({ codec: 'opus', bitrate: 160 })]).toEqual([64, 96, 128, 160, 192, 256]);
+    expect([...app.bitrateOptions({ codec: 'opus', bitrate: 0 })]).toEqual([64, 96, 128, 192, 256]);
 });

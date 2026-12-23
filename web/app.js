@@ -64,15 +64,6 @@ const WAVEFORM = window.liveWaveform;
 let liveWave = null;
 let statusStaleTimer;
 
-// Keys must match eventGroups() and the status filter pills.
-const EVENT_GROUP_FILTERS = [
-    { key: 'attention', label: 'Needs attention' },
-    { key: 'resolved', label: 'Resolved' },
-    { key: 'activity', label: 'Activity' },
-    { key: 'routine', label: 'Routine' },
-];
-const EVENT_GROUP_FILTER_KEYS = EVENT_GROUP_FILTERS.map(filter => filter.key);
-
 /**
  * Performs an API request with an optional JSON body. Returns the parsed
  * response body, or null when there is none (e.g. 204 No Content). Throws
@@ -220,6 +211,62 @@ const DEFAULT_RECORDER = {
 const storageNeedsLocal = (mode) => mode === 'local' || mode === 'both';
 const storageNeedsS3 = (mode) => mode === 's3' || mode === 'both';
 const streamMode = (stream) => stream?.mode || 'caller';
+const eventSubscriptions = (events) => ({
+    silence_start: events?.silence_start ?? true,
+    silence_end: events?.silence_end ?? true,
+    audio_dump: events?.audio_dump ?? true,
+    channel_imbalance_start: events?.channel_imbalance_start ?? false,
+    channel_imbalance_end: events?.channel_imbalance_end ?? false
+});
+// The saved settings as the form shows them, with seconds for milliseconds.
+const settingsFromConfig = (config = {}) => ({
+    audioInput: config.audio_input || '',
+    silenceThreshold: config.silence_threshold ?? -40,
+    silenceDuration: msToSeconds(config.silence_duration_ms ?? 15000),
+    silenceRecovery: msToSeconds(config.silence_recovery_ms ?? 5000),
+    peakHoldMs: config.peak_hold_ms ?? 3000,
+    channelImbalanceThreshold: config.channel_imbalance_threshold ?? 12,
+    channelImbalanceDuration: msToSeconds(config.channel_imbalance_duration_ms ?? 15000),
+    channelImbalanceRecovery: msToSeconds(config.channel_imbalance_recovery_ms ?? 5000),
+    silenceDump: {
+        enabled: config.silence_dump?.enabled ?? true,
+        retentionDays: config.silence_dump?.retention_days ?? 7
+    },
+    silenceWebhook: '', // Never pre-fill; empty = keep saved unless clearWebhook is true.
+    clearWebhook: false,
+    webhookEvents: eventSubscriptions(config.webhook_events),
+    zabbix: {
+        server: config.zabbix_server || '',
+        port: config.zabbix_port || 10051,
+        host: config.zabbix_host || '',
+        silenceKey: config.zabbix_silence_key || '',
+        imbalanceKey: config.zabbix_imbalance_key || '',
+        uploadKey: config.zabbix_upload_key || ''
+    },
+    zabbixEvents: {
+        silence_start: config.zabbix_events?.silence_start ?? true,
+        silence_end: config.zabbix_events?.silence_end ?? true,
+        channel_imbalance_start: config.zabbix_events?.channel_imbalance_start ?? false,
+        channel_imbalance_end: config.zabbix_events?.channel_imbalance_end ?? false
+    },
+    graph: {
+        tenantId: config.graph_tenant_id || '',
+        clientId: config.graph_client_id || '',
+        clientSecret: '', // Never pre-fill; empty = keep saved unless clearSecret is true.
+        clearSecret: false,
+        fromAddress: config.graph_from_address || '',
+        recipients: config.graph_recipients || ''
+    },
+    emailEvents: eventSubscriptions(config.email_events),
+    recordingApiKey: '', // Only populated after regenerate so hidden keys are not copyable.
+    recordingMaxDurationMinutes: config.recording_max_duration_minutes ?? 240
+});
+// A value edited since the form opened wins; one left alone takes what is saved now.
+const mergeEdits = (form, opened, saved) => Object.fromEntries(Object.entries(saved).map(([key, value]) => {
+    if (typeof value === 'object') return [key, mergeEdits(form[key], opened[key], value)];
+    return [key, form[key] === opened[key] ? value : form[key]];
+}));
+const isWildcardHost = (host) => ['', '0.0.0.0', '::', '[::]'].includes(host || '');
 const recorderHasS3Secret = (form) => Boolean(
     form.s3_secret_access_key || (form.has_s3_secret && !form.clear_s3_secret)
 );
@@ -245,13 +292,13 @@ const undoClearSecretField = (form, field, flag) => {
     return true;
 };
 
-// Bitrate options per codec (kbit/s). Exposed on window for Alpine.js template access.
-window.CODEC_BITRATES = {
+// Bitrate presets per codec (kbit/s).
+const CODEC_BITRATES = {
     mp3:  [64, 96, 128, 192, 256, 320],
     opus: [64, 96, 128, 192, 256],
 };
 
-// Default bitrate per codec (used when bitrate=0).
+// Default bitrate per codec (used when bitrate=0). Exposed on window for Alpine.js template access.
 window.CODEC_DEFAULT_BITRATE = { mp3: 320, opus: 128 };
 
 const DEFAULT_LEVELS = {
@@ -282,18 +329,6 @@ window.formatCodecBitrate = (codec, bitrate) => {
     return `${label} ${br}k`;
 };
 
-const deepClone = (obj) => typeof structuredClone === 'function'
-    ? structuredClone(obj)
-    : JSON.parse(JSON.stringify(obj));
-
-const emptyEventGroups = () => ({
-    attention: [],
-    resolved: [],
-    activity: [],
-    routine: [],
-    routineCount: 0,
-});
-
 const normalizeEventGroups = (groups = {}) => ({
     attention: Array.isArray(groups.attention) ? groups.attention : [],
     resolved: Array.isArray(groups.resolved) ? groups.resolved : [],
@@ -310,7 +345,7 @@ document.addEventListener('alpine:init', () => {
 
         cardsOpen: readStorageObject(STORAGE_KEYS.SETTINGS_CARDS, {
             webhook: false, email: false, zabbix: false,
-            silence: false, imbalance: false, metering: false, dumps: false, recording: false
+            input: false, silence: false, imbalance: false, metering: false, dumps: false, limit: false, recording: false
         }),
 
         vuChannels: [
@@ -320,8 +355,8 @@ document.addEventListener('alpine:init', () => {
 
         settingsTabs: [
             { id: 'audio', label: 'Audio', icon: 'audio' },
+            { id: 'recording', label: 'Recording', icon: 'microphone' },
             { id: 'notifications', label: 'Notifications', icon: 'email' },
-            { id: 'events', label: 'Events', icon: 'list' },
             { id: 'about', label: 'About', icon: 'info' }
         ],
 
@@ -337,7 +372,6 @@ document.addEventListener('alpine:init', () => {
 
         get streams() { return this.config.streams || []; },
         streamStatuses: {},
-        previousStreamStatuses: {},
         deletingStreams: {},
         connectingAnimations: {},
 
@@ -348,9 +382,15 @@ document.addEventListener('alpine:init', () => {
         recorderFormDirty: false,
 
         // Event history includes stream, audio, and recorder events.
-        eventHistoryGroups: emptyEventGroups(),
+        eventHistoryGroups: normalizeEventGroups(),
         eventFilter: '', // '' = all sections, or a group key: attention | resolved | activity | routine
-        eventGroupFilters: EVENT_GROUP_FILTERS,
+        // Keys must match eventHistoryGroups.
+        eventGroupFilters: [
+            { key: 'attention', label: 'Needs attention' },
+            { key: 'resolved', label: 'Resolved' },
+            { key: 'activity', label: 'Activity' },
+            { key: 'routine', label: 'Routine' },
+        ],
         eventsError: '',
         eventsLoading: false,
         eventSeq: 0, // latest event-log change counter reported over WebSocket
@@ -368,98 +408,13 @@ document.addEventListener('alpine:init', () => {
         clipActive: false,
         clipTimeout: null,
 
-        // Configuration from REST API (fetched once, updated on config_changed)
-        config: {
-            audio_input: '',
-            devices: [],
-            platform: '',
-            silence_threshold: -40,
-            silence_duration_ms: 15000,
-            silence_recovery_ms: 5000,
-            peak_hold_ms: 3000,
-            channel_imbalance_threshold: 12,
-            channel_imbalance_duration_ms: 15000,
-            channel_imbalance_recovery_ms: 5000,
-            silence_dump: { enabled: true, retention_days: 7 },
-            recording_max_duration_minutes: 240,
-            webhook_has_url: false,
-            webhook_events: {
-                silence_start: true,
-                silence_end: true,
-                audio_dump: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            zabbix_server: '',
-            zabbix_port: 10051,
-            zabbix_host: '',
-            zabbix_silence_key: '',
-            zabbix_imbalance_key: '',
-            zabbix_upload_key: '',
-            zabbix_events: {
-                silence_start: true,
-                silence_end: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            graph_tenant_id: '',
-            graph_client_id: '',
-            graph_from_address: '',
-            graph_recipients: '',
-            graph_has_secret: false,
-            email_events: {
-                silence_start: true,
-                silence_end: true,
-                audio_dump: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            recording_has_api_key: false,
-            streams: [],
-            recorders: []
-        },
+        // Configuration from REST API (fetched once, updated on config_changed). Readers cope with it being empty until then.
+        config: {},
         configRequests: 0, // Configuration loads started
         configApplied: 0, // The newest load whose answer was applied
 
-        // Form state for settings (copied from config when entering settings view)
-        settingsForm: {
-            audioInput: '',
-            silenceThreshold: -40,
-            silenceDuration: 15,
-            silenceRecovery: 5,
-            peakHoldMs: 3000,
-            channelImbalanceThreshold: 12,
-            channelImbalanceDuration: 15,
-            channelImbalanceRecovery: 5,
-            silenceDump: { enabled: true, retentionDays: 7 },
-            recordingMaxDurationMinutes: 240,
-            silenceWebhook: '',
-            clearWebhook: false,
-            webhookEvents: {
-                silence_start: true,
-                silence_end: true,
-                audio_dump: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            zabbix: { server: '', port: 10051, host: '', silenceKey: '', imbalanceKey: '', uploadKey: '' },
-            zabbixEvents: {
-                silence_start: true,
-                silence_end: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            graph: { tenantId: '', clientId: '', clientSecret: '', clearSecret: false, fromAddress: '', recipients: '' },
-            emailEvents: {
-                silence_start: true,
-                silence_end: true,
-                audio_dump: true,
-                channel_imbalance_start: false,
-                channel_imbalance_end: false
-            },
-            recordingApiKey: '',
-            platform: ''
-        },
+        settingsForm: settingsFromConfig(),
+        settingsOpened: {},
         settingsDirty: false,
         saving: false,
 
@@ -513,12 +468,12 @@ document.addEventListener('alpine:init', () => {
             if (el.textContent !== text) el.textContent = text;
         },
 
-        // The problems behind the station verdict, without one the label already names.
-        statusDetails() {
+        // The problems behind the station verdict, each with the block it is about. The label can be one of them.
+        statusIssues() {
+            const target = { streams: 'streams', recorders: 'recorders', recording_storage: 'recorders', uploads: 'events' };
             return (this.ready?.components ?? [])
-                .filter(c => c.severity !== 'ok' && c.message !== this.ready.label)
-                .map(c => c.message)
-                .join(', ');
+                .filter(c => c.severity !== 'ok')
+                .map(c => ({ ...c, target: target[c.name] ?? 'audio-source', isLabel: c.message === this.ready.label }));
         },
 
         get isEditMode() {
@@ -561,13 +516,14 @@ document.addEventListener('alpine:init', () => {
             for (const key of ['view', 'settingsTab']) this.$watch(key, () => window.scrollTo(0, 0));
         },
 
-        // Shared refresh for startup, config_changed, form entry and the return to the dashboard.
+        // Returns whether the configuration is now at least as new as this request.
         async loadConfig() {
             const request = ++this.configRequests;
             try {
                 const data = await requestJSON(API.CONFIG);
+                if (!data) throw new Error('The answer was cut off');
                 // Loads can finish out of order; an older answer never replaces a newer one.
-                if (request < this.configApplied) return;
+                if (request < this.configApplied) return true;
                 this.configApplied = request;
                 this.config = data;
 
@@ -576,6 +532,7 @@ document.addEventListener('alpine:init', () => {
                 console.error('Failed to load config:', err);
                 if (request === this.configRequests) this.showBanner(CONFIG_LOAD_FAILED, 'danger', true);
             }
+            return this.configApplied >= request;
         },
 
         // Bypass the server's device cache when the input dropdown gains focus.
@@ -820,7 +777,7 @@ document.addEventListener('alpine:init', () => {
 
             // Detect status transitions to "connected" and trigger animation
             for (const id in newStreamStatuses) {
-                const oldStatus = this.previousStreamStatuses[id] || {};
+                const oldStatus = this.streamStatuses[id] || {};
                 const newStatus = newStreamStatuses[id] || {};
 
                 if (!oldStatus.stable && newStatus.stable) {
@@ -831,15 +788,13 @@ document.addEventListener('alpine:init', () => {
                 }
             }
 
-            this.previousStreamStatuses = deepClone(newStreamStatuses);
             this.streamStatuses = newStreamStatuses;
 
             this.recorderStatuses = msg.recorder_statuses || {};
 
             // Refresh visible history only when event_seq signals a new logged event.
             this.eventSeq = msg.event_seq ?? 0;
-            if (this.view === 'settings' && this.settingsTab === 'events' &&
-                this.eventSeq !== this.lastEventSeq && !this.eventsLoading) {
+            if (this.view === 'events' && this.eventSeq !== this.lastEventSeq && !this.eventsLoading) {
                 void this.loadEvents(false);
             }
 
@@ -883,6 +838,8 @@ document.addEventListener('alpine:init', () => {
             if (view === this.view || !this.confirmDiscard()) return;
             if (view === 'settings') return this.showSettings();
             this.showDashboard();
+            this.view = view;
+            if (view === 'events') void this.loadEvents();
         },
 
         showDashboard() {
@@ -897,67 +854,12 @@ document.addEventListener('alpine:init', () => {
         async showSettings() {
             this.showDashboard();
             const load = this.dashboardLoad;
-            const request = this.configRequests;
-            await load;
+            const loaded = await load;
             if (this.view !== 'dashboard' || this.dashboardLoad !== load) return;
-            if (this.configApplied < request) return; // The load failed; a save would write old values back.
+            if (!loaded) return; // The form would show old values.
 
-            // Create form copy from config (convert ms to seconds for UI)
-            this.settingsForm = {
-                audioInput: this.config.audio_input || '',
-                silenceThreshold: this.config.silence_threshold ?? -40,
-                silenceDuration: msToSeconds(this.config.silence_duration_ms ?? 15000),
-                silenceRecovery: msToSeconds(this.config.silence_recovery_ms ?? 5000),
-                peakHoldMs: this.config.peak_hold_ms ?? 3000,
-                channelImbalanceThreshold: this.config.channel_imbalance_threshold ?? 12,
-                channelImbalanceDuration: msToSeconds(this.config.channel_imbalance_duration_ms ?? 15000),
-                channelImbalanceRecovery: msToSeconds(this.config.channel_imbalance_recovery_ms ?? 5000),
-                silenceDump: {
-                    enabled: this.config.silence_dump?.enabled ?? true,
-                    retentionDays: this.config.silence_dump?.retention_days ?? 7
-                },
-                silenceWebhook: '', // Never pre-fill; empty = keep saved unless clearWebhook is true.
-                clearWebhook: false,
-                webhookEvents: {
-                    silence_start: this.config.webhook_events?.silence_start ?? true,
-                    silence_end: this.config.webhook_events?.silence_end ?? true,
-                    audio_dump: this.config.webhook_events?.audio_dump ?? true,
-                    channel_imbalance_start: this.config.webhook_events?.channel_imbalance_start ?? false,
-                    channel_imbalance_end: this.config.webhook_events?.channel_imbalance_end ?? false
-                },
-                zabbix: {
-                    server: this.config.zabbix_server || '',
-                    port: this.config.zabbix_port || 10051,
-                    host: this.config.zabbix_host || '',
-                    silenceKey: this.config.zabbix_silence_key || '',
-                    imbalanceKey: this.config.zabbix_imbalance_key || '',
-                    uploadKey: this.config.zabbix_upload_key || ''
-                },
-                zabbixEvents: {
-                    silence_start: this.config.zabbix_events?.silence_start ?? true,
-                    silence_end: this.config.zabbix_events?.silence_end ?? true,
-                    channel_imbalance_start: this.config.zabbix_events?.channel_imbalance_start ?? false,
-                    channel_imbalance_end: this.config.zabbix_events?.channel_imbalance_end ?? false
-                },
-                graph: {
-                    tenantId: this.config.graph_tenant_id || '',
-                    clientId: this.config.graph_client_id || '',
-                    clientSecret: '', // Never pre-fill; empty = keep saved unless clearSecret is true.
-                    clearSecret: false,
-                    fromAddress: this.config.graph_from_address || '',
-                    recipients: this.config.graph_recipients || ''
-                },
-                emailEvents: {
-                    silence_start: this.config.email_events?.silence_start ?? true,
-                    silence_end: this.config.email_events?.silence_end ?? true,
-                    audio_dump: this.config.email_events?.audio_dump ?? true,
-                    channel_imbalance_start: this.config.email_events?.channel_imbalance_start ?? false,
-                    channel_imbalance_end: this.config.email_events?.channel_imbalance_end ?? false
-                },
-                recordingApiKey: '', // Only populated after regenerate so hidden keys are not copyable.
-                recordingMaxDurationMinutes: this.config.recording_max_duration_minutes ?? 240,
-                platform: this.config.platform || ''
-            };
+            this.settingsForm = settingsFromConfig(this.config);
+            this.settingsOpened = settingsFromConfig(this.config);
             this.view = 'settings';
         },
 
@@ -984,60 +886,22 @@ document.addEventListener('alpine:init', () => {
         },
 
         /**
-         * Updates audio input device immediately when changed in dashboard.
-         * Reverts to server state on error.
-         */
-        async updateAudioInput() {
-            const prev = this.config.audio_input;
-            try {
-                await requestJSON(API.SETTINGS, {
-                    method: 'POST',
-                    body: {
-                        audio_input: this.config.audio_input,
-                        silence_threshold: this.config.silence_threshold,
-                        silence_duration_ms: this.config.silence_duration_ms,
-                        silence_recovery_ms: this.config.silence_recovery_ms,
-                        peak_hold_ms: this.config.peak_hold_ms,
-                        channel_imbalance_threshold: this.config.channel_imbalance_threshold,
-                        channel_imbalance_duration_ms: this.config.channel_imbalance_duration_ms,
-                        channel_imbalance_recovery_ms: this.config.channel_imbalance_recovery_ms,
-                        silence_dump_enabled: this.config.silence_dump.enabled,
-                        silence_dump_retention_days: this.config.silence_dump.retention_days,
-                        webhook_url: '', // Empty = keep saved URL server-side.
-                        clear_webhook_url: false,
-                        webhook_events: this.config.webhook_events,
-                        zabbix_server: this.config.zabbix_server,
-                        zabbix_port: this.config.zabbix_port,
-                        zabbix_host: this.config.zabbix_host,
-                        zabbix_silence_key: this.config.zabbix_silence_key,
-                        zabbix_imbalance_key: this.config.zabbix_imbalance_key,
-                        zabbix_upload_key: this.config.zabbix_upload_key,
-                        zabbix_events: this.config.zabbix_events,
-                        graph_tenant_id: this.config.graph_tenant_id,
-                        graph_client_id: this.config.graph_client_id,
-                        graph_client_secret: '',
-                        graph_from_address: this.config.graph_from_address,
-                        graph_recipients: this.config.graph_recipients,
-                        email_events: this.config.email_events,
-                        recording_max_duration_minutes: this.config.recording_max_duration_minutes
-                    }
-                });
-                this.showToast('Audio input updated', 'success');
-            } catch (err) {
-                this.config.audio_input = prev;
-                this.showRequestError(err, 'Failed to update audio input');
-            }
-        },
-
-        /**
          * Persists all settings to backend via REST API.
          * Sends single atomic POST to /api/settings.
          */
         async saveSettings() {
-            const form = this.settingsForm;
-            if (!form) return;
-
             this.saving = true;
+
+            // The save sends every field, so it needs the ones someone else saved meanwhile.
+            if (!await this.loadConfig()) { // It failed and said so.
+                this.saving = false;
+                return;
+            }
+            const form = mergeEdits(this.settingsForm, this.settingsOpened, settingsFromConfig(this.config));
+            if (form.graph.clientSecret) { // A new secret only works with the application it was typed for.
+                const { tenantId, clientId } = this.settingsForm.graph;
+                Object.assign(form.graph, { tenantId, clientId });
+            }
 
             const payload = {
                 audio_input: form.audioInput,
@@ -1076,7 +940,7 @@ document.addEventListener('alpine:init', () => {
                 this.showDashboard();
                 this.showToast('Settings saved', 'success');
             } catch (err) {
-                this.showRequestError(err, 'Failed to save settings', form);
+                this.showRequestError(err, 'Failed to save settings', this.settingsForm);
             } finally {
                 this.saving = false;
             }
@@ -1111,20 +975,23 @@ document.addEventListener('alpine:init', () => {
             return streamMode(stream) === 'listener';
         },
 
+        // The other mode's address and encoding wait in otherMode, so a look at it loses nothing. A stream has one password.
         setStreamMode(mode) {
-            const previousMode = streamMode(this.streamForm);
-            if (previousMode === mode) return;
-            this.streamForm.mode = mode;
-            if (mode === 'listener') {
-                this.streamForm.host = '';
-                this.streamForm.stream_id = '';
-                if (!this.isEditMode || previousMode !== 'listener') {
-                    this.streamForm.codec = 'opus';
-                    this.streamForm.bitrate = 0;
-                }
-                if (!this.isEditMode) this.streamForm.port = 9000;
-            }
+            const form = this.streamForm;
+            if (streamMode(form) === mode) return;
+            const { host, port, stream_id, codec, bitrate } = form;
+            const listener = { host: '', stream_id: '', codec: 'opus', bitrate: 0, port: this.isEditMode ? port : 9000 };
+            Object.assign(form, form.otherMode ?? (mode === 'listener' ? listener : { host: '' }), {
+                mode,
+                otherMode: { host, port, stream_id, codec, bitrate }
+            });
             this.markStreamFormDirty();
+        },
+
+        // The presets, plus a saved bitrate between them.
+        bitrateOptions({ codec, bitrate }) {
+            const presets = CODEC_BITRATES[codec] || [];
+            return !bitrate || presets.includes(bitrate) ? presets : [...presets, bitrate].sort((a, b) => a - b);
         },
 
         canSaveStreamForm() {
@@ -1134,15 +1001,20 @@ document.addEventListener('alpine:init', () => {
             return Boolean(this.streamForm.host?.trim());
         },
 
-        streamEndpoint(stream) {
-            const host = this.isListenerStream(stream) && !stream.host ? '0.0.0.0' : stream.host;
-            return `${host}:${stream.port}`;
+        streamTitle(stream) {
+            const endpoint = `${stream.host}:${stream.port}`;
+            if (!this.isListenerStream(stream)) return endpoint;
+            return `Listener on ${isWildcardHost(stream.host) ? `port ${stream.port}` : endpoint}`;
+        },
+
+        clientCount(stream) {
+            const count = this.streamStatuses[stream.id]?.client_count ?? 0;
+            return `${count} ${count === 1 ? 'client' : 'clients'}`;
         },
 
         streamClientHost(stream = this.streamForm) {
             const configuredHost = (stream.host || '').trim();
-            const wildcard = !configuredHost || configuredHost === '0.0.0.0' || configuredHost === '::' || configuredHost === '[::]';
-            const host = wildcard ? location.hostname : configuredHost;
+            const host = isWildcardHost(configuredHost) ? location.hostname : configuredHost;
             return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
         },
 
@@ -1166,6 +1038,10 @@ document.addEventListener('alpine:init', () => {
 
         undoClearStreamPassword() {
             if (undoClearSecretField(this.streamForm, 'password', 'clear_password')) this.markStreamFormDirty();
+        },
+
+        inputName(id) {
+            return this.devices.find(d => d.id === id)?.name || id || 'No input selected';
         },
 
         showTab(tabId) {
@@ -1209,6 +1085,9 @@ document.addEventListener('alpine:init', () => {
         // Use the same { summary, pill } shape; only disabled features get a pill.
         audioCardStatus(name) {
             const f = this.settingsForm;
+            if (name === 'input') {
+                return { summary: this.inputName(f.audioInput), pill: null };
+            }
             if (name === 'silence') {
                 return { summary: `${f.silenceThreshold} dB / ${f.silenceDuration} s`, pill: null };
             }
@@ -1223,11 +1102,14 @@ document.addEventListener('alpine:init', () => {
                 const d = f.silenceDump.retentionDays;
                 return { summary: d > 0 ? `Kept ${d} days` : 'Kept forever', pill: null };
             }
+            if (name === 'limit') {
+                const m = f.recordingMaxDurationMinutes;
+                return { summary: m > 0 ? `Stops after ${m} min` : 'No limit', pill: null };
+            }
             if (name === 'recording') {
                 const hasKey = this.config.recording_has_api_key || !!f.recordingApiKey;
-                const m = f.recordingMaxDurationMinutes;
                 return hasKey
-                    ? { summary: m > 0 ? `Max ${m} min` : 'No limit', pill: null }
+                    ? { summary: 'Key set', pill: null }
                     : { summary: 'External control off', pill: { cls: 'state-stopped', label: 'No key' } };
             }
             return { summary: '', pill: null };
@@ -1295,7 +1177,7 @@ document.addEventListener('alpine:init', () => {
             const stream = this.streams.find(s => s.id === id);
             if (!stream) return;
 
-            if (!confirm(`Delete "${stream.host}:${stream.port}"? This action cannot be undone.`)) return;
+            if (!confirm(`Delete "${this.streamTitle(stream)}"? This action cannot be undone.`)) return;
 
             this.deletingStreams[id] = stream.created_at;
 
@@ -1491,6 +1373,16 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
+        recorderSummary(recorder) {
+            const storage = { local: 'disk', s3: 'S3', both: 'disk and S3' };
+            return `${recorder.recording_mode === 'hourly' ? 'Hourly' : 'On-Demand'} to ${storage[recorder.storage_mode]}`;
+        },
+
+        recorderActions(recorder) {
+            if (recorder.recording_mode !== 'ondemand' || !recorder.enabled) return [];
+            return [['running', 'starting'].includes(this.recorderStatuses[recorder.id]?.state) ? 'Stop' : 'Start'];
+        },
+
         async testRecorderS3() {
             this.startTestState('recorderS3');
 
@@ -1661,13 +1553,13 @@ document.addEventListener('alpine:init', () => {
          * Always requests the full newest-first window (no server-side
          * filtering) so the server can pair problem/recovery events across it;
          * the status-section filter is applied in the template via
-         * sectionVisible().
+         * visibleEventSections().
          * @param {boolean} reset - If true, resets pagination and replaces events
          */
         async loadEvents(reset = true) {
             if (reset) {
                 this.eventsWindowSize = EVENT_PAGE_SIZE;
-                this.eventHistoryGroups = emptyEventGroups();
+                this.eventHistoryGroups = normalizeEventGroups();
                 this.eventOpenRows = {};
                 this.eventsLimitReached = false;
             }
@@ -1716,10 +1608,7 @@ document.addEventListener('alpine:init', () => {
             return TIME_FORMATTER.format(new Date(ts));
         },
 
-        formatRelativeEventTime(value) {
-            const time = typeof value === 'number' ? value : new Date(value).getTime();
-            if (!Number.isFinite(time)) return '';
-
+        formatRelativeEventTime(time) {
             const diff = Math.max(0, Date.now() - time);
             if (diff < MS_PER_MINUTE) return 'just now';
             if (diff < 60 * MS_PER_MINUTE) return RELATIVE_TIME_FORMATTER.format(-Math.floor(diff / MS_PER_MINUTE), 'minute');
@@ -1727,83 +1616,29 @@ document.addEventListener('alpine:init', () => {
             return RELATIVE_TIME_FORMATTER.format(-Math.floor(diff / MS_PER_DAY), 'day');
         },
 
-        eventTimeValue(event) {
-            const time = new Date(event?.ts).getTime();
-            return Number.isFinite(time) ? time : 0;
-        },
-
         eventWindowLimitMessage() {
             return `Showing the ${EVENT_HELPERS.EVENT_MAX_READ_LIMIT} most recent events`;
         },
 
-        eventGroups() {
-            return this.eventHistoryGroups || emptyEventGroups();
-        },
-
         // eventGroupCount returns how many items the named section contributes.
         // Routine collapses to one row but reports its underlying event count.
-        eventGroupCount(groups, key) {
-            if (key === 'routine') return groups.routineCount || 0;
-            return (groups[key] || []).length;
+        eventGroupCount(key) {
+            return key === 'routine' ? this.eventHistoryGroups.routineCount : this.eventHistoryGroups[key].length;
         },
 
-        // sectionVisible reports whether a section should render given the active
-        // status filter: it must be non-empty and either unfiltered or selected.
-        sectionVisible(groups, key) {
-            return this.eventGroupCount(groups, key) > 0 &&
-                (!this.eventFilter || this.eventFilter === key);
-        },
-
-        // visibleEventGroupKeys lists the sections to render under the active filter.
-        visibleEventGroupKeys(groups) {
-            return EVENT_GROUP_FILTER_KEYS.filter(key => this.sectionVisible(groups, key));
-        },
-
-        eventSummaryState(groups) {
-            if (this.eventsError) return 'error';
-            return groups.attention.length > 0 ? 'attention' : 'clear';
-        },
-
-        eventSummaryText(groups) {
-            if (this.eventsError) return 'History unavailable';
-            if (groups.attention.length > 0) {
-                const resolved = groups.resolved.length > 0 ? ` / ${groups.resolved.length} resolved` : '';
-                return `${groups.attention.length} need attention${resolved}`;
-            }
-            return 'All clear';
-        },
-
-        eventSummaryMutedText(groups) {
-            if (this.eventsError) return 'Could not load events';
-            const parts = [];
-            if (groups.attention.length === 0 && groups.resolved.length > 0) parts.push(`${groups.resolved.length} resolved`);
-            if (groups.activity.length > 0) parts.push(`${groups.activity.length} activity`);
-            if (groups.routineCount > 0) parts.push(`${groups.routineCount} routine`);
-            if (parts.length > 0) return parts.join(', ');
-            return groups.attention.length > 0 ? '' : 'No history loaded';
+        // visibleEventSections lists the sections with events, or only the one the status filter selects.
+        visibleEventSections() {
+            return this.eventGroupFilters.filter(({ key }) =>
+                this.eventGroupCount(key) > 0 && (!this.eventFilter || this.eventFilter === key));
         },
 
         eventItemWhen(item, section) {
-            if (item.when) return item.when;
+            if (!item.sortTs) return ''; // An event without a timestamp
 
-            const time = this.eventItemReferenceTime(item, section);
-            if (!time) return '';
-
-            const relative = this.formatRelativeEventTime(time);
-            if (!relative) return '';
+            const relative = this.formatRelativeEventTime(item.sortTs);
             if (section === 'routine') return `last ${relative}`;
             if (item.statusText === 'Ongoing') return `since ${relative}`;
             return relative;
-        },
-
-        eventItemReferenceTime(item, section) {
-            const events = item.events || [];
-            if (section === 'resolved' && events.length > 0) {
-                const lastTime = this.eventTimeValue(events[events.length - 1]);
-                if (lastTime) return lastTime;
-            }
-            if (Number.isFinite(item.sortTs)) return item.sortTs;
-            return this.eventTimeValue(events[0]);
         },
 
         eventRowKey(event, index) {
@@ -1837,7 +1672,9 @@ document.addEventListener('alpine:init', () => {
             return `${action} event details${target ? ` for ${target}` : ''}`;
         },
 
+        // A closed row has no trail in the page: there can be hundreds.
         visibleEventTrail(item) {
+            if (!this.isEventRowOpen(item.key)) return [];
             const events = item.events || [];
             return item.trailLimit ? events.slice(0, item.trailLimit) : events;
         },
@@ -1848,7 +1685,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         toggleEventRow(key) {
-            this.eventOpenRows = { ...this.eventOpenRows, [key]: !this.eventOpenRows[key] };
+            this.eventOpenRows[key] = !this.eventOpenRows[key];
         },
 
         isEventRowOpen(key) {
@@ -1955,7 +1792,7 @@ document.addEventListener('alpine:init', () => {
             // The change is saved: leave the form that sent it, where Save would add it again.
             if (err.committed) {
                 const open = { 'stream-form': this.streamForm, 'recorder-form': this.recorderForm, settings: this.settingsForm }[this.view];
-                if (form && form === open) this.showDashboard();
+                if (form === open) this.showDashboard();
                 else this.loadConfig();
             }
             if (err.errors?.length) {

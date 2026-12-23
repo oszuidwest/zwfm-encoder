@@ -74,7 +74,7 @@ Connect the audio output of your audio processor to the HiFiBerry input. The enc
 
 On Linux the encoder captures through the kernel's ALSA interface, without alsa-lib. `default:CARD=<card>` opens device 0 of the card; `hw:` and `plughw:` names select a card and device. alsa-lib names such as `dsnoop` and devices defined in `asound.conf` are not supported. The device must support 48 kHz and 1–64 channels in S16_LE, S32_LE, S24_LE or S24_3LE. The encoder converts these samples to 16-bit stereo but does not resample. The capture subdevice it opens cannot be shared with another program.
 
-If the input fails or stops delivering audio (none within 30 seconds of opening, or a 10-second gap), the encoder reopens it every 3 to 15 seconds until it returns; streams and recorders keep running. The first failure logs `input_lost` and alerts every configured channel; `input_restored` follows after 10 seconds of steady audio, with the outage duration. An outage stays open across encoder stops and process restarts, so it alerts once. Changing the input in the web interface restarts the encoder. Recordings keep running through restarts and outages: after a second without audio a recorder writes silence, so a file keeps pace with the clock. Only stopping the encoder or the service ends them.
+If the input fails or stops delivering audio (none within 30 seconds of opening, or a 10-second gap), the encoder reopens it every 3 to 15 seconds until it returns; streams and recorders keep running. The first failure logs `input_lost` and alerts every configured channel; `input_restored` follows after 10 seconds of steady audio, with the outage duration. An outage stays open across encoder stops and process restarts, so it alerts once. Saving a different input under Settings -> Audio restarts the encoder. Recordings keep running through restarts and outages: after a second without audio a recorder writes silence, so a file keeps pace with the clock. Only stopping the encoder or the service ends them.
 
 ### Dante-compatible input
 
@@ -99,7 +99,7 @@ This receive-only implementation is experimental and unofficial: it is not Dante
 - **Push to server** (`mode: "caller"`): the encoder connects to a remote SRT listener and sends the stream itself, for every codec.
 - **Local pull listener** (`mode: "listener"`): the encoder opens a local SRT port that clients pull from, for example `srt://<encoder-ip>:9000?mode=caller`. Each stream uses its own port and accepts up to 16 clients.
 
-SRT encryption is optional: leave the password empty, or use 10-64 characters. Listener streams listen on all interfaces, so set a password or firewall their ports on untrusted networks.
+SRT encryption is optional: leave the password empty, or use 10-64 characters. Listener streams listen on all interfaces by default, so set a password or firewall their ports on untrusted networks.
 
 | Codec | Encoder | Bitrate | Notes |
 |-------|---------|---------|-------|
@@ -154,7 +154,7 @@ The template has triggers for silence, input loss, channel imbalance, overdue up
 Each recorder writes to local disk, S3, or both, with retention cleanup. Configure recorders in the web interface.
 
 - **Hourly** recorders start a new file on every whole hour with no gap between files, named after the local time, such as `<prefix>-YYYY-MM-DD-HH-00.<ext>`; the first file is named after its start minute. A repeated hour at the end of daylight saving time gets a `-2` suffix.
-- **On-demand** recorders are started and stopped from the web interface or the [Recording API](#recording-api).
+- **On-demand** recorders are started and stopped from their dashboard row or through the [Recording API](#recording-api).
 
 File names and S3 keys (`recordings/<prefix>/<filename>`) use the recorder's `file_prefix`: its name with only letters, digits, `-` and `_` (spaces become `-`), cut to 64 characters, plus `-2`, `-3` and so on when another recorder already has it, ignoring case. It is set once, so renaming a recorder does not move its files. Existing files are never overwritten.
 
@@ -164,7 +164,7 @@ On Linux a recorder waits for an NTP-synchronized clock before its first file, b
 
 ### Recording API
 
-On-demand recordings can be started and stopped via the REST API, for automation. Generate the API key and set the maximum recording duration (0 = no limit) under Settings -> Audio -> Recording API. The `recorder_id` is the recorder's `id` in `config.json` (`recording.recorders`), not its `file_prefix`; the web interface does not show it.
+On-demand recordings can be started and stopped via the REST API, for automation. Generate the API key and set the maximum recording duration (0 = no limit) under Settings -> Recording. The `recorder_id` is shown under the name when you edit an on-demand recorder; it is the `id` in `config.json` (`recording.recorders`), not the `file_prefix`.
 
 ```bash
 # Start recording
@@ -206,7 +206,7 @@ Both endpoints are public (no login) and return JSON.
 
 `GET /health` returns `200` while the encoder is running, otherwise `503`. Stream, silence, imbalance and recorder problems do not affect it. During an input outage it returns `503` between reopen attempts, but it can return `200` while an open input delivers no audio. The body reports the encoder state, stream and recorder counts, uptime, and whether silence or imbalance is detected.
 
-`GET /ready` judges the station now and returns `200` only when every component is `ok`, otherwise `503`. The dashboard shows the same verdict beside the station name.
+`GET /ready` judges the station now and returns `200` only when every component is `ok`, otherwise `503`. The dashboard shows the same verdict at the top, with a link from each problem to the block it is about.
 
 | Component | OK when |
 |-----------|---------|
@@ -232,7 +232,7 @@ Version 2 changed this response: `status`, the components map with `ok` and `det
 
 ### Event Log
 
-Stream, audio (silence, channel imbalance, audio dump, input loss) and recording events are written as JSON Lines to `/var/log/encoder/<port>/encoder.jsonl` on Linux, and shown in the web interface. The log rotates at 50 MiB and keeps one previous file. See [docs/events.md](docs/events.md) for the complete event reference.
+Stream, audio (silence, channel imbalance, audio dump, input loss) and recording events are written as JSON Lines to `/var/log/encoder/<port>/encoder.jsonl` on Linux, and shown under Events in the web interface. The log rotates at 50 MiB and keeps one previous file. See [docs/events.md](docs/events.md) for the complete event reference.
 
 ## Admin security
 
