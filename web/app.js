@@ -409,9 +409,9 @@ document.addEventListener('alpine:init', () => {
         config: {},
         configRequests: 0, // Configuration loads started
         configApplied: 0, // The newest load whose answer was applied
+        formOpened: '', // The saved values the open form started from
 
         settingsForm: settingsFromConfig(),
-        settingsOpened: '',
         settingsDirty: false,
         saving: false,
 
@@ -530,6 +530,13 @@ document.addEventListener('alpine:init', () => {
                 if (request === this.configRequests) this.showBanner(CONFIG_LOAD_FAILED, 'danger', true);
             }
             return this.configApplied >= request;
+        },
+
+        // A save sends every field, so it would undo what someone else saved since the form was opened.
+        async canOverwrite(saved) {
+            if (!await this.loadConfig()) return false; // It failed and said so.
+            if (JSON.stringify(saved()) === this.formOpened) return true;
+            throw new Error('the saved version changed since you opened this form. Press Cancel, open it again and repeat your changes.');
         },
 
         // Bypass the server's device cache when the input dropdown gains focus.
@@ -856,7 +863,7 @@ document.addEventListener('alpine:init', () => {
             if (!loaded) return; // The form would show old values.
 
             this.settingsForm = settingsFromConfig(this.config);
-            this.settingsOpened = JSON.stringify(this.settingsForm);
+            this.formOpened = JSON.stringify(this.settingsForm);
             this.view = 'settings';
         },
 
@@ -922,11 +929,7 @@ document.addEventListener('alpine:init', () => {
             };
 
             try {
-                if (!await this.loadConfig()) return; // It failed and said so.
-                // The save sends every field, so it would undo what someone else saved meanwhile.
-                if (JSON.stringify(settingsFromConfig(this.config)) !== this.settingsOpened) {
-                    throw new Error('they changed since you opened them. Press Cancel, open Settings again and repeat your changes.');
-                }
+                if (!await this.canOverwrite(() => settingsFromConfig(this.config))) return;
                 await requestJSON(API.SETTINGS, { method: 'POST', body: payload });
 
                 this.showDashboard();
@@ -943,6 +946,7 @@ document.addEventListener('alpine:init', () => {
             if (id) {
                 const stream = this.streams.find(s => s.id === id);
                 if (!stream) return;
+                this.formOpened = JSON.stringify(stream);
                 this.streamForm = {
                     id: stream.id,
                     mode: streamMode(stream),
@@ -1131,6 +1135,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 let result;
                 if (this.isEditMode) {
+                    if (!await this.canOverwrite(() => this.streams.find(s => s.id === form.id))) return;
                     data.enabled = this.streamForm.enabled;
                     data.clear_password = this.streamForm.clear_password || false;
                     result = await requestJSON(`${API.STREAMS}/${this.streamForm.id}`, { method: 'PUT', body: data });
@@ -1199,6 +1204,7 @@ document.addEventListener('alpine:init', () => {
             if (id) {
                 const recorder = this.recorders.find(r => r.id === id);
                 if (!recorder) return;
+                this.formOpened = JSON.stringify(recorder);
                 this.recorderForm = {
                     id: recorder.id,
                     name: recorder.name,
@@ -1299,6 +1305,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 let result;
                 if (this.isRecorderEditMode) {
+                    if (!await this.canOverwrite(() => this.recorders.find(r => r.id === form.id))) return;
                     data.clear_s3_secret = this.recorderForm.clear_s3_secret || false;
                     result = await requestJSON(`${API.RECORDERS}/${this.recorderForm.id}`, { method: 'PUT', body: data });
                 } else {
