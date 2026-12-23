@@ -61,12 +61,17 @@ test.each(['Stream', 'Recorder'])('a finished deletion closes only the form of t
     Object.assign(app, { loadConfig() {}, showToast() {} });
     app.config.streams = app.config.recorders = [{ id: 'a' }, { id: 'b' }];
 
-    app[`show${kind}Form`]('a');
-    const deleting = app[`delete${kind}`]('a');
-    app[`show${kind}Form`]('b');
-    await deleting;
-    expect(app.view).toBe(`${kind.toLowerCase()}-form`);
+    for (const open of ['Stream', 'Recorder']) {
+        app[`show${kind}Form`]('a');
+        const deleting = app[`delete${kind}`]('a');
+        app[`show${open}Form`]('b');
+        await deleting;
+        const type = open.toLowerCase();
+        expect(app.view).toBe(`${type}-form`);
+        expect(app[`${type}Form`].id).toBe('b');
+    }
 
+    app[`show${kind}Form`]('b');
     await app[`delete${kind}`]('b');
     expect(app.view).toBe('dashboard');
 });
