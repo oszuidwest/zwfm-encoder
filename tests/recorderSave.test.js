@@ -72,3 +72,9 @@ test('switching the stream mode and back keeps what was filled in', () => {
     app.setStreamMode('caller');
     expect(app.streamForm.host).toBe('');
 });
+
+test('the bitrate list shows a saved bitrate that is no preset', () => {
+    const { app } = loadApp();
+    expect([...app.bitrateOptions({ codec: 'opus', bitrate: 160 })]).toEqual([64, 96, 128, 160, 192, 256]);
+    expect([...app.bitrateOptions({ codec: 'opus', bitrate: 0 })]).toEqual([64, 96, 128, 192, 256]);
+});

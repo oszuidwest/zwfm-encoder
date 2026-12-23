@@ -250,13 +250,13 @@ const undoClearSecretField = (form, field, flag) => {
     return true;
 };
 
-// Bitrate options per codec (kbit/s). Exposed on window for Alpine.js template access.
-window.CODEC_BITRATES = {
+// Bitrate presets per codec (kbit/s).
+const CODEC_BITRATES = {
     mp3:  [64, 96, 128, 192, 256, 320],
     opus: [64, 96, 128, 192, 256],
 };
 
-// Default bitrate per codec (used when bitrate=0).
+// Default bitrate per codec (used when bitrate=0). Exposed on window for Alpine.js template access.
 window.CODEC_DEFAULT_BITRATE = { mp3: 320, opus: 128 };
 
 const DEFAULT_LEVELS = {
@@ -566,13 +566,14 @@ document.addEventListener('alpine:init', () => {
             for (const key of ['view', 'settingsTab']) this.$watch(key, () => window.scrollTo(0, 0));
         },
 
-        // Shared refresh for startup, config_changed, form entry and the return to the dashboard.
+        // Shared refresh for startup, config_changed, form entry, a settings save and the return to the dashboard.
+        // Returns whether the configuration is now at least as new as this request.
         async loadConfig() {
             const request = ++this.configRequests;
             try {
                 const data = await requestJSON(API.CONFIG);
                 // Loads can finish out of order; an older answer never replaces a newer one.
-                if (request < this.configApplied) return;
+                if (request < this.configApplied) return true;
                 this.configApplied = request;
                 this.config = data;
 
@@ -581,6 +582,7 @@ document.addEventListener('alpine:init', () => {
                 console.error('Failed to load config:', err);
                 if (request === this.configRequests) this.showBanner(CONFIG_LOAD_FAILED, 'danger', true);
             }
+            return this.configApplied >= request;
         },
 
         // Bypass the server's device cache when the input dropdown gains focus.
@@ -903,10 +905,9 @@ document.addEventListener('alpine:init', () => {
         async showSettings() {
             this.showDashboard();
             const load = this.dashboardLoad;
-            const request = this.configRequests;
-            await load;
+            const loaded = await load;
             if (this.view !== 'dashboard' || this.dashboardLoad !== load) return;
-            if (this.configApplied < request) return; // The load failed; a save would write old values back.
+            if (!loaded) return; // The form would show old values.
 
             this.settingsForm = this.settingsFromConfig();
             this.settingsOpened = this.settingsFromConfig();
@@ -1001,10 +1002,7 @@ document.addEventListener('alpine:init', () => {
             this.saving = true;
 
             // The save sends every field, so it needs the ones someone else saved meanwhile.
-            const load = this.loadConfig();
-            const request = this.configRequests;
-            await load;
-            if (this.configApplied < request) { // The load failed and said so.
+            if (!await this.loadConfig()) { // It failed and said so.
                 this.saving = false;
                 return;
             }
@@ -1093,6 +1091,12 @@ document.addEventListener('alpine:init', () => {
                 otherMode: { host, port, stream_id, codec, bitrate }
             });
             this.markStreamFormDirty();
+        },
+
+        // The presets, plus a saved bitrate between them.
+        bitrateOptions({ codec, bitrate }) {
+            const presets = CODEC_BITRATES[codec] || [];
+            return !bitrate || presets.includes(bitrate) ? presets : [...presets, bitrate].sort((a, b) => a - b);
         },
 
         canSaveStreamForm() {
@@ -1481,7 +1485,7 @@ document.addEventListener('alpine:init', () => {
 
         recorderActions(recorder) {
             if (recorder.recording_mode !== 'ondemand' || !recorder.enabled) return [];
-            return [['running', 'starting'].includes(this.recorderStatuses[recorder.id]?.state) ? 'stop' : 'start'];
+            return [['running', 'starting'].includes(this.recorderStatuses[recorder.id]?.state) ? 'Stop' : 'Start'];
         },
 
         async testRecorderS3() {

@@ -258,10 +258,10 @@
                                 <!-- A button per action: a status change during a click never turns Start into Stop. -->
                                 <template x-for="action in recorderActions(recorder)" :key="action">
                                     <button class="btn" data-variant="secondary" data-size="sm" type="button"
-                                            :disabled="recorderStatuses[recorder.id]?.state === 'stopping' || (action === 'start' && !(recordingAvailable && encoderRunning))"
-                                            :aria-label="`${action === 'start' ? 'Start' : 'Stop'} ${recorder.name}`"
-                                            @click="recorderAction(recorder.id, action)"
-                                            x-text="action === 'start' ? 'Start' : 'Stop'"></button>
+                                            :disabled="recorderStatuses[recorder.id]?.state === 'stopping' || (action === 'Start' && !(recordingAvailable && encoderRunning))"
+                                            :aria-label="`${action} ${recorder.name}`"
+                                            @click="recorderAction(recorder.id, action.toLowerCase())"
+                                            x-text="action"></button>
                                 </template>
                                 <button class="icon-btn" data-variant="edit" type="button" tabindex="0" title="Edit" aria-label="Edit recorder"
                                         @click="showRecorderForm(recorder.id)">
@@ -989,7 +989,7 @@
                                     <label for="stream-bitrate">Bitrate</label>
                                     <select id="stream-bitrate" x-model.number="streamForm.bitrate" @change="markStreamFormDirty()">
                                         <option value="0" x-text="CODEC_DEFAULT_BITRATE[streamForm.codec] + ' kbit/s (default)'"></option>
-                                        <template x-for="br in (CODEC_BITRATES[streamForm.codec] || [])" :key="br">
+                                        <template x-for="br in bitrateOptions(streamForm)" :key="br">
                                             <option :value="br" :selected="br === streamForm.bitrate" x-text="br + ' kbit/s'"></option>
                                         </template>
                                     </select>
@@ -1078,7 +1078,7 @@
                                     <label for="recorder-bitrate">Bitrate</label>
                                     <select id="recorder-bitrate" x-model.number="recorderForm.bitrate" @change="markRecorderFormDirty()">
                                         <option value="0" x-text="CODEC_DEFAULT_BITRATE[recorderForm.codec] + ' kbit/s (default)'"></option>
-                                        <template x-for="br in (CODEC_BITRATES[recorderForm.codec] || [])" :key="br">
+                                        <template x-for="br in bitrateOptions(recorderForm)" :key="br">
                                             <option :value="br" :selected="br === recorderForm.bitrate" x-text="br + ' kbit/s'"></option>
                                         </template>
                                     </select>

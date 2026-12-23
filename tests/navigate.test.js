@@ -6,7 +6,7 @@ test('the sidebar asks before it drops edits, and never reloads the open view', 
     let prompts = 0;
     const { app } = loadApp({ confirm: () => ++prompts > 2 });
     let loads = 0;
-    app.loadConfig = async () => { loads++; };
+    app.loadConfig = async () => { loads++; return true; };
 
     app.showStreamForm();
     app.streamFormDirty = true;
@@ -64,18 +64,18 @@ test('settings that finish loading late leave a later choice alone', async () =>
 
     const first = app.navigate('settings');
     app.navigate('dashboard');
-    loads[0]();
+    loads[0](true);
     await first;
     expect(app.view).toBe('dashboard');
 
     const second = app.navigate('settings');
     const third = app.navigate('settings');
-    loads[1]();
+    loads[1](true);
     await second;
     expect(app.view).toBe('dashboard');
 
     app.showStreamForm();
-    loads[2]();
+    loads[2](true);
     await third;
     expect(app.view).toBe('stream-form');
 });
