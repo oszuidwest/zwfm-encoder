@@ -154,6 +154,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 		{name: "empty, never synced", dest: "d", file: ptr(""), want: ""},
 		{name: "missing, never synced", dest: "d", want: ticketReady},
 		{name: "discarded, file removed", dest: "d", discarded: true, want: ""},
+		{name: "discarded, file removed, local only", discarded: true, want: ""},
 		{name: "discarded, file not removed yet", dest: "d", discarded: true, file: ptr("silence"), want: ticketReady},
 		{name: "empty after a sync", dest: "d", synced: 10, file: ptr(""), want: ticketLost},
 		{name: "missing after a sync", dest: "d", synced: 10, want: ticketReady},

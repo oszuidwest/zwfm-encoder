@@ -120,12 +120,13 @@ func TestDirectoryBarrierIsRetried(t *testing.T) {
 }
 
 // I3: a discard marks the ticket before the file goes, so a crash after that
-// leaves no upload. The mark keeps a state older versions know: they delete a
-// ticket with an unknown state, also when its file is still there.
+// leaves no upload and no reserved name. The mark keeps a state older versions
+// know: they delete a ticket with an unknown state, also when its file is still
+// there.
 func TestDiscardMarksTicketBeforeRemovingFile(t *testing.T) {
 	spool := t.TempDir()
 	ob := openRecovered(t, spool)
-	tk := ticket{Path: filepath.Join(spool, "rec.mp3"), Dest: "d"}
+	tk := ticket{Path: filepath.Join(spool, "rec.mp3")} // Local only.
 	if err := errors.Join(os.WriteFile(tk.Path, nil, 0o600), ob.newTicket(&tk)); err != nil {
 		t.Fatal(err)
 	}
