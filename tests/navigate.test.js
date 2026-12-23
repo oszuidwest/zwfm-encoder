@@ -131,3 +131,30 @@ test.each(['Stream', 'Recorder'])('a finished deletion closes only the form of t
     await app[`delete${kind}`]('b');
     expect(app.view).toBe('dashboard');
 });
+
+test('saving settings keeps what someone else saved since they were opened', async () => {
+    const config = { audio_input: 'a', zabbix_host: 'old', zabbix_port: 10051 };
+    const bodies = [];
+    let online = true;
+    const { app } = loadApp({
+        console: { error() {} },
+        document: { querySelector: () => ({ content: 'token' }) },
+        fetch: async (_url, init) => {
+            if (!init?.body) return Response.json(config, { status: online ? 200 : 500 });
+            bodies.push(JSON.parse(init.body));
+            return Response.json({ error: 'failed' }, { status: 500 });
+        },
+    });
+    Object.assign(app, { showToast() {}, showBanner() {} });
+    await app.navigate('settings');
+    app.settingsForm.audioInput = 'b';
+    app.settingsForm.zabbix.port = 10052;
+    for (const host of ['new', 'newer']) { // A failed save can be tried again.
+        config.zabbix_host = host;
+        await app.saveSettings();
+        expect(bodies.pop()).toMatchObject({ audio_input: 'b', zabbix_host: host, zabbix_port: 10052 });
+    }
+    online = false;
+    await app.saveSettings();
+    expect([bodies.length, app.saving, app.view]).toEqual([0, false, 'settings']);
+});

@@ -255,12 +255,13 @@
                             <div class="row">
                                 <span class="dot" :class="d.stateClass"></span>
                                 <span class="host" x-text="recorder.name"></span>
-                                <template x-if="recorder.recording_mode === 'ondemand' && recorder.enabled">
+                                <!-- A button per action: a status change during a click never turns Start into Stop. -->
+                                <template x-for="action in recorderActions(recorder)" :key="action">
                                     <button class="btn" data-variant="secondary" data-size="sm" type="button"
-                                            :disabled="recorderStatuses[recorder.id]?.state === 'stopping' || (!recorderActive(recorder.id) && !(recordingAvailable && encoderRunning))"
-                                            :aria-label="`${recorderActive(recorder.id) ? 'Stop' : 'Start'} ${recorder.name}`"
-                                            @click="recorderAction(recorder.id, recorderActive(recorder.id) ? 'stop' : 'start')"
-                                            x-text="recorderActive(recorder.id) ? 'Stop' : 'Start'"></button>
+                                            :disabled="recorderStatuses[recorder.id]?.state === 'stopping' || (action === 'start' && !(recordingAvailable && encoderRunning))"
+                                            :aria-label="`${action === 'start' ? 'Start' : 'Stop'} ${recorder.name}`"
+                                            @click="recorderAction(recorder.id, action)"
+                                            x-text="action === 'start' ? 'Start' : 'Stop'"></button>
                                 </template>
                                 <button class="icon-btn" data-variant="edit" type="button" tabindex="0" title="Edit" aria-label="Edit recorder"
                                         @click="showRecorderForm(recorder.id)">
