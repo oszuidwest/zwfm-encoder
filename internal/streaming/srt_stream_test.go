@@ -159,7 +159,7 @@ func TestPCMListenerStreamServesWholeMPEGTSPackets(t *testing.T) {
 	feedAudio(t, m)
 
 	conn := dialTestSubscriber(t, stream.Endpoint())
-	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	// About 200 ms at 14 packets per block, so two PAT periods.
 	ts := make([]byte, 20*14*pcmts.PacketSize)
 	if _, err := io.ReadFull(conn, ts); err != nil {

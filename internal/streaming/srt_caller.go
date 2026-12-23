@@ -24,7 +24,7 @@ const callerSRTLatency = 2 * time.Second
 
 const srtPBKeyLen = 16 // pbkeylen when a password is set
 
-// callerSRTConfig sets the latency for both directions; gosrt v0.13 ignores OverheadBW and MaxBW.
+// callerSRTConfig sets the latency for both directions; gosrt v0.14 ignores OverheadBW and MaxBW.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
 	cfg.PayloadSize = srtfanout.PayloadSize
