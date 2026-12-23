@@ -127,6 +127,7 @@ func TestInterruptedDiscardIsFinishedAfterRestart(t *testing.T) {
 	ob := openRecovered(t, spool)
 	tk := ticket{Path: filepath.Join(dir, strings.Repeat("r", 240)+".mp3"), Dest: "d"}
 	other := ticket{Path: filepath.Join(dir, "other.mp3"), Dest: "d"}
+	// The second generation makes the failing sync come before the ticket goes.
 	if err := errors.Join(
 		os.WriteFile(tk.Path, nil, 0o600), ob.newTicket(&tk), ob.update(&tk),
 		os.WriteFile(other.Path, []byte("audio"), 0o600), ob.newTicket(&other),
@@ -197,7 +198,7 @@ func TestFailedReservationLeavesNoUpload(t *testing.T) {
 	syncDir = original
 	assertNoRecording(t, path)
 	if !r.outbox.hasPath(path) {
-		t.Fatal("a retry can reuse the name of a ticket still on disk")
+		t.Fatal("a retry can reuse the name of a ticket whose removal is not durable")
 	}
 	restarted := openRecovered(t, r.spoolDir)
 	assertTicketState(t, restarted, path, "")

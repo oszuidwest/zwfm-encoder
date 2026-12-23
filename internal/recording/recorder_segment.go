@@ -254,7 +254,8 @@ func (r *GenericRecorder) reserveRecordingOutput(path string, cfg *types.Recorde
 		return nil, errors.Join(fmt.Errorf("sync recording directory: %w", err), file.Close(), os.Remove(path)) // #nosec G703 -- The reservation this call created.
 	}
 	if err := r.outbox.newTicket(&t); err != nil {
-		// A failed write can still have left a ticket on disk: it keeps the name.
+		// The failed write can have left a ticket on disk: its name stays taken
+		// when the discard fails too.
 		r.outbox.publish(&t)
 		return nil, errors.Join(fmt.Errorf("create recording ticket: %w", err), file.Close(), r.outbox.discard(&t))
 	}

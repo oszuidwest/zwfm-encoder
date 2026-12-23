@@ -334,10 +334,9 @@ func (o *outbox) fail(t *ticket, cause error) {
 	o.publish(t)
 }
 
-// discard drops a recording without audio: it sets the file aside, then removes
-// the ticket and last the file, so an interrupted discard can be told from a
-// file on unavailable storage. When the rename fails, the ticket keeps the file
-// out of uploads.
+// discard drops a recording without audio. It sets the file aside, then removes
+// the ticket and last the file, so a restart can tell an interrupted discard
+// from a file on unavailable storage.
 func (o *outbox) discard(t *ticket) error {
 	if err := setAside(t.Path, t.discardedPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove empty recording: %w", err)
@@ -375,7 +374,9 @@ func (o *outbox) remove(t *ticket) error {
 			return err
 		}
 	}
-	if newestSeq != 1 { // A first generation replaced none; if its own sync failed, this would make it durable.
+	// Older removals must be durable before the newest goes. A first generation
+	// has none, and a sync could make it durable after its own sync failed.
+	if newestSeq != 1 {
 		if err := syncDir(o.dir); err != nil {
 			return err
 		}

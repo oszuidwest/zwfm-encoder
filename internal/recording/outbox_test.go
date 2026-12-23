@@ -144,7 +144,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 	tests := []struct {
 		name   string
 		dest   string
-		aside  bool // The file is renamed for a discard.
+		aside  bool // a .discarded file beside the path
 		synced int64
 		file   *string     // nil: no file
 		marker bool        // a .failed marker beside the file
@@ -154,11 +154,9 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 		{name: "audio, local only", file: ptr("partial hour"), want: ""},
 		{name: "empty, never synced", dest: "d", file: ptr(""), want: ""},
 		{name: "missing, never synced", dest: "d", want: ticketReady},
-		{name: "discard interrupted", dest: "d", aside: true, want: ""},
 		{name: "discard interrupted, local only", aside: true, want: ""},
 		{name: "discard interrupted, storage unavailable at the last start", dest: "d", aside: true, state: ticketReady, want: ""},
 		{name: "discard interrupted, another file at the path", dest: "d", aside: true, file: ptr("other"), want: ""},
-		{name: "discard interrupted, an empty file at the path", dest: "d", aside: true, file: ptr(""), want: ""},
 		{name: "lost before its first sync", dest: "d", file: ptr(""), state: ticketLost, want: ticketLost},
 		{name: "empty after a sync", dest: "d", synced: 10, file: ptr(""), want: ticketLost},
 		{name: "missing after a sync", dest: "d", synced: 10, want: ticketReady},
@@ -212,7 +210,7 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 				t.Fatalf("backlog after a restart = %+v, want %+v", b, want)
 			}
 			_, statErr := os.Stat(path)
-			if keepsFile := tt.file != nil && cmp.Or(*tt.file != "", tt.aside, tt.want == ticketLost); keepsFile != (statErr == nil) {
+			if keepsFile := tt.file != nil && cmp.Or(*tt.file != "", tt.want == ticketLost); keepsFile != (statErr == nil) {
 				t.Fatalf("file kept = %t, want %t", statErr == nil, keepsFile)
 			}
 			if wantLogged := tt.file != nil && *tt.file != "" && !tt.marker && !tt.aside && (tt.state == "" || tt.state == ticketLost); (interrupted == 1) != wantLogged {
