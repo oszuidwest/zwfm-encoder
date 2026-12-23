@@ -146,6 +146,18 @@ func TestDiscardMarksTicketBeforeRemovingFile(t *testing.T) {
 
 // I3: a reservation whose ticket could not be made durable leaves no file and
 // no upload after a restart.
+func TestDiscardCreatesNoTicket(t *testing.T) {
+	spool := t.TempDir()
+	ob := openRecovered(t, spool)
+	// The spool is not empty, so its removal fails and the discard stops there.
+	if err := ob.discard(&ticket{ID: "never-stored", State: ticketRecording, Path: spool}); err == nil {
+		t.Fatal("discard removed a directory with content")
+	}
+	if stored, err := filepath.Glob(filepath.Join(ob.dir, "*"+ticketSuffix)); err != nil || len(stored) > 0 {
+		t.Fatalf("tickets after a discard without one = %v, %v", stored, err)
+	}
+}
+
 func TestFailedReservationLeavesNoUpload(t *testing.T) {
 	cfg, path := testS3Recorder(), filepath.Join(t.TempDir(), "rec.mp3")
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})

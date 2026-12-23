@@ -326,9 +326,11 @@ func (o *outbox) fail(t *ticket, cause error) {
 // ticket first: recovery drops a marked ticket instead of uploading its file.
 // When the removal fails, the ticket keeps the file out of uploads.
 func (o *outbox) discard(t *ticket) error {
-	t.Discarded = true
-	if err := o.write(t); err != nil { // A full spool must not keep the file.
-		slog.Warn("cannot mark discarded recording", "path", t.Path, "error", err)
+	if t.Seq > 0 { // Only a stored ticket: a discard never creates one.
+		t.Discarded = true
+		if err := o.write(t); err != nil { // A full spool must not keep the file.
+			slog.Warn("cannot mark discarded recording", "path", t.Path, "error", err)
+		}
 	}
 	if err := removeEmptyRecording(t.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove empty recording: %w", err)
