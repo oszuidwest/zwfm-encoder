@@ -288,7 +288,7 @@
         <!-- Events -->
         <div id="events-view" x-show="view === 'events'" x-cloak>
             <h2 class="page-title">Events</h2>
-            <div class="panel events-panel" x-effect="if (eventFilter && eventGroupCount(eventFilter) === 0) eventFilter = ''">
+            <div class="events-panel" x-effect="if (eventFilter && eventGroupCount(eventFilter) === 0) eventFilter = ''">
                 <div class="event-filter" role="group" aria-label="Filter events by status">
                     <button type="button" class="filter-pill" :class="{ active: !eventFilter }" :aria-pressed="(!eventFilter).toString()" @click="eventFilter = ''">All</button>
                     <template x-for="groupFilter in eventGroupFilters" :key="groupFilter.key">

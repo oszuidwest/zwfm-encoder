@@ -64,14 +64,6 @@ const WAVEFORM = window.liveWaveform;
 let liveWave = null;
 let statusStaleTimer;
 
-// Keys must match eventHistoryGroups and the status filter pills.
-const EVENT_GROUP_FILTERS = [
-    { key: 'attention', label: 'Needs attention' },
-    { key: 'resolved', label: 'Resolved' },
-    { key: 'activity', label: 'Activity' },
-    { key: 'routine', label: 'Routine' },
-];
-
 /**
  * Performs an API request with an optional JSON body. Returns the parsed
  * response body, or null when there is none (e.g. 204 No Content). Throws
@@ -337,10 +329,6 @@ window.formatCodecBitrate = (codec, bitrate) => {
     return `${label} ${br}k`;
 };
 
-const deepClone = (obj) => typeof structuredClone === 'function'
-    ? structuredClone(obj)
-    : JSON.parse(JSON.stringify(obj));
-
 const normalizeEventGroups = (groups = {}) => ({
     attention: Array.isArray(groups.attention) ? groups.attention : [],
     resolved: Array.isArray(groups.resolved) ? groups.resolved : [],
@@ -384,7 +372,6 @@ document.addEventListener('alpine:init', () => {
 
         get streams() { return this.config.streams || []; },
         streamStatuses: {},
-        previousStreamStatuses: {},
         deletingStreams: {},
         connectingAnimations: {},
 
@@ -397,7 +384,13 @@ document.addEventListener('alpine:init', () => {
         // Event history includes stream, audio, and recorder events.
         eventHistoryGroups: normalizeEventGroups(),
         eventFilter: '', // '' = all sections, or a group key: attention | resolved | activity | routine
-        eventGroupFilters: EVENT_GROUP_FILTERS,
+        // Keys must match eventHistoryGroups.
+        eventGroupFilters: [
+            { key: 'attention', label: 'Needs attention' },
+            { key: 'resolved', label: 'Resolved' },
+            { key: 'activity', label: 'Activity' },
+            { key: 'routine', label: 'Routine' },
+        ],
         eventsError: '',
         eventsLoading: false,
         eventSeq: 0, // latest event-log change counter reported over WebSocket
@@ -783,7 +776,7 @@ document.addEventListener('alpine:init', () => {
 
             // Detect status transitions to "connected" and trigger animation
             for (const id in newStreamStatuses) {
-                const oldStatus = this.previousStreamStatuses[id] || {};
+                const oldStatus = this.streamStatuses[id] || {};
                 const newStatus = newStreamStatuses[id] || {};
 
                 if (!oldStatus.stable && newStatus.stable) {
@@ -794,7 +787,6 @@ document.addEventListener('alpine:init', () => {
                 }
             }
 
-            this.previousStreamStatuses = deepClone(newStreamStatuses);
             this.streamStatuses = newStreamStatuses;
 
             this.recorderStatuses = msg.recorder_statuses || {};
@@ -1631,7 +1623,7 @@ document.addEventListener('alpine:init', () => {
 
         // visibleEventSections lists the sections with events, or only the one the status filter selects.
         visibleEventSections() {
-            return EVENT_GROUP_FILTERS.filter(({ key }) =>
+            return this.eventGroupFilters.filter(({ key }) =>
                 this.eventGroupCount(key) > 0 && (!this.eventFilter || this.eventFilter === key));
         },
 

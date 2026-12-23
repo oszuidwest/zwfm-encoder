@@ -765,7 +765,6 @@
     }
 
     .source-name {
-        margin-bottom: 0.75rem;
         font-size: var(--text-base);
         color: var(--text-secondary);
     }
@@ -2387,7 +2386,7 @@
         }
 
         .audio-source .vu {
-            margin-top: 0;
+            margin-top: 0.75rem;
         }
 
         .form .row:has(> :nth-child(3)) {
