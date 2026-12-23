@@ -81,6 +81,7 @@ func TestStreamEditsReachARunningEncoder(t *testing.T) {
 		}
 		assertStatus(t, sendByID(s.handleDeleteStream, http.MethodDelete, id, http.NoBody), http.StatusNoContent)
 		assertState("a delete", types.ProcessStopped)
+		assertStatus(t, sendByID(s.handleDeleteStream, http.MethodDelete, id, http.NoBody), http.StatusNotFound)
 		events, _, err := eventlog.ReadLast(s.encoder.EventLogPath(), 1, 0, eventlog.FilterStream)
 		if last := mustJSON(t, events); err != nil || !strings.Contains(last, `"stream_stopped"`) || !strings.Contains(last, `"stream_name":"not-an-ip:9000"`) {
 			t.Fatalf("delete logged %s, %v, want stream_stopped with the stream's name", last, err)
