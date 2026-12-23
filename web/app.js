@@ -925,7 +925,7 @@ document.addEventListener('alpine:init', () => {
                 if (!await this.loadConfig()) return; // It failed and said so.
                 // The save sends every field, so it would undo what someone else saved meanwhile.
                 if (JSON.stringify(settingsFromConfig(this.config)) !== this.settingsOpened) {
-                    throw new Error('they were changed elsewhere. Open Settings again and repeat your changes.');
+                    throw new Error('they changed since you opened them. Press Cancel, open Settings again and repeat your changes.');
                 }
                 await requestJSON(API.SETTINGS, { method: 'POST', body: payload });
 

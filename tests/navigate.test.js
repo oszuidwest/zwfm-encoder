@@ -162,7 +162,8 @@ test('settings are only saved over the settings they were opened with', async ()
         () => Response.json({ ...config, graph_has_secret: true }),
     ]) {
         await app.saveSettings();
+        await app.saveSettings(); // A second try does not get past a refusal.
         expect([bodies.length, app.saving, app.view, app.settingsForm.audioInput]).toEqual([0, false, 'settings', 'b']);
     }
-    expect(toasts).toEqual(Array(3).fill(expect.stringContaining('changed elsewhere')));
+    expect(toasts).toEqual(Array(6).fill(expect.stringContaining('Press Cancel')));
 });
