@@ -125,7 +125,7 @@ func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 
 	conn := dialTestSubscriber(t, stream.Endpoint())
-	defer time.AfterFunc(10*time.Second, func() { _ = conn.Close() }).Stop() // unblocks a stalled Read
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	n, err := conn.Read(make([]byte, 2048))
 	close(received)
 	_ = conn.Close()

@@ -9,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.9
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2
 	github.com/coder/websocket v1.8.17
-	github.com/datarhei/gosrt v0.13.0
+	github.com/datarhei/gosrt v0.14.0
 	github.com/ebitengine/purego v0.11.3
 	github.com/oszuidwest/zw-graphmail v0.0.3
 	github.com/thesyncim/gopus v0.2.11
@@ -29,7 +29,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.19 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.1 // indirect
 	github.com/aws/smithy-go v1.31.2 // indirect
-	github.com/benburkert/openpgp v0.0.0-20160410205803-c2471f86866c // indirect
 	github.com/godbus/dbus/v5 v5.1.0 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20231108232855-2478ac86f678 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
