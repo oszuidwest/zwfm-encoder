@@ -293,9 +293,9 @@ outbox.
     removed while their files remain. Both paths log an interrupted event.
   - `recording` with an empty file and no synced audio → removed (section 4.3).
   - A discard renames the file to `<ticket ID>.discarded` in the same directory,
-    removes the ticket and then that file. If the renamed file is there, recovery
-    and the uploader finish the discard and leave the old path alone, unless the
-    ticket failed or has a `.failed` marker.
+    removes the ticket and then that file. Recovery checks for failed tickets
+    and `.failed` markers first. When recovery or the uploader finds the renamed
+    file, it finishes the discard and leaves the old path alone.
   - Missing interrupted files stay protected: S3 tickets become `ready` for
     retries; local-only tickets wait for another restart. Empty synced files become `lost`.
   - A missing `ready` file is delivered only if HEAD confirms its ticket ID;

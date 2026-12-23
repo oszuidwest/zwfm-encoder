@@ -140,6 +140,9 @@ func TestInterruptedDiscardIsFinishedAfterRestart(t *testing.T) {
 	if !ob.recover(&tk, nil) {
 		t.Fatal("recovery dropped a ticket that is still on disk")
 	}
+	if _, err := os.Stat(filepath.Join(ob.dir, tk.ID+".2.json")); err != nil {
+		t.Fatalf("newest generation removed before its barrier: %v", err)
+	}
 	if !tk.isDiscarded() || other.isDiscarded() {
 		t.Fatalf("discarded = %t, other recording %t; want only the first", tk.isDiscarded(), other.isDiscarded())
 	}
@@ -199,6 +202,9 @@ func TestFailedReservationLeavesNoUpload(t *testing.T) {
 	assertNoRecording(t, path)
 	if !r.outbox.hasPath(path) {
 		t.Fatal("a retry can reuse the name of a ticket whose removal is not durable")
+	}
+	if tk, ok := ticketFor(r.outbox, path); !ok || !tk.isDiscarded() {
+		t.Fatal("the failed reservation was not set aside before ticket removal")
 	}
 	restarted := openRecovered(t, r.spoolDir)
 	assertTicketState(t, restarted, path, "")

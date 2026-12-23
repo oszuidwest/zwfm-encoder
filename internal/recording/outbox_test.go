@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -150,8 +149,9 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 		marker bool        // a .failed marker beside the file
 		state  ticketState // the state before the restart; default recording
 		want   ticketState
+		events int // interrupted recordings logged
 	}{
-		{name: "audio, local only", file: ptr("partial hour"), want: ""},
+		{name: "audio, local only", file: ptr("partial hour"), want: "", events: 1},
 		{name: "empty, never synced", dest: "d", file: ptr(""), want: ""},
 		{name: "missing, never synced", dest: "d", want: ticketReady},
 		{name: "discard interrupted, local only", aside: true, want: ""},
@@ -160,12 +160,12 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 		{name: "lost before its first sync", dest: "d", file: ptr(""), state: ticketLost, want: ticketLost},
 		{name: "empty after a sync", dest: "d", synced: 10, file: ptr(""), want: ticketLost},
 		{name: "missing after a sync", dest: "d", synced: 10, want: ticketReady},
-		{name: "shorter than synced", dest: "d", synced: 100, file: ptr("partial"), want: ticketReady},
+		{name: "shorter than synced", dest: "d", synced: 100, file: ptr("partial"), want: ticketReady, events: 1},
 		{name: "failure not persisted", dest: "d", file: ptr("partial"), marker: true, want: ticketFailed},
 		{name: "failed, kept for the operator", dest: "d", file: ptr("partial"), state: ticketFailed, want: ticketFailed},
 		{name: "failed, storage unavailable", dest: "d", state: ticketFailed, want: ticketFailed},
 		{name: "lost, storage unavailable", dest: "d", state: ticketLost, want: ticketReady},
-		{name: "lost, storage returned", dest: "d", file: ptr("partial"), state: ticketLost, want: ticketReady},
+		{name: "lost, storage returned", dest: "d", file: ptr("partial"), state: ticketLost, want: ticketReady, events: 1},
 		{name: "missing, local only", want: ticketRecording},
 	}
 	for _, tt := range tests {
@@ -210,11 +210,11 @@ func TestOutboxRecoversInterruptedRecordings(t *testing.T) {
 				t.Fatalf("backlog after a restart = %+v, want %+v", b, want)
 			}
 			_, statErr := os.Stat(path)
-			if keepsFile := tt.file != nil && cmp.Or(*tt.file != "", tt.want == ticketLost); keepsFile != (statErr == nil) {
+			if keepsFile := tt.file != nil && (*tt.file != "" || tt.want == ticketLost); keepsFile != (statErr == nil) {
 				t.Fatalf("file kept = %t, want %t", statErr == nil, keepsFile)
 			}
-			if wantLogged := tt.file != nil && *tt.file != "" && !tt.marker && !tt.aside && (tt.state == "" || tt.state == ticketLost); (interrupted == 1) != wantLogged {
-				t.Fatalf("interrupted events = %d, want logged %t", interrupted, wantLogged)
+			if interrupted != tt.events {
+				t.Fatalf("interrupted events = %d, want %d", interrupted, tt.events)
 			}
 		})
 	}
@@ -332,25 +332,6 @@ func TestPathStaysReservedForRemainingTicket(t *testing.T) {
 	}
 	if err := ob.remove(&delivered); err != nil || !ob.hasPath("rec.mp3") {
 		t.Fatalf("remove = %v, path reserved %t; want the path kept", err, ob.hasPath("rec.mp3"))
-	}
-}
-
-// I3: removing a ticket takes its newest generation last, after a barrier, so
-// a failure or power cut never brings back an older state.
-func TestTicketRemovalKeepsNewestGenerationUntilBarrier(t *testing.T) {
-	ob := openRecovered(t, t.TempDir())
-	tk := ticket{Path: "rec.mp3"}
-	if err := errors.Join(ob.newTicket(&tk), ob.update(&tk)); err != nil {
-		t.Fatal(err)
-	}
-	original := syncDir
-	t.Cleanup(func() { syncDir = original })
-	syncDir = func(string) error { return errors.New("sync failed") }
-	if err := ob.remove(&tk); err == nil {
-		t.Fatal("a failed barrier was ignored")
-	}
-	if _, err := os.Stat(filepath.Join(ob.dir, tk.ID+"."+strconv.FormatUint(tk.Seq, 10)+ticketSuffix)); err != nil {
-		t.Fatalf("newest generation removed before its barrier: %v", err)
 	}
 }
 
