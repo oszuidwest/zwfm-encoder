@@ -147,7 +147,7 @@ func (u *uploader) watchOverdue(ctx context.Context) {
 }
 
 func (u *uploader) process(ctx context.Context, t *ticket) {
-	if t.State == ticketDelivered {
+	if t.State == ticketDelivered || t.isDiscarded() {
 		u.cleanup(t)
 		return
 	}
@@ -186,10 +186,10 @@ func uploadBackoff(attempts int) time.Duration {
 }
 
 // cleanup removes the spool copy of a delivered S3-only recording, then the
-// ticket. A failure leaves the ticket delivered, so it is retried.
+// ticket. A failure leaves the ticket in its state, so it is retried.
 func (u *uploader) cleanup(t *ticket) {
 	err := error(nil)
-	if t.DeleteAfterUpload {
+	if t.State == ticketDelivered && t.DeleteAfterUpload {
 		if err = os.Remove(t.Path); errors.Is(err, os.ErrNotExist) { // #nosec G703 -- The recorder-reserved output of the ticket.
 			err = nil
 		}
@@ -201,7 +201,7 @@ func (u *uploader) cleanup(t *ticket) {
 		err = u.outbox.remove(t)
 	}
 	if err != nil {
-		slog.Warn("cannot clean up a delivered recording; retrying later", "path", t.Path, "error", err)
+		slog.Warn("cannot clean up a finished recording; retrying later", "path", t.Path, "error", err)
 		t.NextAttempt = u.clock().Add(uploadBackoff(1))
 		u.save(t)
 	}

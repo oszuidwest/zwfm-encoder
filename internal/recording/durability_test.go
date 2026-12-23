@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,25 +120,55 @@ func TestDirectoryBarrierIsRetried(t *testing.T) {
 	}
 }
 
-// I3: a discard that stops with its ticket still on disk leaves no upload and no
-// file after a restart.
-func TestInterruptedDiscardLeavesNoUpload(t *testing.T) {
+// I3: a discard that stops with its ticket still on disk is finished after a
+// restart, also for a long name, and touches no other recording.
+func TestInterruptedDiscardIsFinishedAfterRestart(t *testing.T) {
 	spool, dir := t.TempDir(), t.TempDir()
 	ob := openRecovered(t, spool)
-	tk := ticket{Path: filepath.Join(dir, "rec.mp3"), Dest: "d"}
-	if err := errors.Join(os.WriteFile(tk.Path, []byte("silence"), 0o600), ob.newTicket(&tk)); err != nil {
+	tk := ticket{Path: filepath.Join(dir, strings.Repeat("r", 240)+".mp3"), Dest: "d"}
+	other := ticket{Path: filepath.Join(dir, "other.mp3"), Dest: "d"}
+	if err := errors.Join(
+		os.WriteFile(tk.Path, nil, 0o600), ob.newTicket(&tk), ob.update(&tk),
+		os.WriteFile(other.Path, []byte("audio"), 0o600), ob.newTicket(&other),
+	); err != nil {
 		t.Fatal(err)
 	}
 	original := syncDir
 	t.Cleanup(func() { syncDir = original })
 	syncDir = func(string) error { return errDiskFull }
-	if err := ob.discard(&tk); !errors.Is(err, errDiskFull) {
-		t.Fatalf("discard = %v, want %v", err, errDiskFull)
+	if !ob.recover(&tk, nil) {
+		t.Fatal("recovery dropped a ticket that is still on disk")
+	}
+	if !tk.isDiscarded() || other.isDiscarded() {
+		t.Fatalf("discarded = %t, other recording %t; want only the first", tk.isDiscarded(), other.isDiscarded())
 	}
 	syncDir = original
-	assertTicketState(t, openRecovered(t, spool), tk.Path, "")
-	if left, err := os.ReadDir(dir); err != nil || len(left) > 0 {
-		t.Fatalf("files after a restart = %v, %v", left, err)
+	restarted := openRecovered(t, spool)
+	assertTicketState(t, restarted, tk.Path, "")
+	assertTicketState(t, restarted, other.Path, ticketReady)
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 1 {
+		t.Fatalf("files after a restart = %v, %v; want only the other recording", left, err)
+	}
+}
+
+// I3: removing a ticket whose first write was not durable does not make it so.
+func TestRemovalDoesNotPersistAFailedFirstWrite(t *testing.T) {
+	ob := openRecovered(t, t.TempDir())
+	tk := ticket{Path: "rec.mp3"}
+	original := syncDir
+	t.Cleanup(func() { syncDir = original })
+	syncDir = func(string) error { return errDiskFull }
+	if err := ob.newTicket(&tk); !errors.Is(err, errDiskFull) {
+		t.Fatalf("new ticket = %v, want %v", err, errDiskFull)
+	}
+	syncDir = func(dir string) error {
+		if stored, _ := filepath.Glob(filepath.Join(ob.dir, "*"+ticketSuffix)); len(stored) > 0 {
+			t.Error("the outbox was synced with the ticket still in it")
+		}
+		return original(dir)
+	}
+	if err := ob.remove(&tk); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -83,8 +83,18 @@ func destinationID(recorderID, endpoint, bucket string) string {
 // updated, so a restart does not deliver it.
 const failedMarkerSuffix = ".failed"
 
-// discardedPath names the file of t while it is being discarded.
-func (t *ticket) discardedPath() string { return t.Path + "." + t.ID + ".discarded" }
+// discardedPath is the name, beside t's recording, that its file gets when it
+// is discarded.
+func (t *ticket) discardedPath() string {
+	return filepath.Join(filepath.Dir(t.Path), t.ID+".discarded")
+}
+
+// isDiscarded reports whether t's file was set aside: only the ticket and that
+// file are left to remove, and a file at t's path is not its recording.
+func (t *ticket) isDiscarded() bool {
+	_, err := os.Lstat(t.discardedPath())
+	return err == nil
+}
 
 type outbox struct {
 	dir string
@@ -228,8 +238,8 @@ func (o *outbox) recover(t *ticket, logInterrupted func(*ticket)) bool {
 		o.persistRecovered(t, ticketFailed, cmp.Or(t.LastError, "recording failed"))
 		return true
 	}
-	if _, err := os.Lstat(t.discardedPath()); err == nil {
-		return !o.dropRecovered(t) // An interrupted discard; a file at Path is not ours.
+	if t.isDiscarded() {
+		return !o.dropRecovered(t)
 	}
 	if t.State == ticketReady {
 		return true // The uploader verifies a missing file against S3.
@@ -324,10 +334,10 @@ func (o *outbox) fail(t *ticket, cause error) {
 	o.publish(t)
 }
 
-// discard drops a recording without audio. It first gives the file a name of
-// this ticket alone, so recovery can tell an interrupted discard from a file on
-// unavailable storage. The ticket goes next and the file last. When the rename
-// fails, the ticket keeps the file out of uploads.
+// discard drops a recording without audio: it sets the file aside, then removes
+// the ticket and last the file, so an interrupted discard can be told from a
+// file on unavailable storage. When the rename fails, the ticket keeps the file
+// out of uploads.
 func (o *outbox) discard(t *ticket) error {
 	if err := setAside(t.Path, t.discardedPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove empty recording: %w", err)
@@ -365,8 +375,10 @@ func (o *outbox) remove(t *ticket) error {
 			return err
 		}
 	}
-	if err := syncDir(o.dir); err != nil {
-		return err
+	if newestSeq > 1 { // A first generation replaced none; if its own sync failed, this would make it durable.
+		if err := syncDir(o.dir); err != nil {
+			return err
+		}
 	}
 	if newest != "" {
 		if err := os.Remove(filepath.Join(o.dir, newest)); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- An outbox directory entry.

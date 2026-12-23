@@ -342,7 +342,7 @@ func TestPathStaysReservedForRemainingTicket(t *testing.T) {
 func TestTicketRemovalKeepsNewestGenerationUntilBarrier(t *testing.T) {
 	ob := openRecovered(t, t.TempDir())
 	tk := ticket{Path: "rec.mp3"}
-	if err := ob.newTicket(&tk); err != nil {
+	if err := errors.Join(ob.newTicket(&tk), ob.update(&tk)); err != nil {
 		t.Fatal(err)
 	}
 	original := syncDir
