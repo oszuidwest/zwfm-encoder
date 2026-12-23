@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -55,11 +56,7 @@ func TestCommittedSaveReportsSavedState(t *testing.T) {
 			listAudioDevice(t, update.AudioInput)
 			body := mustJSON(t, update)
 			updates := make(chan []byte, 1)
-			enc, err := encoder.New(cfg, false, filepath.Join(t.TempDir(), "encoder.jsonl"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = enc.Close() })
+			enc := newTestEncoder(t, cfg)
 			s := &Server{config: cfg, encoder: enc, wsClients: map[chan []byte]struct{}{updates: {}}}
 			handler := s.handleAPISettings
 			if tt.name == "regenerate-key" {
@@ -1418,20 +1415,13 @@ func streamUpdateBody(t *testing.T, password string, clearPassword bool) string 
 	}
 	return mustJSON(t, req)
 }
-func putStream(t *testing.T, s *Server, id, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPut, "/api/streams/"+id, bytes.NewBufferString(body))
+
+// sendByID calls handler with id as the {id} of the route.
+func sendByID(handler http.HandlerFunc, method, id string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "/", body)
 	req.SetPathValue("id", id)
 	rec := httptest.NewRecorder()
-	s.handleUpdateStream(rec, req)
-	return rec
-}
-func putRecorder(t *testing.T, s *Server, id, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPut, "/api/recorders/"+id, bytes.NewBufferString(body))
-	req.SetPathValue("id", id)
-	rec := httptest.NewRecorder()
-	s.handleUpdateRecorder(rec, req)
+	handler(rec, req)
 	return rec
 }
 func TestHandleUpdateStreamPasswordKeepReplaceClear(t *testing.T) {
@@ -1465,7 +1455,7 @@ func TestHandleUpdateStreamPasswordKeepReplaceClear(t *testing.T) {
 			t.Parallel()
 			fixture := seededSensitiveServer(t)
 			fixture.server.encoder = &encoder.Encoder{}
-			rec := putStream(t, fixture.server, fixture.streamID, streamUpdateBody(t, tt.password, tt.clear))
+			rec := sendByID(fixture.server.handleUpdateStream, http.MethodPut, fixture.streamID, strings.NewReader(streamUpdateBody(t, tt.password, tt.clear)))
 			assertStatus(t, rec, http.StatusOK)
 			stream := fixture.server.config.Stream(fixture.streamID)
 			if stream == nil {
@@ -1488,7 +1478,7 @@ func TestHandleUpdateStreamClearPasswordConflictsWithNewValue(t *testing.T) {
 	t.Parallel()
 	fixture := seededSensitiveServer(t)
 	fixture.server.encoder = &encoder.Encoder{}
-	rec := putStream(t, fixture.server, fixture.streamID, streamUpdateBody(t, "new-srt-secret", true))
+	rec := sendByID(fixture.server.handleUpdateStream, http.MethodPut, fixture.streamID, strings.NewReader(streamUpdateBody(t, "new-srt-secret", true)))
 	assertStatus(t, rec, http.StatusBadRequest)
 	assertErrorEqual(t, rec, "clear_password: conflicts with non-empty password")
 	stream := fixture.server.config.Stream(fixture.streamID)
@@ -1520,7 +1510,7 @@ func recorderUpdateBody(t *testing.T, secret string, clearS3Secret bool) string 
 func TestHandleUpdateRecorderClearS3SecretConflictsWithNewValue(t *testing.T) {
 	t.Parallel()
 	fixture := seededSensitiveServer(t)
-	rec := putRecorder(t, fixture.server, fixture.recorderID, recorderUpdateBody(t, "new-s3-secret", true))
+	rec := sendByID(fixture.server.handleUpdateRecorder, http.MethodPut, fixture.recorderID, strings.NewReader(recorderUpdateBody(t, "new-s3-secret", true)))
 	assertStatus(t, rec, http.StatusBadRequest)
 	assertErrorEqual(t, rec, "clear_s3_secret: conflicts with non-empty s3_secret_access_key")
 	recorder := fixture.server.config.Recorder(fixture.recorderID)

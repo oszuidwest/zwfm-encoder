@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
-	"log"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,10 +22,10 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-// addEncoder gives s an encoder with an input that opens and stays silent.
-func addEncoder(t *testing.T, s *Server) {
+// newTestEncoder returns an encoder for cfg with an input that opens and stays silent.
+func newTestEncoder(t *testing.T, cfg *config.Config) *encoder.Encoder {
 	t.Helper()
-	enc, err := encoder.New(s.config, false, filepath.Join(t.TempDir(), "events.jsonl"))
+	enc, err := encoder.New(cfg, false, filepath.Join(t.TempDir(), "events.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,25 +35,23 @@ func addEncoder(t *testing.T, s *Server) {
 		context.AfterFunc(ctx, func() { q.End(nil) })
 		return q, nil
 	}
-	s.encoder = enc
-}
-
-// logHook calls onLog with each message instead of writing it.
-type logHook struct {
-	slog.Handler
-	onLog func(message string)
-}
-
-func (h logHook) Handle(_ context.Context, r slog.Record) error { //nolint:gocritic // slog.Handler requires slog.Record by value.
-	h.onLog(r.Message)
-	return nil
+	return enc
 }
 
 func TestStreamEditsReachARunningEncoder(t *testing.T) {
-	// Keep this test serial: it replaces the process-wide logger.
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s := seededServer(t, &config.SettingsUpdate{AudioInput: "studio"})
-		addEncoder(t, s)
+		path := filepath.Join(t.TempDir(), "config.json")
+		cfg := config.New(path)
+		if err := cfg.Load(); err != nil {
+			t.Fatal(err)
+		}
+		settings := validBaselineSettings(cfg)
+		settings.AudioInput = "studio"
+		if _, err := cfg.ApplySettings(settings); err != nil {
+			t.Fatal(err)
+		}
+		s := &Server{config: cfg, encoder: newTestEncoder(t, cfg)}
 		if err := s.encoder.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -74,36 +72,26 @@ func TestStreamEditsReachARunningEncoder(t *testing.T) {
 		}
 		assertState("a create", types.ProcessError)
 
-		assertStatus(t, putStream(t, s, id, body), http.StatusOK)
+		assertStatus(t, sendByID(s.handleUpdateStream, http.MethodPut, id, strings.NewReader(body)), http.StatusOK)
 		assertState("an update", types.ProcessStopped)
 		time.Sleep(types.StreamRestartDelay)
 		synctest.Wait()
 		assertState("the restart delay", types.ProcessError)
 
-		req := httptest.NewRequest(http.MethodDelete, "/api/streams/"+id, http.NoBody)
-		req.SetPathValue("id", id)
-		// Start the stream again during the first stop, so the second has work too.
-		logger, output, flags := slog.Default(), log.Writer(), log.Flags()
-		t.Cleanup(func() {
-			slog.SetDefault(logger)
-			log.SetOutput(output)
-			log.SetFlags(flags)
-		})
-		slog.SetDefault(slog.New(logHook{slog.NewTextHandler(io.Discard, nil), func(message string) {
-			if message == "stopping listener stream" {
-				_ = s.encoder.StartStream(id)
-				synctest.Wait() // The retry must not see the removal, or it stops the stream itself.
-			}
-		}}))
-		s.handleDeleteStream(httptest.NewRecorder(), req)
-		assertState("a delete", types.ProcessStopped)
-		if s.config.Stream(id) != nil {
-			t.Fatal("a deleted stream is still in the configuration")
+		// A directory in place of the file makes the save fail.
+		if err := errors.Join(os.Remove(path), os.Mkdir(path, 0o700)); err != nil {
+			t.Fatal(err)
 		}
-		// The second stop logs last and no longer knows the stream's name.
-		events, _, err := eventlog.ReadLast(s.encoder.EventLogPath(), 1, 1, eventlog.FilterStream)
-		if first := mustJSON(t, events); err != nil || !strings.Contains(first, `"stream_stopped"`) || !strings.Contains(first, "not-an-ip:9000") {
-			t.Fatalf("first stop logged %s, %v, want stream_stopped with the stream's name", first, err)
+		assertStatus(t, sendByID(s.handleDeleteStream, http.MethodDelete, id, http.NoBody), http.StatusInternalServerError)
+		assertState("a delete that was not saved", types.ProcessError)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		assertStatus(t, sendByID(s.handleDeleteStream, http.MethodDelete, id, http.NoBody), http.StatusNoContent)
+		assertState("a delete", types.ProcessStopped)
+		events, _, err := eventlog.ReadLast(s.encoder.EventLogPath(), 1, 0, eventlog.FilterStream)
+		if last := mustJSON(t, events); err != nil || !strings.Contains(last, `"stream_stopped"`) || !strings.Contains(last, "not-an-ip:9000") {
+			t.Fatalf("delete logged %s, %v, want stream_stopped with the stream's name", last, err)
 		}
 	})
 }
@@ -112,7 +100,7 @@ func TestOverlappingEditKeepsNewerSecret(t *testing.T) {
 	t.Parallel()
 	fixture := seededSensitiveServer(t)
 	s := fixture.server
-	addEncoder(t, s)
+	s.encoder = newTestEncoder(t, s.config)
 	if err := s.encoder.InitRecording(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
@@ -136,13 +124,6 @@ func checkOverlappingEdit(
 	makeBody func(t *testing.T, secret string, clearSecret bool) string, saved func() (secret string, state types.ProcessState),
 ) {
 	t.Helper()
-	put := func(body io.Reader) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPut, "/", body)
-		req.SetPathValue("id", id)
-		rec := httptest.NewRecorder()
-		handler(rec, req)
-		return rec
-	}
 	// The older edit also disables the stream or recorder, to show that it is applied.
 	olderBody := strings.Replace(makeBody(t, "", false), `"enabled":true`, `"enabled":false`, 1)
 	newerBody := makeBody(t, "rotated-secret", false)
@@ -155,14 +136,14 @@ func checkOverlappingEdit(
 	go func() {
 		// Fails the writes below if the handler returns without reading.
 		defer func() { _ = body.Close() }()
-		older <- put(body)
+		older <- sendByID(handler, http.MethodPut, id, body)
 	}()
 	if _, err := sendBody.Write([]byte(olderBody[:1])); err != nil {
 		t.Fatal(err)
 	}
 
 	newer := make(chan *httptest.ResponseRecorder, 1)
-	go func() { newer <- put(strings.NewReader(newerBody)) }()
+	go func() { newer <- sendByID(handler, http.MethodPut, id, strings.NewReader(newerBody)) }()
 	select {
 	case rec := <-newer:
 		assertStatus(t, rec, http.StatusOK)

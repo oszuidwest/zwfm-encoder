@@ -377,12 +377,7 @@ func TestWebSocketRouteServesSessionUntilDisconnect(t *testing.T) {
 	t.Parallel()
 
 	cfg := freshServer(t).config
-	enc, err := encoder.New(cfg, false, filepath.Join(t.TempDir(), "encoder.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = enc.Close() })
-	s := NewServer(cfg, enc)
+	s := NewServer(cfg, newTestEncoder(t, cfg))
 	t.Cleanup(s.version.Stop)
 	s.wsBroadcastOnce.Do(func() {}) // No periodic messages between the ones below.
 	routes := s.SetupRoutes()

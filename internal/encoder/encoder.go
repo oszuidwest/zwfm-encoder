@@ -176,7 +176,7 @@ func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, 
 		secretExpiryChecker: notify.NewSecretExpiryChecker(notify.BuildGraphConfig(&snap)),
 	}
 
-	streamMgr.SetEventCallback(e.onStreamEvent, e.getStreamName)
+	streamMgr.SetEventCallback(e.onStreamEvent)
 
 	return e, nil
 }
@@ -195,14 +195,6 @@ func (e *Encoder) onStreamEvent(
 	); err != nil {
 		slog.Warn("failed to log stream event", "error", err)
 	}
-}
-
-func (e *Encoder) getStreamName(streamID string) string {
-	stream := e.config.Stream(streamID)
-	if stream == nil {
-		return ""
-	}
-	return stream.Endpoint()
 }
 
 // EventLogPath returns the path to the event log file.

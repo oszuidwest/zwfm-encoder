@@ -421,7 +421,7 @@ func TestStreamThatFailsToStartIsRetried(t *testing.T) {
 		defer close(e.stopChan)
 		e.config.Streaming.Streams = []types.Stream{{ID: "s1", Enabled: true, Host: "localhost", Port: 9000, Codec: types.CodecMP3}}
 		var lastEvent string
-		e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _ int) { lastEvent = event }, nil)
+		e.streamManager.SetEventCallback(func(_, _, _, event, _, _ string, _ int) { lastEvent = event })
 		if err := e.StartStream("s1"); err == nil {
 			t.Fatal("StartStream succeeded without an encoder")
 		}

@@ -22,11 +22,11 @@ type streamEventRecorder struct {
 
 func recordStreamEvents(m *Manager) *streamEventRecorder {
 	r := &streamEventRecorder{}
-	m.SetEventCallback(func(_, _, mode, event, message, errMsg string, _ int) {
+	m.SetEventCallback(func(_, name, mode, event, message, errMsg string, _ int) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.events = append(r.events, streamEventForTest{mode: mode, event: event, message: message, err: errMsg})
-	}, nil)
+		r.events = append(r.events, streamEventForTest{name: name, mode: mode, event: event, message: message, err: errMsg})
+	})
 	return r
 }
 
@@ -255,7 +255,7 @@ func TestStopAndStartBeforeRetryLeaveNewEntryAlone(t *testing.T) {
 				restarted, restartErr = m.Start(stream)
 			}()
 		}
-	}, nil)
+	})
 	waitMonitorDone(t, startMonitor(t, m, stream))
 	waitDone(t, restartDone, "Stop and Start")
 
