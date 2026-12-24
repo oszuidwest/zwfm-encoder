@@ -168,7 +168,7 @@ test('settings are only saved over the settings they were opened with', async ()
 
 test.each(['Stream', 'Recorder'])('an edit is only saved over the version it was opened with: %s', async (kind) => {
     const type = kind.toLowerCase();
-    const item = { id: 'a', name: 'Studio', host: 'old', port: 9999, local_path: '/old' };
+    const item = { id: 'a', enabled: true, codec: 'mp3', name: 'Studio', host: 'old', port: 9999, local_path: '/old' };
     let list = [{ id: 'b' }, item];
     const sent = [];
     const toasts = [];
@@ -186,7 +186,7 @@ test.each(['Stream', 'Recorder'])('an edit is only saved over the version it was
     app[`${type}Form`].enabled = false;
     app[`mark${kind}FormDirty`]();
     // Another item changed, this one changed, it was deleted, and an answer that was cut off.
-    for (list of [[{ id: 'b', enabled: false }, item], [{ id: 'b' }, { ...item, enabled: false }], [{ id: 'b' }], null]) {
+    for (list of [[{ id: 'b', enabled: false }, item], [{ id: 'b' }, { ...item, codec: 'opus' }], [{ id: 'b' }], null]) {
         await app[`submit${kind}Form`]();
         await app[`submit${kind}Form`](); // A second try does not get past a refusal.
     }
