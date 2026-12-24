@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// goldenPCM fills the reservoir with silence, then has mono noise, attacks,
-// clipped DC and stereo noise.
+// goldenPCM starts with silence to build up the reservoir, then has mono
+// noise, attacks, clipped DC and stereo noise.
 func goldenPCM() []byte {
 	pcm := make([]byte, 0, 24001*4)
 	seed := uint32(123)
@@ -68,7 +68,6 @@ func TestGolden(t *testing.T) {
 		320: "a6fe19cb92b8d006baf8b3b2c0fd304faee8782ee8ee6469784edb7b49fb12b6",
 	} {
 		t.Run(fmt.Sprint(rate), func(t *testing.T) {
-			t.Parallel() // Encoders of several streams run at the same time.
 			enc := testEncoder(t, rate)
 			out := appendPCM(t, enc, nil, pcm, true)
 			if got := fmt.Sprintf("%x", sha256.Sum256(out)); got != want {

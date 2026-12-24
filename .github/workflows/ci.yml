@@ -66,7 +66,7 @@ jobs:
   # The MP3 output must be the same on every platform with a release. The Go job
   # covers Linux on x64.
   native:
-    name: MP3 and start (${{ matrix.runner }})
+    name: MP3 (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +85,14 @@ jobs:
 
       - run: go test -count=1 -v ./internal/lame
 
-      - run: go run . -version
+      # The release build has no console window, so PowerShell must wait for it.
+      - name: Start the Windows release build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          go build -ldflags="-s -w -H windowsgui" -o encoder.exe .
+          $encoder = Start-Process ./encoder.exe -ArgumentList '-version' -Wait -PassThru
+          if ($encoder.ExitCode -ne 0) { throw 'Encoder failed to start' }
 
   dante-windows:
     name: Dante (windows native)

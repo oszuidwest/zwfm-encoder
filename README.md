@@ -23,7 +23,7 @@ Audio streaming software for [ZuidWest FM](https://www.zuidwestfm.nl/) (Linux), 
 | macOS | Development only | CoreAudio (built in) |
 | Windows | Experimental | WASAPI (built in) |
 
-On Windows, download the release file ending in `-windows-amd64.exe` (Intel or AMD) or `-windows-arm64.exe` (ARM), save it as `encoder.exe` in a writable folder and run it. The encoder creates `config.json` in that folder; to update, choose Quit in the tray menu and replace `encoder.exe`.
+On Windows, download the release file ending in `-windows-amd64.exe` (Intel or AMD) or `-windows-arm64.exe` (ARM), save it as `encoder.exe` in a writable folder and run it. The encoder creates `config.json` in that folder; to update, choose Quit in the tray menu and replace `encoder.exe`. The v2.0 releases are ZIPs instead: extract everything and keep `libmp3lame-0.dll` next to `encoder.exe`.
 
 On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the folder with the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
 

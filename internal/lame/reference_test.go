@@ -130,7 +130,7 @@ func writeModel(t *testing.T, w io.Writer, rate int, pcm []byte) {
 	s := testEncoder(t, rate).state
 	frames := 1 + (len(pcm)/4+1151)/1152
 	padded := make([]byte, 4*((frames-1)*1152+len(s.pcm[0])))
-	copy(padded[4*s.buffered:], pcm)
+	copy(padded[4*s.buffered:], pcm[:len(pcm)/4*4])
 	for frame := range frames {
 		loadPCM(padded[4*1152*frame:], s.model.preset.scale, s.pcm[0][:], s.pcm[1][:])
 		var gr [2]granule
