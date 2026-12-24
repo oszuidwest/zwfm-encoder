@@ -5,17 +5,9 @@ on:
   pull_request:
     paths:
       - '.github/workflows/windows.yml'
-      - '.github/workflows/release.yml'
       - 'deploy/package-windows.sh'
       - 'internal/lame/**'
-  workflow_call:
-    inputs:
-      version:
-        type: string
-        required: true
-      is_release:
-        type: string
-        required: true
+      - 'go.mod'
 
 permissions:
   contents: read
@@ -29,43 +21,23 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@v7
-        if: github.event_name == 'pull_request'
         with:
           go-version-file: go.mod
 
-      - name: Build test binaries
-        if: github.event_name == 'pull_request'
+      - name: Build the packages and the MP3 tests
         env:
           GOOS: windows
-          CGO_ENABLED: '0'
         run: |
           for arch in amd64 arm64; do
             GOARCH=$arch go build -ldflags="-H windowsgui" -o "dist/encoder-test-windows-$arch.exe" .
+            GOARCH=$arch go test -c -o "dist/lame-$arch.test.exe" ./internal/lame
           done
-
-      - name: Download release binaries
-        if: inputs.is_release == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-        run: gh release download "$VERSION" -p '*-windows-*.exe' -D dist
-
-      - uses: actions/download-artifact@v8
-        if: inputs.is_release == 'false'
-        with:
-          name: encoder-edge-${{ github.sha }}
-          path: dist
-
-      - name: Bundle LAME
-        env:
-          VERSION: ${{ inputs.version || 'test' }}
-        run: bash deploy/package-windows.sh "$VERSION"
+          bash deploy/package-windows.sh
 
       - uses: actions/upload-artifact@v7
         with:
           name: windows-packages
-          path: dist/*.zip
-          if-no-files-found: error
+          path: dist
 
   test:
     needs: package
@@ -78,22 +50,19 @@ jobs:
             runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
       - uses: actions/download-artifact@v8
         with:
           name: windows-packages
-      - name: Check the packaged executable and encode MP3
+
+      # The loader searches the folder of the running executable, so the tests
+      # run next to the packaged DLL.
+      - name: Start the packaged encoder and encode MP3
+        shell: pwsh
         env:
           REQUIRE_LAME: '1'
-          CGO_ENABLED: '0'
         run: |
-          Expand-Archive *-windows-${{ matrix.arch }}.zip -DestinationPath bundle
+          Expand-Archive encoder-test-windows-${{ matrix.arch }}.zip -DestinationPath bundle
           $encoder = Start-Process ./bundle/encoder.exe -ArgumentList '-version' -Wait -PassThru
           if ($encoder.ExitCode -ne 0) { throw 'Encoder failed to start' }
-          go test -c -o bundle/lame.test.exe ./internal/lame
-          ./bundle/lame.test.exe
+          Move-Item lame-${{ matrix.arch }}.test.exe bundle
+          & ./bundle/lame-${{ matrix.arch }}.test.exe

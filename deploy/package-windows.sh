@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Package the existing Windows binaries in dist. LAME 3.100 needs no extra
-# decoder DLL. Keep the matching MSYS2 source and build recipe with it.
+# Replace each Windows executable in dist with a ZIP that adds LAME, its license
+# and the matching MSYS2 source package. LAME 3.100 needs no extra decoder DLL.
 set -euo pipefail
 
-version=${1:?expected encoder version}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -18,15 +17,15 @@ tar -xOf "$tmp/$source_pkg" mingw-w64-lame/lame-3.100.tar.gz |
   tar -xzOf - lame-3.100/COPYING > "$tmp/COPYING-LAME.txt"
 
 package() {
-  local base="encoder-$version-windows-$1"
-  local pkg="mingw-w64-clang-$3-lame-3.100-3-any.pkg.tar.zst"
-  fetch "$2/$pkg" "$4"
-  tar -xOf "$tmp/$pkg" "$2/bin/libmp3lame-0.dll" > "$tmp/libmp3lame-0.dll"
-  cp "dist/$base.exe" "$tmp/encoder.exe"
-  zip -qj -MM "$tmp/$base.zip" "$tmp/encoder.exe" "$tmp/libmp3lame-0.dll" \
+  local exe=$1 pkg=$2 sha256=$3
+  fetch "$pkg" "$sha256"
+  tar -xOf "$tmp/${pkg##*/}" "${pkg%%/*}/bin/libmp3lame-0.dll" > "$tmp/libmp3lame-0.dll"
+  mv "$exe" "$tmp/encoder.exe"
+  zip -qj -MM "${exe%.exe}.zip" "$tmp/encoder.exe" "$tmp/libmp3lame-0.dll" \
     LICENSE.md THIRD_PARTY_NOTICES "$tmp/COPYING-LAME.txt" "$tmp/$source_pkg"
-  mv "$tmp/$base.zip" dist/
 }
 
-package amd64 clang64 x86_64 0ee7bab16c09fbe321ec1e8a7614da31ccd3658997645743559a4f1010d57b0d
-package arm64 clangarm64 aarch64 d5d3b5c7df1464c2dba2ccd1b42b84dca489d0eb5502f8b75ac3a566df932cb1
+package dist/*-windows-amd64.exe clang64/mingw-w64-clang-x86_64-lame-3.100-3-any.pkg.tar.zst \
+  0ee7bab16c09fbe321ec1e8a7614da31ccd3658997645743559a4f1010d57b0d
+package dist/*-windows-arm64.exe clangarm64/mingw-w64-clang-aarch64-lame-3.100-3-any.pkg.tar.zst \
+  d5d3b5c7df1464c2dba2ccd1b42b84dca489d0eb5502f8b75ac3a566df932cb1

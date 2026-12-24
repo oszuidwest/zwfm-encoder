@@ -23,9 +23,7 @@ Audio streaming software for [ZuidWest FM](https://www.zuidwestfm.nl/) (Linux), 
 | macOS | Development only | CoreAudio (built in) |
 | Windows | Experimental | WASAPI (built in) |
 
-On Windows, download the `windows-amd64.zip` (Intel or AMD) or `windows-arm64.zip` (ARM64) release for your processor. Extract the entire ZIP into a writable folder and run `encoder.exe`. Keep `libmp3lame-0.dll` next to it for MP3 streams, MP3 recordings and incident dumps. The standalone EXE requires a separate LAME DLL for those features.
-
-On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
+On Windows, extract the entire `windows-amd64.zip` (Intel or AMD) or `windows-arm64.zip` from the release into a writable folder and run `encoder.exe`. Keep `libmp3lame-0.dll` next to it; MP3 streams, MP3 recordings and incident dumps need it. The encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
 
 On macOS the recording spool is `~/Library/Application Support/encoder/recordings`. The encoder captures audio through CoreAudio from the input chosen in the web interface. Allow microphone access for the app that starts it, such as Terminal, in System Settings > Privacy & Security > Microphone; while access is denied, capture does not start. MP3 needs libmp3lame: `brew install lame`.
 

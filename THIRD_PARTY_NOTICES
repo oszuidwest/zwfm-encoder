@@ -88,4 +88,4 @@ https://datatracker.ietf.org/ipr/1526/
 
 Windows ZIP distributions include LAME 3.100 (https://lame.sourceforge.io/)
 as a replaceable DLL from MSYS2. See COPYING-LAME.txt for the GNU LGPL
-and mingw-w64-lame-3.100-3.src.tar.zst for the source, patches and build recipe.
+and the mingw-w64-lame package for the source, patches and build recipe.

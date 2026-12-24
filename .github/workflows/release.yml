@@ -42,6 +42,7 @@ jobs:
          {"os":"windows","arch":"arm64","ldflags":"-H windowsgui"}]
       version: ${{ inputs.version }}
       allow-tag-rebuild: false
+      package-script: deploy/package-windows.sh
       release-body: |
         ## Installation
 
@@ -53,27 +54,3 @@ jobs:
         On Windows, extract the full ZIP for your processor (amd64 or arm64) and run `encoder.exe`. The ZIP includes LAME for MP3 and incident dumps.
     permissions:
       contents: write
-
-  windows:
-    needs: release
-    uses: ./.github/workflows/windows.yml
-    with:
-      version: ${{ needs.release.outputs.version }}
-      is_release: ${{ needs.release.outputs.is_release }}
-
-  publish-windows:
-    needs: [release, windows]
-    if: needs.release.outputs.is_release == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-packages
-      - name: Attach tested Windows packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.release.outputs.version }}
-        run: gh release upload "$VERSION" *.zip --clobber
