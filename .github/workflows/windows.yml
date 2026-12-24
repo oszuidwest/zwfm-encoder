@@ -29,7 +29,7 @@ jobs:
           GOOS: windows
         run: |
           for arch in amd64 arm64; do
-            GOARCH=$arch go build -ldflags="-H windowsgui" -o "dist/encoder-test-windows-$arch.exe" .
+            GOARCH=$arch go build -ldflags="-s -w -H windowsgui" -o "dist/encoder-test-windows-$arch.exe" .
             GOARCH=$arch go test -c -o "dist/lame-$arch.test.exe" ./internal/lame
           done
           bash deploy/package-windows.sh
