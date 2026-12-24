@@ -398,6 +398,9 @@ func openRecording(path string) (*os.File, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("open recording for upload: %w", err)
 	}
+	if info, err = file.Stat(); err != nil {
+		return nil, nil, errors.Join(err, file.Close())
+	}
 	return file, info, nil
 }
 
