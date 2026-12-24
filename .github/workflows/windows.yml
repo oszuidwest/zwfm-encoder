@@ -40,7 +40,7 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           for arch in amd64 arm64; do
-            GOARCH=$arch go build -o "dist/encoder-test-windows-$arch.exe" .
+            GOARCH=$arch go build -ldflags="-H windowsgui" -o "dist/encoder-test-windows-$arch.exe" .
           done
 
       - name: Download release binaries
@@ -87,11 +87,13 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: windows-packages
-      - name: Encode MP3 with the packaged DLL
+      - name: Check the packaged executable and encode MP3
         env:
           REQUIRE_LAME: '1'
           CGO_ENABLED: '0'
         run: |
           Expand-Archive *-windows-${{ matrix.arch }}.zip -DestinationPath bundle
+          $encoder = Start-Process ./bundle/encoder.exe -ArgumentList '-version' -Wait -PassThru
+          if ($encoder.ExitCode -ne 0) { throw 'Encoder failed to start' }
           go test -c -o bundle/lame.test.exe ./internal/lame
           ./bundle/lame.test.exe
