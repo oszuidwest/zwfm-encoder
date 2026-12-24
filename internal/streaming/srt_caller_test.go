@@ -126,9 +126,17 @@ func (c *fakeConn) Write(p []byte) (int, error) {
 func (c *fakeConn) Read([]byte) (int, error) {
 	select {
 	case <-c.hangup:
-		return 0, errors.New("peer hung up")
 	case <-c.closed:
-		return 0, io.EOF
+	}
+	return 0, io.EOF
+}
+
+func (c *fakeConn) CloseReason() error {
+	select {
+	case <-c.hangup:
+		return errors.New("peer hung up")
+	default:
+		return srt.ErrClosed
 	}
 }
 
@@ -216,8 +224,8 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 
 			var got []byte
 			for i, msg := range conn.messages() {
-				if len(msg) == 0 || len(msg) > srtfanout.PayloadSize {
-					t.Fatalf("message %d has %d bytes, want 1 to %d", i, len(msg), srtfanout.PayloadSize)
+				if len(msg) == 0 {
+					t.Fatalf("message %d is empty", i)
 				}
 				if tc.codec != types.CodecMP3 && len(msg)%pcmts.PacketSize != 0 {
 					t.Fatalf("message %d has %d bytes, want whole TS packets", i, len(msg))
@@ -252,12 +260,13 @@ func TestSRTCallerEnds(t *testing.T) {
 		{
 			name:    "peer hangs up",
 			end:     func(conn *fakeConn, _ *fakeEncoder, _ *srtCaller) { close(conn.hangup) },
-			wantErr: "srt connection to 127.0.0.1:9000 closed: peer hung up", wantKill: true,
+			wantErr: "connection to 127.0.0.1:9000 closed: peer hung up", wantKill: true,
 		},
 		{
 			name: "send fails",
 			conn: func() *fakeConn { conn := newFakeConn(); conn.writeErr = errors.New("queue full"); return conn },
-			end: func(_ *fakeConn, enc *fakeEncoder, _ *srtCaller) {
+			end: func(conn *fakeConn, enc *fakeEncoder, _ *srtCaller) {
+				_ = conn.Close() // gosrt closes the connection before it returns a socket error
 				_, _ = enc.out.Write(make([]byte, 2000))
 			},
 			wantErr: "send to 127.0.0.1:9000: queue full", wantKill: true,
@@ -390,8 +399,7 @@ func TestSRTCallerLoopback(t *testing.T) {
 		})
 	stream := &types.Stream{Host: "127.0.0.1", Port: port, StreamID: "studio", Password: password, Codec: types.CodecPCM}
 	cfg := callerSRTConfig(stream)
-	// Simulate the payload size gosrt sets for a peer MSS between 1361 and 1499.
-	cfg.Latency, cfg.PayloadSize = 100*time.Millisecond, 1456
+	cfg.Latency = 100 * time.Millisecond
 	reading := make(chan struct{})
 	dial := func(ctx context.Context) (srt.Conn, error) {
 		conn, err := dialSRT(stream, cfg)(ctx)

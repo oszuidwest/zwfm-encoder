@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"errors"
 	srt "github.com/datarhei/gosrt"
-	"github.com/datarhei/gosrt/packet"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"io"
 	"log/slog"
 	"net"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -407,6 +405,7 @@ func eventually(t *testing.T, fn func() bool, desc string) {
 }
 
 type fakeRequest struct {
+	srt.ConnRequest
 	streamID        string
 	encrypted       bool
 	passphrase      string
@@ -417,63 +416,35 @@ type fakeRequest struct {
 func (r *fakeRequest) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.ParseIP("192.0.2.10"), Port: 1234}
 }
-func (r *fakeRequest) Version() uint32      { return 5 }
-func (r *fakeRequest) StreamId() string     { return r.streamID }
-func (r *fakeRequest) SocketId() uint32     { return 1 }
-func (r *fakeRequest) PeerSocketId() uint32 { return 2 }
-func (r *fakeRequest) IsEncrypted() bool    { return r.encrypted }
+func (r *fakeRequest) StreamId() string  { return r.streamID }
+func (r *fakeRequest) IsEncrypted() bool { return r.encrypted }
 func (r *fakeRequest) SetPassphrase(passphrase string) error {
 	r.passphraseCalls++
 	r.passphrase = passphrase
 	return r.passphraseErr
 }
-func (r *fakeRequest) SetRejectionReason(srt.RejectionReason) {}
-func (r *fakeRequest) Accept() (srt.Conn, error)              { return newFakeConn(), nil }
-func (r *fakeRequest) Reject(srt.RejectionReason)             {}
 
 type fakeConn struct {
-	mu        sync.Mutex
-	closeOnce sync.Once
-	closed    atomic.Bool
-	writes    [][]byte
+	srt.Conn
+	closed atomic.Bool
 }
 
 func newFakeConn() *fakeConn {
 	return &fakeConn{}
 }
-func (c *fakeConn) Read([]byte) (int, error)           { return 0, io.EOF }
-func (c *fakeConn) ReadPacket() (packet.Packet, error) { return nil, io.EOF }
 func (c *fakeConn) Write(p []byte) (int, error) {
 	if c.closed.Load() {
 		return 0, io.EOF
 	}
-	buf := bytes.Clone(p)
-	c.mu.Lock()
-	c.writes = append(c.writes, buf)
-	c.mu.Unlock()
 	return len(p), nil
 }
-func (c *fakeConn) WritePacket(packet.Packet) error { return nil }
 func (c *fakeConn) Close() error {
-	c.closeOnce.Do(func() {
-		c.closed.Store(true)
-	})
+	c.closed.Store(true)
 	return nil
-}
-func (c *fakeConn) LocalAddr() net.Addr {
-	return &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9000}
 }
 func (c *fakeConn) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.ParseIP("192.0.2.10"), Port: 1234}
 }
-func (c *fakeConn) SetDeadline(time.Time) error      { return nil }
-func (c *fakeConn) SetReadDeadline(time.Time) error  { return nil }
-func (c *fakeConn) SetWriteDeadline(time.Time) error { return nil }
-func (c *fakeConn) SocketId() uint32                 { return 1 }
-func (c *fakeConn) PeerSocketId() uint32             { return 2 }
-func (c *fakeConn) StreamId() string                 { return "" }
-func (c *fakeConn) Stats(*srt.Statistics)            {}
-func (c *fakeConn) Version() uint32                  { return 5 }
 func (c *fakeConn) isClosed() bool {
 	return c.closed.Load()
 }

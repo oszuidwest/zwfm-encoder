@@ -134,7 +134,7 @@ confirmed remote output.
   "details": {
     "stream_name": "Main Stream",
     "mode": "caller",
-    "error": "Error opening output files: Connection refused"
+    "error": "connection to srt.example.com:9000 closed: srt: peer idle timeout"
   }
 }
 ```
@@ -155,7 +155,7 @@ confirmed remote output.
   "details": {
     "stream_name": "Main Stream",
     "mode": "caller",
-    "error": "Error opening output files: Connection refused",
+    "error": "connection to srt.example.com:9000 closed: srt: peer idle timeout",
     "retry": 1
   }
 }

@@ -1,6 +1,7 @@
 package streaming
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,7 +25,7 @@ const callerSRTLatency = 2 * time.Second
 
 const srtPBKeyLen = 16 // pbkeylen when a password is set
 
-// callerSRTConfig sets the latency for both directions; gosrt v0.14 ignores OverheadBW and MaxBW.
+// callerSRTConfig sets the latency for both directions; gosrt v0.15 ignores OverheadBW and MaxBW.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
 	cfg.PayloadSize = srtfanout.PayloadSize
@@ -102,13 +103,19 @@ func (c *srtCaller) connect(endpoint string, dial dialFunc, sinks chan<- io.Writ
 	}
 	defer func() { _ = conn.Close() }()
 	close(c.connected)
-	sinks <- srtfanout.PayloadSink{Conn: conn}
+	sinks <- conn
 	// Read only detects the end of the connection; anything the peer sends is ignored.
 	go func() {
 		buf := make([]byte, srt.MAX_PAYLOAD_SIZE)
 		for {
 			if _, err := conn.Read(buf); err != nil {
-				c.abort(fmt.Errorf("srt connection to %s closed: %w", endpoint, err))
+				if errors.Is(err, io.EOF) {
+					err = cmp.Or(conn.CloseReason(), err)
+				}
+				if errors.Is(err, srt.ErrClosed) {
+					return // closed on this side: the run is over, or a failed send reports why
+				}
+				c.abort(fmt.Errorf("connection to %s closed: %w", endpoint, err))
 				return
 			}
 		}
@@ -157,8 +164,10 @@ func (c *srtCaller) send(endpoint string, sinks <-chan io.Writer, mpegts bool) {
 			if !started {
 				out, started = fromPAT(out)
 			}
-			if _, err := sink.Write(out); err != nil {
-				c.abort(fmt.Errorf("send to %s: %w", endpoint, err))
+			if len(out) > 0 { // gosrt fails an empty write
+				if _, err := sink.Write(out); err != nil {
+					c.abort(fmt.Errorf("send to %s: %w", endpoint, err))
+				}
 			}
 		}
 		pending = append(pending[:0], pending[whole:]...)

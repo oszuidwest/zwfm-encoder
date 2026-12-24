@@ -26,7 +26,7 @@ const (
 	DefaultMaxClients = 16
 	// defaultQueueChunks limits the buffered chunks held per subscriber.
 	defaultQueueChunks = 2
-	// PayloadSize is libsrt's default pkt_size: 7 TS packets.
+	// PayloadSize is libsrt's default pkt_size: 7 TS packets. Receivers with that default truncate larger messages.
 	PayloadSize = 1316
 )
 
@@ -119,6 +119,7 @@ func (s *Server) Start() error {
 	}
 
 	config := srt.DefaultConfig()
+	config.PayloadSize = PayloadSize
 	config.Latency = s.cfg.Latency
 	config.PBKeylen = 16
 	config.TransmissionType = "live"
@@ -275,7 +276,7 @@ func (s *Server) handleSubscribe(conn srt.Conn) {
 		case <-sub.done:
 			return
 		case chunk := <-sub.ch:
-			if _, err := (PayloadSink{Conn: conn}).Write(chunk); err != nil {
+			if _, err := conn.Write(chunk); err != nil {
 				if !s.stopping.Load() {
 					s.cfg.Logger.Warn("srt subscriber write failed", "stream_id", s.cfg.StreamID,
 						"remote_addr", conn.RemoteAddr(), "error", err)
@@ -349,25 +350,4 @@ func (sub *subscriber) stop() {
 		close(sub.done)
 		_ = sub.conn.Close()
 	})
-}
-
-// PayloadSink caps messages at PayloadSize for caller and listener streams.
-// gosrt sends messages of up to its payload size, 1456 bytes by default, and a
-// peer with a smaller MSS replaces even a configured size with MSS minus 44;
-// libsrt receivers with the default pkt_size truncate larger messages.
-type PayloadSink struct {
-	srt.Conn
-}
-
-func (s PayloadSink) Write(p []byte) (int, error) {
-	written := 0
-	for len(p) > 0 {
-		n, err := s.Conn.Write(p[:min(len(p), PayloadSize)])
-		written += n
-		if err != nil {
-			return written, err
-		}
-		p = p[n:]
-	}
-	return written, nil
 }
