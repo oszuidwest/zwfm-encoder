@@ -23,7 +23,7 @@ package() {
   fetch "$2/$pkg" "$4"
   tar -xOf "$tmp/$pkg" "$2/bin/libmp3lame-0.dll" > "$tmp/libmp3lame-0.dll"
   cp "dist/$base.exe" "$tmp/encoder.exe"
-  zip -qj "$tmp/$base.zip" "$tmp/encoder.exe" "$tmp/libmp3lame-0.dll" \
+  zip -qj -MM "$tmp/$base.zip" "$tmp/encoder.exe" "$tmp/libmp3lame-0.dll" \
     LICENSE.md THIRD_PARTY_NOTICES "$tmp/COPYING-LAME.txt" "$tmp/$source_pkg"
   mv "$tmp/$base.zip" dist/
 }
