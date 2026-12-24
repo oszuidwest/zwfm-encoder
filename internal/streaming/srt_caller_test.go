@@ -161,7 +161,8 @@ func startFakeCaller(t *testing.T, codec types.Codec, dial dialFunc) (*srtCaller
 
 func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 	t.Parallel()
-	// The second PAT follows one 16-packet block and nine 14-packet blocks.
+	// The second PAT follows one 16-packet block and nine 14-packet blocks. The caller
+	// connects two full reads before its end, so it is the last packet of a read.
 	ts := pcmts.NewMuxer().AppendBlock(nil, testPCM(50*pcmts.BlockFrames))
 	secondPAT := (16 + 9*14) * pcmts.PacketSize
 	mp3 := testPCM(2000)
@@ -173,7 +174,7 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 		before int
 		want   []byte
 	}{
-		{"transport stream starts at a PAT", types.CodecOpus, ts, 27 * pcmts.PacketSize, ts[secondPAT:]},
+		{"transport stream starts at a PAT", types.CodecOpus, ts, secondPAT + pcmts.PacketSize - 2*encoderStdoutBufferSize, ts[secondPAT:]},
 		{"mp3 is sent from the connection on", types.CodecMP3, mp3, 1234, mp3[1234:]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
