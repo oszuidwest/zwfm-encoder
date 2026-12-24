@@ -1,23 +1,7 @@
-// Package lametest gates tests that need libmp3lame and parses its output.
+// Package lametest parses MP3 output for encoder and recording tests.
 package lametest
 
-import (
-	"os"
-	"testing"
-
-	"github.com/oszuidwest/zwfm-encoder/internal/lame"
-)
-
-// Require skips t without libmp3lame, or fails it when REQUIRE_LAME is set.
-func Require(t testing.TB) {
-	t.Helper()
-	if _, err := lame.Version(); err != nil {
-		if os.Getenv("REQUIRE_LAME") != "" {
-			t.Fatalf("REQUIRE_LAME is set but %v", err)
-		}
-		t.Skip(err)
-	}
-}
+import "testing"
 
 // MP3Frames returns the bitrate of each 48 kHz MPEG-1 Layer III frame in data.
 // Each frame spans 1152 samples.

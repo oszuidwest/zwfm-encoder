@@ -23,18 +23,17 @@ Audio streaming software for [ZuidWest FM](https://www.zuidwestfm.nl/) (Linux), 
 | macOS | Development only | CoreAudio (built in) |
 | Windows | Experimental | WASAPI (built in) |
 
-On Windows, download the release ZIP ending in `-windows-amd64.zip` (Intel or AMD) or `-windows-arm64.zip` (ARM), extract all of it into a writable folder and run `encoder.exe`. The encoder creates `config.json` in that folder; to update, choose Quit in the tray menu and extract the new ZIP into the same folder. Keep `libmp3lame-0.dll` next to `encoder.exe`; MP3 streams, MP3 recordings and incident dumps need it.
+On Windows, download the release file ending in `-windows-amd64.exe` (Intel or AMD) or `-windows-arm64.exe` (ARM), save it as `encoder.exe` in a writable folder and run it. The encoder creates `config.json` in that folder; to update, choose Quit in the tray menu and replace `encoder.exe`.
 
 On Windows the encoder runs as a tray application and writes its log to `%PROGRAMDATA%\encoder\encoder.log`; Show Logs Folder opens the folder with the event log. It captures through WASAPI in shared mode, so Windows converts the input to 48 kHz 16-bit stereo; an application that holds the input in exclusive mode blocks it. Its recording spool, the upload queue and S3-only recordings, is `%PROGRAMDATA%\encoder\recordings`.
 
-On macOS the recording spool is `~/Library/Application Support/encoder/recordings`. The encoder captures audio through CoreAudio from the input chosen in the web interface. Allow microphone access for the app that starts it, such as Terminal, in System Settings > Privacy & Security > Microphone; while access is denied, capture does not start. MP3 needs libmp3lame: `brew install lame`.
+On macOS the recording spool is `~/Library/Application Support/encoder/recordings`. The encoder captures audio through CoreAudio from the input chosen in the web interface. Allow microphone access for the app that starts it, such as Terminal, in System Settings > Privacy & Security > Microphone; while access is denied, capture does not start.
 
 ## Requirements
 
 - Raspberry Pi 4 or 5
 - [HiFiBerry Digi+ I/O](https://www.hifiberry.com/shop/boards/hifiberry-digi-io/) or [HiFiBerry DAC+ ADC](https://www.hifiberry.com/shop/boards/dacplus-adc/) (not needed with a Dante-compatible input)
 - Raspberry Pi OS Trixie Lite (64-bit)
-- `libmp3lame0` (only for MP3 streams, MP3 recordings and incident dumps; the installer adds it; SRT, Opus and PCM are built in)
 - `alsa-utils` (optional; provides `alsamixer` and restores mixer settings at boot)
 
 ## Installation
@@ -105,7 +104,7 @@ SRT encryption is optional: leave the password empty, or use 10-64 characters. L
 
 | Codec | Encoder | Bitrate | Notes |
 |-------|---------|---------|-------|
-| MP3 | libmp3lame | 320 kbit/s (64-320 configurable) | - |
+| MP3 | built-in ([LAME 4.1 in Go](internal/lame)) | 320 kbit/s (64-320 configurable) | - |
 | Opus | built-in ([gopus](https://github.com/thesyncim/gopus)) | 128 kbit/s (64-256 configurable) | MPEG-TS container, 10 ms frames |
 | PCM | built-in | ~1.92 Mbit/s (16-bit) | MPEG-TS container, SMPTE 302M, 10 ms frames |
 
@@ -288,4 +287,4 @@ apt remove bolt bluez ntfs-3g telnet                        # Remove unused pack
 
 ## License
 
-MIT License - See [LICENSE.md](LICENSE.md)
+MIT License, see [LICENSE.md](LICENSE.md), except [internal/lame](internal/lame). That package is a Go port of [LAME 4.1](https://lame.sourceforge.io/) under the GNU Library General Public License, version 2 or later. The [third-party notices](THIRD_PARTY_NOTICES) are also in the web interface at `/notices.txt`.

@@ -265,13 +265,17 @@ if [ -z "$LATEST_RELEASE" ]; then
 fi
 echo -e "${GREEN}✓ Version: ${LATEST_RELEASE}${NC}"
 
-# Install what the chosen release needs: v1 encodes MP3 with FFmpeg, v2 with libmp3lame.
-MP3_PACKAGE="libmp3lame0"
-if [[ "$LATEST_RELEASE" == v1.* ]]; then
-  MP3_PACKAGE="ffmpeg"
+# Install what the chosen release needs for MP3: v1 uses FFmpeg, v2.0 uses
+# libmp3lame and later releases have it built in.
+case "$LATEST_RELEASE" in
+  v1.*) MP3_PACKAGE="ffmpeg" ;;
+  v2.0.*) MP3_PACKAGE="libmp3lame0" ;;
+  *) MP3_PACKAGE="" ;;
+esac
+if [ -n "$MP3_PACKAGE" ]; then
+  echo -e "${BLUE}►► Installing ${MP3_PACKAGE}...${NC}"
+  apt_install --silent "$MP3_PACKAGE"
 fi
-echo -e "${BLUE}►► Installing ${MP3_PACKAGE}...${NC}"
-apt_install --silent "$MP3_PACKAGE"
 
 # Download encoder binary
 ENCODER_ASSET_INFO=$(printf '%s' "$RELEASE_JSON" | jq -r \

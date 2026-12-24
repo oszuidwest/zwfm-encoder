@@ -9,7 +9,6 @@ import (
 )
 
 func TestRealLAMEWritesReservedMP3Output(t *testing.T) {
-	lametest.Require(t)
 	useRealEncoder(t)
 	cfg := localOnDemandRecorder(t, "real-lame")
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})

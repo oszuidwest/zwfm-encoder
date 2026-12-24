@@ -241,7 +241,6 @@ func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
 
 	return types.WSRuntimeStatus{
 		Type:               "status",
-		MP3Available:       s.encoder.MP3Available(),
 		RecordingAvailable: in.recordingAvailable,
 		Encoder:            status,
 		StreamStatus:       in.streamStatuses,

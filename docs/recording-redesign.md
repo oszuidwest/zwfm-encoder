@@ -328,8 +328,8 @@ failure classes have different guarantees.
   - Opus is encoded in-process. It holds frames until their 100 ms PES is
     complete, so a crash can also lose those frames and the encoder's 6.5 ms
     lookahead.
-  - MP3 is encoded in-process through libmp3lame. A crash also loses the
-    audio libmp3lame has not yet emitted.
+  - A crash also loses any audio still buffered by the built-in LAME
+    MP3 encoder.
   - MP3 and MPEG-TS stay playable up to the last complete frame.
 - **Power loss.** The page cache is lost.
   - While recording, a helper fsyncs the output every W = 30 seconds (D4).

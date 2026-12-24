@@ -55,18 +55,37 @@ jobs:
           go build ./...
           go vet ./...
 
-      - name: Install libmp3lame and FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libmp3lame0 ffmpeg
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
-      # The libmp3lame loader must work with cgo disabled.
-      - name: Test with libmp3lame and a real FFmpeg
+      - name: Test built-in codecs with FFmpeg
         env:
           REQUIRE_FFMPEG: '1'
-          REQUIRE_LAME: '1'
-        run: |
-          CGO_ENABLED=0 go test -count=1 -v ./internal/lame
-          go test -race -count=1 -v ./internal/lame
-          go test -race -count=1 -v -run 'FFmpeg|MPEGTS|MP3' ./internal/recording ./internal/streaming ./internal/silencedump
+        run: go test -race -count=1 -v -run 'FFmpeg|MPEGTS|MP3' ./internal/recording ./internal/streaming ./internal/silencedump
+
+  # The MP3 output must be the same on every platform with a release. The Go job
+  # covers Linux on x64.
+  native:
+    name: MP3 and start (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - run: go test -count=1 -v ./internal/lame
+
+      - run: go run . -version
 
   dante-windows:
     name: Dante (windows native)
