@@ -9,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.9
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2
 	github.com/coder/websocket v1.8.17
-	github.com/datarhei/gosrt v0.14.0
+	github.com/datarhei/gosrt v0.15.0
 	github.com/ebitengine/purego v0.11.3
 	github.com/oszuidwest/zw-graphmail v0.0.3
 	github.com/thesyncim/gopus v0.2.11

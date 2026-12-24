@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"errors"
 	srt "github.com/datarhei/gosrt"
-	"github.com/datarhei/gosrt/packet"
 	"github.com/oszuidwest/zwfm-encoder/internal/testnet"
 	"io"
 	"log/slog"
 	"net"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -172,20 +170,20 @@ func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		server := newQueueTestServer(t)
-		conn := newFakeConn()
+		conn := &fakeConn{}
 		go server.handleSubscribe(conn)
 		synctest.Wait()
 		if got := server.ClientCount(); got != 1 {
 			t.Fatalf("ClientCount() = %d, want 1", got)
 		}
 		server.Shutdown()
-		if server.addSubscriber(&subscriber{conn: newFakeConn()}) {
+		if server.addSubscriber(&subscriber{conn: &fakeConn{}}) {
 			t.Fatal("accepted a subscriber after Shutdown")
 		}
 		if err := server.Wait(); err != nil {
 			t.Fatalf("Wait() error = %v", err)
 		}
-		if !conn.isClosed() {
+		if !conn.closed.Load() {
 			t.Fatal("subscriber connection was not closed")
 		}
 		if got := server.ClientCount(); got != 0 {
@@ -201,7 +199,7 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 			server := newQueueTestServer(t)
 			var logs bytes.Buffer
 			server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			conn := newFakeConn()
+			conn := &fakeConn{}
 			go server.handleSubscribe(conn)
 			synctest.Wait()
 			server.stopping.Store(stopping)
@@ -211,7 +209,8 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 			if got := server.ClientCount(); got != 0 {
 				t.Fatalf("ClientCount() = %d, want 0", got)
 			}
-			if warned := logs.Len() != 0; warned == stopping {
+			warned, withReason := logs.Len() != 0, bytes.Contains(logs.Bytes(), []byte(srt.ErrPeerShutdown.Error()))
+			if warned == stopping || withReason == stopping {
 				t.Errorf("stopping = %t: logs = %q", stopping, logs.String())
 			}
 		})
@@ -224,7 +223,7 @@ func TestAddSubscriberEnforcesMaxClients(t *testing.T) {
 		t.Fatalf("NewServer() error = %v", err)
 	}
 	for i, want := range []bool{true, false} {
-		if got := server.addSubscriber(&subscriber{conn: newFakeConn()}); got != want {
+		if got := server.addSubscriber(&subscriber{conn: &fakeConn{}}); got != want {
 			t.Fatalf("addSubscriber() #%d = %t, want %t", i+1, got, want)
 		}
 	}
@@ -359,7 +358,7 @@ func newQueueTestServer(t *testing.T) *Server {
 func (s *Server) addQueueOnlySubscriber(t *testing.T) *subscriber {
 	t.Helper()
 	sub := &subscriber{
-		conn: newFakeConn(),
+		conn: &fakeConn{},
 		ch:   make(chan []byte, s.cfg.QueueChunks),
 		done: make(chan struct{}),
 	}
@@ -407,6 +406,7 @@ func eventually(t *testing.T, fn func() bool, desc string) {
 }
 
 type fakeRequest struct {
+	srt.ConnRequest
 	streamID        string
 	encrypted       bool
 	passphrase      string
@@ -417,63 +417,30 @@ type fakeRequest struct {
 func (r *fakeRequest) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.ParseIP("192.0.2.10"), Port: 1234}
 }
-func (r *fakeRequest) Version() uint32      { return 5 }
-func (r *fakeRequest) StreamId() string     { return r.streamID }
-func (r *fakeRequest) SocketId() uint32     { return 1 }
-func (r *fakeRequest) PeerSocketId() uint32 { return 2 }
-func (r *fakeRequest) IsEncrypted() bool    { return r.encrypted }
+func (r *fakeRequest) StreamId() string  { return r.streamID }
+func (r *fakeRequest) IsEncrypted() bool { return r.encrypted }
 func (r *fakeRequest) SetPassphrase(passphrase string) error {
 	r.passphraseCalls++
 	r.passphrase = passphrase
 	return r.passphraseErr
 }
-func (r *fakeRequest) SetRejectionReason(srt.RejectionReason) {}
-func (r *fakeRequest) Accept() (srt.Conn, error)              { return newFakeConn(), nil }
-func (r *fakeRequest) Reject(srt.RejectionReason)             {}
 
 type fakeConn struct {
-	mu        sync.Mutex
-	closeOnce sync.Once
-	closed    atomic.Bool
-	writes    [][]byte
+	srt.Conn
+	closed atomic.Bool
 }
 
-func newFakeConn() *fakeConn {
-	return &fakeConn{}
-}
-func (c *fakeConn) Read([]byte) (int, error)           { return 0, io.EOF }
-func (c *fakeConn) ReadPacket() (packet.Packet, error) { return nil, io.EOF }
 func (c *fakeConn) Write(p []byte) (int, error) {
 	if c.closed.Load() {
 		return 0, io.EOF
 	}
-	buf := bytes.Clone(p)
-	c.mu.Lock()
-	c.writes = append(c.writes, buf)
-	c.mu.Unlock()
 	return len(p), nil
 }
-func (c *fakeConn) WritePacket(packet.Packet) error { return nil }
 func (c *fakeConn) Close() error {
-	c.closeOnce.Do(func() {
-		c.closed.Store(true)
-	})
+	c.closed.Store(true)
 	return nil
-}
-func (c *fakeConn) LocalAddr() net.Addr {
-	return &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9000}
 }
 func (c *fakeConn) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.ParseIP("192.0.2.10"), Port: 1234}
 }
-func (c *fakeConn) SetDeadline(time.Time) error      { return nil }
-func (c *fakeConn) SetReadDeadline(time.Time) error  { return nil }
-func (c *fakeConn) SetWriteDeadline(time.Time) error { return nil }
-func (c *fakeConn) SocketId() uint32                 { return 1 }
-func (c *fakeConn) PeerSocketId() uint32             { return 2 }
-func (c *fakeConn) StreamId() string                 { return "" }
-func (c *fakeConn) Stats(*srt.Statistics)            {}
-func (c *fakeConn) Version() uint32                  { return 5 }
-func (c *fakeConn) isClosed() bool {
-	return c.closed.Load()
-}
+func (c *fakeConn) CloseReason() error { return srt.ErrPeerShutdown }

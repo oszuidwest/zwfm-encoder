@@ -142,7 +142,7 @@ func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 			if got := events.names(); !slices.Equal(got[:4], []string{"stream_started", "stream_error", "stream_retry", "stream_started"}) {
 				t.Fatalf("events = %v, want started, error, retry, started", got)
 			}
-			if err := events.last("stream_error").err; !strings.Contains(err, "srt connection to "+stream.Endpoint()+" closed") {
+			if err := events.last("stream_error").err; !strings.Contains(err, "connection to "+stream.Endpoint()+" closed: srt: ") {
 				t.Fatalf("stream_error = %q, want the closed connection", err)
 			}
 			if status := m.Statuses()[stream.ID]; status.State != types.ProcessRunning || status.RetryCount != 1 {
