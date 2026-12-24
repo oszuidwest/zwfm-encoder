@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -89,12 +88,6 @@ const failedMarkerSuffix = ".failed"
 // is discarded.
 func (t *ticket) discardedPath() string {
 	return filepath.Join(filepath.Dir(t.Path), t.ID+".discarded")
-}
-
-// recorded reports whether digest is of what the encoder wrote; without a
-// checksum the ticket takes any contents.
-func (t *ticket) recorded(digest hash.Hash) bool {
-	return t.SHA256 == "" || hex.EncodeToString(digest.Sum(nil)) == t.SHA256
 }
 
 // isDiscarded reports whether t's file was set aside: only the ticket and that

@@ -3,6 +3,7 @@ package recording
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash"
@@ -258,7 +259,10 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 		}
 	}()
 	size := info.Size()
-	if size == 0 && t.recorded(sha256.New()) {
+	if size == 0 {
+		if t.SHA256 != "" {
+			return fmt.Errorf("%s: %w", t.Path, errNotRecorded)
+		}
 		return errRecordingLost
 	}
 
@@ -269,7 +273,7 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 		// and an unaborted upload keeps its parts stored on S3.
 		o.FailTimeout = 5 * time.Second
 		o.ObjectProgressListeners.Register(&uploadProgressListener{
-			id: t.RecorderID, filename: filepath.Base(t.Path),
+			id: t.RecorderID, filename: filepath.Base(t.Path), fileSize: size,
 		})
 	})
 	// A generous timeout: 2 minutes per 50MB, at least 10 minutes.
@@ -286,7 +290,7 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 		_, err := tm.UploadObject(ctx, &transfermanager.UploadObjectInput{
 			Bucket:        aws.String(dest.Bucket),
 			Key:           aws.String(t.Key),
-			Body:          &recordingBody{file: file, ticket: t, digest: sha256.New()},
+			Body:          &recordingBody{file: file, digest: sha256.New(), want: t.SHA256},
 			ContentLength: aws.Int64(size),
 			ContentType:   aws.String(types.Codec(t.Codec).ContentType()),
 			IfNoneMatch:   ifNoneMatch,
@@ -302,8 +306,9 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 		// CompleteMultipartUpload can be committed even if an SDK retry returns NoSuchUpload.
 		ours, headErr := head(ctx)
 		if headErr == nil && ours {
-			// Delivered by an earlier attempt; another file at the path stays.
-			t.DeleteAfterUpload = t.DeleteAfterUpload && !errors.Is(err, errNotRecorded)
+			if errors.Is(err, errNotRecorded) {
+				t.DeleteAfterUpload = false // Not the recording: it stays.
+			}
 			return nil
 		}
 		if !isS3KeyConflict(err) {
@@ -331,14 +336,14 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 // file by now, such as after a share came back.
 type recordingBody struct {
 	file   *os.File
-	ticket *ticket
 	digest hash.Hash
+	want   string // The ticket's SHA256; empty when there is nothing to compare.
 }
 
 func (b *recordingBody) Read(p []byte) (int, error) {
 	n, err := b.file.Read(p)
 	b.digest.Write(p[:n])
-	if errors.Is(err, io.EOF) && !b.ticket.recorded(b.digest) {
+	if errors.Is(err, io.EOF) && b.want != "" && hex.EncodeToString(b.digest.Sum(nil)) != b.want {
 		err = fmt.Errorf("%s: %w", b.file.Name(), errNotRecorded)
 	}
 	return n, err
@@ -505,6 +510,7 @@ func (u *uploader) logEvent(eventType eventlog.EventType, t *ticket, errMsg stri
 type uploadProgressListener struct {
 	id            string
 	filename      string
+	fileSize      int64
 	mu            sync.Mutex
 	lastLoggedPct int
 }
@@ -514,10 +520,7 @@ var _ transfermanager.ObjectBytesTransferredListener = (*uploadProgressListener)
 func (l *uploadProgressListener) OnObjectBytesTransferred(
 	_ context.Context, e *transfermanager.ObjectBytesTransferredEvent,
 ) {
-	if e.TotalBytes <= 0 {
-		return
-	}
-	pct := int(e.BytesTransferred * 100 / e.TotalBytes)
+	pct := int(e.BytesTransferred * 100 / l.fileSize)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if pct >= l.lastLoggedPct+25 {

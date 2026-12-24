@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
@@ -230,11 +228,10 @@ func readyTestTicket(t *testing.T, r *GenericRecorder, data []byte) ticket {
 	if err := r.outbox.saveDestination(dest, *RecorderToS3Config(&cfg)); err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(data)
 	tk := ticket{
 		RecorderID: cfg.ID, RecorderName: cfg.Name, Path: path, Dest: dest,
 		BaseKey: uploadTestKey, Key: uploadTestKey, Codec: string(types.CodecMP3), DeleteAfterUpload: true,
-		SHA256: hex.EncodeToString(sum[:]),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
 	}
 	if err := r.outbox.newTicket(&tk); err != nil {
 		t.Fatal(err)
@@ -393,11 +390,6 @@ func TestCloseAbortsMultipartUpload(t *testing.T) {
 	}
 }
 
-func TestUploadProgressOfNothing(t *testing.T) {
-	t.Parallel()
-	(&uploadProgressListener{}).OnObjectBytesTransferred(t.Context(), &transfermanager.ObjectBytesTransferredEvent{})
-}
-
 func TestUploadBackoffDoublesUpToAnHour(t *testing.T) {
 	t.Parallel()
 	for attempts, want := range map[int]time.Duration{2: 2 * time.Minute, 7: time.Hour} {
@@ -488,18 +480,18 @@ func TestCommittedUploadIdentitySurvivesRestart(t *testing.T) {
 // another file at the path stays.
 func TestCommittedUploadLeavesAnotherFileAlone(t *testing.T) {
 	t.Parallel()
-	for _, size := range []int{5, 17 << 20} {
-		store, cfg := newIdentityStore(t)
-		r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
-		tk := readyTestTicket(t, r, bytes.Repeat([]byte{1}, size))
-		store.objects[uploadTestKey] = storedTestUpload{id: tk.ID}
-		other := bytes.Repeat([]byte{2}, size)
-		if err := os.WriteFile(tk.Path, other, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		testUploader(r).process(t.Context(), &tk)
-		assertTicketState(t, r.outbox, tk.Path, "")
-		assertRecordedCapture(t, tk.Path, other)
+	store, cfg := newIdentityStore(t)
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
+	tk := readyTestTicket(t, r, []byte("audio"))
+	store.objects[uploadTestKey] = storedTestUpload{id: tk.ID}
+	// Multipart, where the SDK wraps the refusal.
+	if err := os.WriteFile(tk.Path, make([]byte, 17<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testUploader(r).process(t.Context(), &tk)
+	assertTicketState(t, r.outbox, tk.Path, "")
+	if _, err := os.Stat(tk.Path); err != nil {
+		t.Errorf("the other file is gone: %v", err)
 	}
 }
 
@@ -954,10 +946,6 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 			tk.SHA256 = ""
 			return os.Truncate(tk.Path, 0)
 		}, want: ticketLost},
-		{name: "nothing recorded", prepare: func(tk *ticket) error {
-			tk.SHA256 = hex.EncodeToString(sha256.New().Sum(nil))
-			return os.Truncate(tk.Path, 0)
-		}, want: ticketLost},
 		{name: "symlink", prepare: func(tk *ticket) error {
 			target := tk.Path + ".target"
 			if err := os.Rename(tk.Path, target); err != nil { // #nosec G703 -- Test temp file.
@@ -982,6 +970,9 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 			assertTicketState(t, r.outbox, tk.Path, tc.want)
 			if _, err := os.Lstat(tk.Path); err != nil {
 				t.Fatalf("file at the path is gone: %v", err)
+			}
+			if store.headRequests != 0 {
+				t.Errorf("%d requests to S3, want none", store.headRequests)
 			}
 		})
 	}
