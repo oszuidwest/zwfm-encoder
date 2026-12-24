@@ -409,9 +409,9 @@ document.addEventListener('alpine:init', () => {
         config: {},
         configRequests: 0, // Configuration loads started
         configApplied: 0, // The newest load whose answer was applied
+        formOpened: '', // The saved values the open form started from
 
         settingsForm: settingsFromConfig(),
-        settingsOpened: '',
         settingsDirty: false,
         saving: false,
 
@@ -530,6 +530,13 @@ document.addEventListener('alpine:init', () => {
                 if (request === this.configRequests) this.showBanner(CONFIG_LOAD_FAILED, 'danger', true);
             }
             return this.configApplied >= request;
+        },
+
+        // A save sends every field, so it would undo what someone else saved since the form was opened.
+        async canOverwrite(saved) {
+            if (!await this.loadConfig()) return false; // It failed and said so.
+            if (JSON.stringify(saved()) === this.formOpened) return true;
+            throw new Error('the saved version changed since you opened this form. Press Cancel, open it again and repeat your changes.');
         },
 
         // Bypass the server's device cache when the input dropdown gains focus.
@@ -856,7 +863,7 @@ document.addEventListener('alpine:init', () => {
             if (!loaded) return; // The form would show old values.
 
             this.settingsForm = settingsFromConfig(this.config);
-            this.settingsOpened = JSON.stringify(this.settingsForm);
+            this.formOpened = JSON.stringify(this.settingsForm);
             this.view = 'settings';
         },
 
@@ -922,11 +929,7 @@ document.addEventListener('alpine:init', () => {
             };
 
             try {
-                if (!await this.loadConfig()) return; // It failed and said so.
-                // The save sends every field, so it would undo what someone else saved meanwhile.
-                if (JSON.stringify(settingsFromConfig(this.config)) !== this.settingsOpened) {
-                    throw new Error('they changed since you opened them. Press Cancel, open Settings again and repeat your changes.');
-                }
+                if (!await this.canOverwrite(() => settingsFromConfig(this.config))) return;
                 await requestJSON(API.SETTINGS, { method: 'POST', body: payload });
 
                 this.showDashboard();
@@ -943,6 +946,7 @@ document.addEventListener('alpine:init', () => {
             if (id) {
                 const stream = this.streams.find(s => s.id === id);
                 if (!stream) return;
+                this.formOpened = JSON.stringify(stream);
                 this.streamForm = {
                     id: stream.id,
                     mode: streamMode(stream),
@@ -1129,26 +1133,20 @@ document.addEventListener('alpine:init', () => {
 
             this.saving = true;
             try {
-                let result;
                 if (this.isEditMode) {
-                    data.enabled = this.streamForm.enabled;
-                    data.clear_password = this.streamForm.clear_password || false;
-                    result = await requestJSON(`${API.STREAMS}/${this.streamForm.id}`, { method: 'PUT', body: data });
-                } else {
-                    result = await requestJSON(API.STREAMS, { method: 'POST', body: data });
-                }
+                    const saved = () => this.streams.find(s => s.id === form.id);
+                    if (!await this.canOverwrite(saved)) return;
+                    data.enabled = form.enabled;
+                    data.clear_password = form.clear_password || false;
+                    const result = await requestJSON(`${API.STREAMS}/${form.id}`, { method: 'PUT', body: data });
 
-                // Optimistic UI update for immediate feedback
-                if (this.isEditMode) {
-                    // Update status
-                    if (this.streamStatuses[this.streamForm.id]) {
-                        this.streamStatuses[this.streamForm.id].state = this.streamForm.enabled ? 'stopped' : 'disabled';
+                    // Optimistic UI update for immediate feedback
+                    if (this.streamStatuses[form.id]) {
+                        this.streamStatuses[form.id].state = form.enabled ? 'stopped' : 'disabled';
                     }
-                    // Update stream data in local array
-                    const index = this.streams.findIndex(s => s.id === this.streamForm.id);
-                    if (index !== -1) {
-                        Object.assign(this.streams[index], result);
-                    }
+                    Object.assign(saved() ?? {}, result);
+                } else {
+                    await requestJSON(API.STREAMS, { method: 'POST', body: data });
                 }
 
                 const toastMsg = this.isEditMode ? 'Stream updated' : 'Stream added';
@@ -1199,6 +1197,7 @@ document.addEventListener('alpine:init', () => {
             if (id) {
                 const recorder = this.recorders.find(r => r.id === id);
                 if (!recorder) return;
+                this.formOpened = JSON.stringify(recorder);
                 this.recorderForm = {
                     id: recorder.id,
                     name: recorder.name,
@@ -1297,26 +1296,20 @@ document.addEventListener('alpine:init', () => {
 
             this.saving = true;
             try {
-                let result;
                 if (this.isRecorderEditMode) {
-                    data.clear_s3_secret = this.recorderForm.clear_s3_secret || false;
-                    result = await requestJSON(`${API.RECORDERS}/${this.recorderForm.id}`, { method: 'PUT', body: data });
-                } else {
-                    result = await requestJSON(API.RECORDERS, { method: 'POST', body: data });
-                }
+                    const saved = () => this.recorders.find(r => r.id === form.id);
+                    if (!await this.canOverwrite(saved)) return;
+                    data.clear_s3_secret = form.clear_s3_secret || false;
+                    const result = await requestJSON(`${API.RECORDERS}/${form.id}`, { method: 'PUT', body: data });
 
-                // Optimistic UI update for immediate feedback
-                if (this.isRecorderEditMode) {
-                    // Only disabling has a known outcome; a save can start or keep a
-                    // recording, so other states wait for the next status push.
-                    if (!this.recorderForm.enabled && this.recorderStatuses[this.recorderForm.id]) {
-                        this.recorderStatuses[this.recorderForm.id] = { state: 'disabled' };
+                    // Optimistic UI update for immediate feedback. Only disabling has a known outcome;
+                    // a save can start or keep a recording, so other states wait for the next status push.
+                    if (!form.enabled && this.recorderStatuses[form.id]) {
+                        this.recorderStatuses[form.id] = { state: 'disabled' };
                     }
-                    // Update recorder data in local array
-                    const index = this.recorders.findIndex(r => r.id === this.recorderForm.id);
-                    if (index !== -1) {
-                        Object.assign(this.recorders[index], result);
-                    }
+                    Object.assign(saved() ?? {}, result);
+                } else {
+                    await requestJSON(API.RECORDERS, { method: 'POST', body: data });
                 }
 
                 const toastMsg = this.isRecorderEditMode ? 'Recorder updated' : 'Recorder added';

@@ -110,7 +110,6 @@ test('settings open only on a configuration loaded since the click', async () =>
 
 test.each(['Stream', 'Recorder'])('a finished deletion closes only the form of the deleted item: %s', async (kind) => {
     const { app } = loadApp({
-        document: { querySelector: () => ({ content: 'token' }) },
         confirm: () => true,
         fetch: async () => ({ ok: true, json: async () => null }),
     });
@@ -139,7 +138,6 @@ test('settings are only saved over the settings they were opened with', async ()
     let answer = () => Response.json(config);
     const { app } = loadApp({
         console: { error() {} },
-        document: { querySelector: () => ({ content: 'token' }) },
         fetch: async (_url, init) => {
             if (!init?.body) return answer();
             bodies.push(JSON.parse(init.body));
@@ -166,4 +164,33 @@ test('settings are only saved over the settings they were opened with', async ()
         expect([bodies.length, app.saving, app.view, app.settingsForm.audioInput]).toEqual([0, false, 'settings', 'b']);
     }
     expect(toasts).toEqual(Array(6).fill(expect.stringContaining('Press Cancel')));
+});
+
+test.each(['Stream', 'Recorder'])('an edit is only saved over the version it was opened with: %s', async (kind) => {
+    const type = kind.toLowerCase();
+    const item = { id: 'a', enabled: true, codec: 'mp3', name: 'Studio', host: 'old', port: 9999, local_path: '/old' };
+    let list = [{ id: 'b' }, item];
+    const sent = [];
+    const toasts = [];
+    const { app } = loadApp({
+        console: { error() {} },
+        fetch: async (url, init) => {
+            if (!init?.body) return Response.json(list && { [`${type}s`]: list });
+            sent.push({ url, method: init.method, ...JSON.parse(init.body) });
+            return Response.json({ error: 'refused' }, { status: 500 });
+        },
+    });
+    Object.assign(app, { showToast(text) { toasts.push(text); } });
+    await app.loadConfig();
+    app[`show${kind}Form`]('a');
+    app[`${type}Form`].enabled = false;
+    app[`mark${kind}FormDirty`]();
+    // Another item changed, this one changed, it was deleted, and an answer that was cut off.
+    for (list of [[{ id: 'b', enabled: false }, item], [{ id: 'b' }, { ...item, codec: 'opus' }], [{ id: 'b' }], null]) {
+        await app[`submit${kind}Form`]();
+        await app[`submit${kind}Form`](); // A second try does not get past a refusal.
+    }
+    expect(sent).toMatchObject(Array(2).fill({ url: `/api/${type}s/a`, method: 'PUT', enabled: false }));
+    expect([app.saving, app.view, app[`${type}Form`].enabled]).toEqual([false, `${type}-form`, false]);
+    expect(toasts).toEqual([...Array(2).fill('refused'), ...Array(4).fill('Press Cancel')].map((text) => expect.stringContaining(text)));
 });
