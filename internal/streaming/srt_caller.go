@@ -23,19 +23,13 @@ import (
 // this value to benefit.
 const callerSRTLatency = 2 * time.Second
 
-const srtPBKeyLen = 16 // pbkeylen when a password is set
-
 // callerSRTConfig sets the latency for both directions; gosrt v0.15 ignores OverheadBW and MaxBW.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
 	cfg.PayloadSize = srtfanout.PayloadSize
-	cfg.TransmissionType = "live"
 	cfg.Latency = callerSRTLatency
 	cfg.StreamId = stream.StreamID
-	if stream.Password != "" {
-		cfg.Passphrase = stream.Password
-		cfg.PBKeylen = srtPBKeyLen
-	}
+	cfg.Passphrase = stream.Password // empty disables encryption; the default key length is AES-128
 	return cfg
 }
 
@@ -106,19 +100,12 @@ func (c *srtCaller) connect(endpoint string, dial dialFunc, sinks chan<- io.Writ
 	sinks <- conn
 	// Read only detects the end of the connection; anything the peer sends is ignored.
 	go func() {
-		buf := make([]byte, srt.MAX_PAYLOAD_SIZE)
-		for {
-			if _, err := conn.Read(buf); err != nil {
-				if errors.Is(err, io.EOF) {
-					err = cmp.Or(conn.CloseReason(), err)
-				}
-				if errors.Is(err, srt.ErrClosed) {
-					return // closed on this side: the run is over, or a failed send reports why
-				}
-				c.abort(fmt.Errorf("connection to %s closed: %w", endpoint, err))
-				return
-			}
+		_, err := io.Copy(io.Discard, conn)
+		err = cmp.Or(err, conn.CloseReason(), io.EOF)
+		if errors.Is(err, srt.ErrClosed) {
+			return // closed on this side: the run is over, or a failed send reports why
 		}
+		c.abort(fmt.Errorf("connection to %s closed: %w", endpoint, err))
 	}()
 	<-c.failed.Done()
 }
@@ -141,36 +128,29 @@ func (c *srtCaller) run(endpoint string, sinks <-chan io.Writer, mpegts bool) {
 // queue, and starts a transport stream at a PAT so the receiver gets the tables
 // first.
 func (c *srtCaller) send(endpoint string, sinks <-chan io.Writer, mpegts bool) {
-	unit, started := 1, !mpegts
-	if mpegts {
-		unit = pcmts.PacketSize
-	}
 	var (
 		sink    io.Writer
-		pending = make([]byte, 0, encoderStdoutBufferSize+pcmts.PacketSize) // starts at a packet boundary of the stream
+		started = !mpegts
+		buf     = make([]byte, encoderStdoutBufferSize)
 		stdout  = c.Process.Stdout()
 	)
 	for {
-		n, readErr := stdout.Read(pending[len(pending) : len(pending)+encoderStdoutBufferSize])
-		pending = pending[:len(pending)+n]
+		n, readErr := stdout.Read(buf)
 		if sink == nil {
 			select {
 			case sink = <-sinks:
 			default:
 			}
 		}
-		whole := len(pending) - len(pending)%unit
-		if out := pending[:whole]; sink != nil {
-			if !started {
-				out, started = fromPAT(out)
-			}
-			if len(out) > 0 { // gosrt fails an empty write
-				if _, err := sink.Write(out); err != nil {
-					c.abort(fmt.Errorf("send to %s: %w", endpoint, err))
-				}
+		out := buf[:n]
+		if sink != nil && !started {
+			out, started = fromPAT(out)
+		}
+		if sink != nil && len(out) > 0 { // gosrt fails an empty write
+			if _, err := sink.Write(out); err != nil {
+				c.abort(fmt.Errorf("send to %s: %w", endpoint, err))
 			}
 		}
-		pending = append(pending[:0], pending[whole:]...)
 		if readErr != nil {
 			if !errors.Is(readErr, io.EOF) {
 				c.abort(fmt.Errorf("read encoder output: %w", readErr))

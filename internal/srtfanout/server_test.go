@@ -170,20 +170,20 @@ func TestHandleSubscribeIncrementsDecrementsAndShutdownWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		server := newQueueTestServer(t)
-		conn := newFakeConn()
+		conn := &fakeConn{}
 		go server.handleSubscribe(conn)
 		synctest.Wait()
 		if got := server.ClientCount(); got != 1 {
 			t.Fatalf("ClientCount() = %d, want 1", got)
 		}
 		server.Shutdown()
-		if server.addSubscriber(&subscriber{conn: newFakeConn()}) {
+		if server.addSubscriber(&subscriber{conn: &fakeConn{}}) {
 			t.Fatal("accepted a subscriber after Shutdown")
 		}
 		if err := server.Wait(); err != nil {
 			t.Fatalf("Wait() error = %v", err)
 		}
-		if !conn.isClosed() {
+		if !conn.closed.Load() {
 			t.Fatal("subscriber connection was not closed")
 		}
 		if got := server.ClientCount(); got != 0 {
@@ -199,7 +199,7 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 			server := newQueueTestServer(t)
 			var logs bytes.Buffer
 			server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			conn := newFakeConn()
+			conn := &fakeConn{}
 			go server.handleSubscribe(conn)
 			synctest.Wait()
 			server.stopping.Store(stopping)
@@ -222,7 +222,7 @@ func TestAddSubscriberEnforcesMaxClients(t *testing.T) {
 		t.Fatalf("NewServer() error = %v", err)
 	}
 	for i, want := range []bool{true, false} {
-		if got := server.addSubscriber(&subscriber{conn: newFakeConn()}); got != want {
+		if got := server.addSubscriber(&subscriber{conn: &fakeConn{}}); got != want {
 			t.Fatalf("addSubscriber() #%d = %t, want %t", i+1, got, want)
 		}
 	}
@@ -357,7 +357,7 @@ func newQueueTestServer(t *testing.T) *Server {
 func (s *Server) addQueueOnlySubscriber(t *testing.T) *subscriber {
 	t.Helper()
 	sub := &subscriber{
-		conn: newFakeConn(),
+		conn: &fakeConn{},
 		ch:   make(chan []byte, s.cfg.QueueChunks),
 		done: make(chan struct{}),
 	}
@@ -429,9 +429,6 @@ type fakeConn struct {
 	closed atomic.Bool
 }
 
-func newFakeConn() *fakeConn {
-	return &fakeConn{}
-}
 func (c *fakeConn) Write(p []byte) (int, error) {
 	if c.closed.Load() {
 		return 0, io.EOF
@@ -445,6 +442,4 @@ func (c *fakeConn) Close() error {
 func (c *fakeConn) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.ParseIP("192.0.2.10"), Port: 1234}
 }
-func (c *fakeConn) isClosed() bool {
-	return c.closed.Load()
-}
+func (c *fakeConn) CloseReason() error { return nil }

@@ -3,6 +3,7 @@ package srtfanout
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -121,8 +122,6 @@ func (s *Server) Start() error {
 	config := srt.DefaultConfig()
 	config.PayloadSize = PayloadSize
 	config.Latency = s.cfg.Latency
-	config.PBKeylen = 16
-	config.TransmissionType = "live"
 
 	s.server = &srt.Server{
 		Addr:            net.JoinHostPort(s.cfg.BindHost, strconv.Itoa(s.cfg.Port)),
@@ -279,7 +278,7 @@ func (s *Server) handleSubscribe(conn srt.Conn) {
 			if _, err := conn.Write(chunk); err != nil {
 				if !s.stopping.Load() {
 					s.cfg.Logger.Warn("srt subscriber write failed", "stream_id", s.cfg.StreamID,
-						"remote_addr", conn.RemoteAddr(), "error", err)
+						"remote_addr", conn.RemoteAddr(), "error", cmp.Or(conn.CloseReason(), err))
 				}
 				return
 			}

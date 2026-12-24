@@ -205,7 +205,7 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 		before int
 		want   []byte
 	}{
-		{"transport stream starts at a PAT", types.CodecOpus, ts, 5000, ts[secondPAT:]},
+		{"transport stream starts at a PAT", types.CodecOpus, ts, 27 * pcmts.PacketSize, ts[secondPAT:]},
 		{"mp3 is sent from the connection on", types.CodecMP3, mp3, 1234, mp3[1234:]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,7 +215,7 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 			enc.write(t, tc.out[:tc.before])
 			close(release)
 			waitDone(t, conn.reading, "the connection")
-			enc.write(t, chunked(tc.out[tc.before:], 1000)...)
+			enc.write(t, chunked(tc.out[tc.before:], 5*pcmts.PacketSize)...)
 			enc.CloseStdin()
 			if err := c.Wait(); err != nil {
 				t.Fatalf("Wait() after CloseStdin = %v, want a clean end", err)
@@ -266,7 +266,8 @@ func TestSRTCallerEnds(t *testing.T) {
 			name: "send fails",
 			conn: func() *fakeConn { conn := newFakeConn(); conn.writeErr = errors.New("queue full"); return conn },
 			end: func(conn *fakeConn, enc *fakeEncoder, _ *srtCaller) {
-				_ = conn.Close() // gosrt closes the connection before it returns a socket error
+				_ = conn.Close()                  // gosrt closes the connection before it returns a socket error
+				time.Sleep(20 * time.Millisecond) // let the read loop see that first
 				_, _ = enc.out.Write(make([]byte, 2000))
 			},
 			wantErr: "send to 127.0.0.1:9000: queue full", wantKill: true,

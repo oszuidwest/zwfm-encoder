@@ -29,9 +29,10 @@ var errStoppedByUser = errors.New("stopped by user")
 // At ~100ms per chunk, 5 chunks provides ~500ms of buffer.
 const audioBufferSize = 5
 
-// encoderStdoutBufferSize is whole TS packets, so reads of the in-process
-// encoder's packet-aligned io.Pipe writes never end inside a packet.
-const encoderStdoutBufferSize = 22 * pcmts.PacketSize
+// encoderStdoutBufferSize is three full SRT messages of whole TS packets, so
+// reads of the in-process encoder's packet-aligned io.Pipe writes never end
+// inside a packet.
+const encoderStdoutBufferSize = 3 * srtfanout.PayloadSize
 
 // Variables so lifecycle tests can shorten escalation without changing production defaults.
 var (
