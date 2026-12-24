@@ -2,8 +2,11 @@ package recording
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"net/http"
@@ -217,7 +220,10 @@ func (u *uploader) save(t *ticket) {
 	}
 }
 
-var errRecordingLost = errors.New("recording file is gone and not in S3")
+var (
+	errRecordingLost = errors.New("recording file is gone and not in S3")
+	errNotRecorded   = errors.New("the file is not the recording that was finalized")
+)
 
 // upload sends t's recording with If-None-Match: * so an existing object is
 // never replaced; a store that refuses that header gets a HEAD check first.
@@ -254,6 +260,9 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 	}()
 	size := info.Size()
 	if size == 0 {
+		if t.SHA256 != "" {
+			return fmt.Errorf("%s: %w", t.Path, errNotRecorded)
+		}
 		return errRecordingLost
 	}
 
@@ -281,7 +290,7 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 		_, err := tm.UploadObject(ctx, &transfermanager.UploadObjectInput{
 			Bucket:        aws.String(dest.Bucket),
 			Key:           aws.String(t.Key),
-			Body:          file,
+			Body:          &recordingBody{file: file, digest: sha256.New(), want: t.SHA256},
 			ContentLength: aws.Int64(size),
 			ContentType:   aws.String(types.Codec(t.Codec).ContentType()),
 			IfNoneMatch:   ifNoneMatch,
@@ -317,6 +326,24 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 		}
 		slog.Warn("S3 key taken, using suffixed key", "id", t.RecorderID, "taken_key", previous, "new_key", t.Key)
 	}
+}
+
+// recordingBody reads a recording for S3. Its last read fails when the file is
+// not what the encoder wrote, so S3 stores no object: the path can name another
+// file by now, such as after a share came back.
+type recordingBody struct {
+	file   *os.File
+	digest hash.Hash
+	want   string // The ticket's SHA256; empty when there is nothing to compare.
+}
+
+func (b *recordingBody) Read(p []byte) (int, error) {
+	n, err := b.file.Read(p)
+	b.digest.Write(p[:n])
+	if errors.Is(err, io.EOF) && b.want != "" && hex.EncodeToString(b.digest.Sum(nil)) != b.want {
+		err = fmt.Errorf("%s: %w", b.file.Name(), errNotRecorded)
+	}
+	return n, err
 }
 
 // write puts the current key once: with If-None-Match: * while dest takes it,
@@ -370,6 +397,9 @@ func openRecording(path string) (*os.File, os.FileInfo, error) {
 	file, err := os.Open(path) //nolint:gosec // Path comes from an outbox ticket.
 	if err != nil {
 		return nil, nil, fmt.Errorf("open recording for upload: %w", err)
+	}
+	if info, err = file.Stat(); err != nil {
+		return nil, nil, errors.Join(err, file.Close())
 	}
 	return file, info, nil
 }

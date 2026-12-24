@@ -40,11 +40,11 @@ var (
 var realSegmentEncoder = startSegmentEncoder
 
 func TestMain(m *testing.M) {
-	startSegmentEncoder = func(cfg *types.Recorder, file *os.File) (proc.Process, error) {
+	startSegmentEncoder = func(cfg *types.Recorder, out io.Writer) (proc.Process, error) {
 		if cfg.Codec == types.CodecMP3 {
-			return proc.AsProcess(startFakeEncoder(file))
+			return proc.AsProcess(startFakeEncoder(out))
 		}
-		return realSegmentEncoder(cfg, file)
+		return realSegmentEncoder(cfg, out)
 	}
 	ClockSynced = func() bool { return true }
 	if name := os.Getenv(CorpusChildEnv); name != "" {
@@ -85,7 +85,7 @@ type fakeEncoder struct {
 
 var _ proc.Process = (*fakeEncoder)(nil)
 
-func startFakeEncoder(file *os.File) (*fakeEncoder, error) {
+func startFakeEncoder(out io.Writer) (*fakeEncoder, error) {
 	if os.Getenv(fakeEncoderFailStartEnv) == "1" {
 		return nil, errFakeStart
 	}
@@ -114,7 +114,7 @@ func startFakeEncoder(file *os.File) (*fakeEncoder, error) {
 	f.stdinW = w
 	stop := context.AfterFunc(ctx, func() { _ = r.CloseWithError(context.Cause(ctx)) })
 	go func() {
-		f.err = f.run(file, r)
+		f.err = f.run(out, r)
 		stop()
 		_ = r.CloseWithError(f.err)
 		close(f.done)
@@ -122,9 +122,9 @@ func startFakeEncoder(file *os.File) (*fakeEncoder, error) {
 	return f, nil
 }
 
-func (f *fakeEncoder) run(file *os.File, r io.Reader) error {
+func (f *fakeEncoder) run(out io.Writer, r io.Reader) error {
 	if f.stream {
-		_, err := io.Copy(io.NewOffsetWriter(file, 0), dropZeros{r})
+		_, err := io.Copy(out, dropZeros{r})
 		return cmp.Or(context.Cause(f.ctx), err)
 	}
 	if f.limit >= 0 {
@@ -142,10 +142,7 @@ func (f *fakeEncoder) run(file *os.File, r io.Reader) error {
 	case <-f.ctx.Done():
 		return context.Cause(f.ctx)
 	}
-	if err := file.Truncate(0); err != nil {
-		return err
-	}
-	if _, err := file.WriteAt(data, 0); err != nil {
+	if _, err := out.Write(data); err != nil {
 		return err
 	}
 	if f.blockWriter {

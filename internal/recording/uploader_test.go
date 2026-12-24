@@ -3,6 +3,7 @@ package recording
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -230,6 +231,7 @@ func readyTestTicket(t *testing.T, r *GenericRecorder, data []byte) ticket {
 	tk := ticket{
 		RecorderID: cfg.ID, RecorderName: cfg.Name, Path: path, Dest: dest,
 		BaseKey: uploadTestKey, Key: uploadTestKey, Codec: string(types.CodecMP3), DeleteAfterUpload: true,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
 	}
 	if err := r.outbox.newTicket(&tk); err != nil {
 		t.Fatal(err)
@@ -920,7 +922,11 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 		{name: "failed marker", prepare: func(tk *ticket) error {
 			return os.WriteFile(tk.Path+failedMarkerSuffix, []byte("failed"), 0o600) // #nosec G703 -- Marker beside a test-owned temporary recording.
 		}, want: ticketReady},
-		{name: "emptied", prepare: func(tk *ticket) error { return os.Truncate(tk.Path, 0) }, want: ticketLost},
+		{name: "emptied", prepare: func(tk *ticket) error { return os.Truncate(tk.Path, 0) }, want: ticketReady},
+		{name: "emptied, no checksum", prepare: func(tk *ticket) error {
+			tk.SHA256 = ""
+			return os.Truncate(tk.Path, 0)
+		}, want: ticketLost},
 		{name: "symlink", prepare: func(tk *ticket) error {
 			target := tk.Path + ".target"
 			if err := os.Rename(tk.Path, target); err != nil { // #nosec G703 -- Test temp file.
@@ -935,6 +941,7 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			store, cfg := newIdentityStore(t)
+			store.beforeWrite = func(id string) { t.Errorf("uploaded under ID %s", id) }
 			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
 			tk := readyTestTicket(t, r, []byte("audio"))
 			if err := tc.prepare(&tk); err != nil {
@@ -945,12 +952,78 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 			if _, err := os.Lstat(tk.Path); err != nil {
 				t.Fatalf("file at the path is gone: %v", err)
 			}
-			store.mu.Lock()
-			defer store.mu.Unlock()
-			if len(store.objects) != 0 {
-				t.Fatalf("uploaded %v", slices.Sorted(maps.Keys(store.objects)))
+			if store.headRequests != 0 {
+				t.Errorf("%d requests to S3, want none", store.headRequests)
 			}
 		})
+	}
+}
+
+// Until S3 has the recording, another file at its path is neither uploaded nor
+// removed, also not by a retry or after a restart.
+func TestUploadRefusesAnotherFileAtThePath(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []types.StorageMode{types.StorageBoth, types.StorageS3} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			store, cfg := newIdentityStore(t)
+			store.beforeWrite = func(id string) { t.Errorf("uploaded under ID %s", id) }
+			cfg.RecordingMode, cfg.StorageMode, cfg.LocalPath = types.RecordingOnDemand, mode, t.TempDir()
+			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+			file := startCaptureTestRecorder(t, r)
+			r.WriteAudio([]byte("recorded"))
+			r.Stop()
+			other := []byte("another!") // The same size.
+			if err := os.WriteFile(file, other, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				r = newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: r.spoolDir})
+				r.outbox.retryAllNow()
+				deliverDue(t, r)
+			}
+			if tk, _ := ticketFor(r.outbox, file); tk.State != ticketReady || tk.Attempts != 2 || !strings.Contains(tk.LastError, errNotRecorded.Error()) {
+				t.Errorf("ticket = %+v, want it ready after two refused attempts", tk)
+			}
+			assertRecordedCapture(t, file, other)
+		})
+	}
+}
+
+// A file that changes during its upload, or before the plain retry of a refused
+// conditional write, leaves nothing in S3. The recording is delivered once it is back.
+func TestUploadRefusesFileThatChangesMeanwhile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		size          int
+		noConditional bool
+	}{{size: 17 << 20}, {size: 5, noConditional: true}} {
+		store, cfg := newIdentityStore(t)
+		store.noConditional = tc.noConditional
+		r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
+		data := bytes.Repeat([]byte{1}, tc.size)
+		tk := readyTestTicket(t, r, data)
+		write := func(contents []byte) {
+			if err := os.WriteFile(tk.Path, contents, 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		store.beforeWrite = func(string) { write(bytes.Repeat([]byte{2}, tc.size)) }
+		testUploader(r).process(t.Context(), &tk)
+		assertTicketState(t, r.outbox, tk.Path, ticketReady)
+		if !strings.Contains(tk.LastError, errNotRecorded.Error()) {
+			t.Errorf("last error = %q, want the file refused", tk.LastError)
+		}
+		if len(store.objects) != 0 || len(store.multipart) != 0 {
+			t.Errorf("%d objects and %d multipart uploads left", len(store.objects), len(store.multipart))
+		}
+		store.beforeWrite = nil
+		write(data)
+		testUploader(r).process(t.Context(), &tk)
+		if !bytes.Equal(store.objects[uploadTestKey].body, data) {
+			t.Error("the recording was not delivered")
+		}
+		assertDelivered(t, r, tk.Path)
 	}
 }
 
