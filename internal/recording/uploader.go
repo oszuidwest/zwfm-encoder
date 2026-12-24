@@ -306,9 +306,6 @@ func (u *uploader) upload(ctx context.Context, t *ticket) error {
 		// CompleteMultipartUpload can be committed even if an SDK retry returns NoSuchUpload.
 		ours, headErr := head(ctx)
 		if headErr == nil && ours {
-			if errors.Is(err, errNotRecorded) {
-				t.DeleteAfterUpload = false // Not the recording: it stays.
-			}
 			return nil
 		}
 		if !isS3KeyConflict(err) {

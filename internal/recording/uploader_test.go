@@ -476,25 +476,6 @@ func TestCommittedUploadIdentitySurvivesRestart(t *testing.T) {
 	}
 }
 
-// S3 has the recording but its response was lost: the ticket is done, and
-// another file at the path stays.
-func TestCommittedUploadLeavesAnotherFileAlone(t *testing.T) {
-	t.Parallel()
-	store, cfg := newIdentityStore(t)
-	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg, SpoolDir: t.TempDir()})
-	tk := readyTestTicket(t, r, []byte("audio"))
-	store.objects[uploadTestKey] = storedTestUpload{id: tk.ID}
-	// Multipart, where the SDK wraps the refusal.
-	if err := os.WriteFile(tk.Path, make([]byte, 17<<20), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testUploader(r).process(t.Context(), &tk)
-	assertTicketState(t, r.outbox, tk.Path, "")
-	if _, err := os.Stat(tk.Path); err != nil {
-		t.Errorf("the other file is gone: %v", err)
-	}
-}
-
 func TestUploadRetrySuffixesOriginalKey(t *testing.T) {
 	t.Parallel()
 	for _, size := range []int{5, 17 << 20} {
@@ -978,7 +959,7 @@ func TestUploadRefusesWhatIsNotARecording(t *testing.T) {
 	}
 }
 
-// Another file at the path of a waiting recording is neither uploaded nor
+// Until S3 has the recording, another file at its path is neither uploaded nor
 // removed, also not by a retry or after a restart.
 func TestUploadRefusesAnotherFileAtThePath(t *testing.T) {
 	t.Parallel()
