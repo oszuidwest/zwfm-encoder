@@ -1133,27 +1133,20 @@ document.addEventListener('alpine:init', () => {
 
             this.saving = true;
             try {
-                let result;
                 if (this.isEditMode) {
-                    if (!await this.canOverwrite(() => this.streams.find(s => s.id === form.id))) return;
-                    data.enabled = this.streamForm.enabled;
-                    data.clear_password = this.streamForm.clear_password || false;
-                    result = await requestJSON(`${API.STREAMS}/${this.streamForm.id}`, { method: 'PUT', body: data });
-                } else {
-                    result = await requestJSON(API.STREAMS, { method: 'POST', body: data });
-                }
+                    const saved = () => this.streams.find(s => s.id === form.id);
+                    if (!await this.canOverwrite(saved)) return;
+                    data.enabled = form.enabled;
+                    data.clear_password = form.clear_password || false;
+                    const result = await requestJSON(`${API.STREAMS}/${form.id}`, { method: 'PUT', body: data });
 
-                // Optimistic UI update for immediate feedback
-                if (this.isEditMode) {
-                    // Update status
-                    if (this.streamStatuses[this.streamForm.id]) {
-                        this.streamStatuses[this.streamForm.id].state = this.streamForm.enabled ? 'stopped' : 'disabled';
+                    // Optimistic UI update for immediate feedback
+                    if (this.streamStatuses[form.id]) {
+                        this.streamStatuses[form.id].state = form.enabled ? 'stopped' : 'disabled';
                     }
-                    // Update stream data in local array
-                    const index = this.streams.findIndex(s => s.id === this.streamForm.id);
-                    if (index !== -1) {
-                        Object.assign(this.streams[index], result);
-                    }
+                    Object.assign(saved() ?? {}, result);
+                } else {
+                    await requestJSON(API.STREAMS, { method: 'POST', body: data });
                 }
 
                 const toastMsg = this.isEditMode ? 'Stream updated' : 'Stream added';
@@ -1303,27 +1296,20 @@ document.addEventListener('alpine:init', () => {
 
             this.saving = true;
             try {
-                let result;
                 if (this.isRecorderEditMode) {
-                    if (!await this.canOverwrite(() => this.recorders.find(r => r.id === form.id))) return;
-                    data.clear_s3_secret = this.recorderForm.clear_s3_secret || false;
-                    result = await requestJSON(`${API.RECORDERS}/${this.recorderForm.id}`, { method: 'PUT', body: data });
-                } else {
-                    result = await requestJSON(API.RECORDERS, { method: 'POST', body: data });
-                }
+                    const saved = () => this.recorders.find(r => r.id === form.id);
+                    if (!await this.canOverwrite(saved)) return;
+                    data.clear_s3_secret = form.clear_s3_secret || false;
+                    const result = await requestJSON(`${API.RECORDERS}/${form.id}`, { method: 'PUT', body: data });
 
-                // Optimistic UI update for immediate feedback
-                if (this.isRecorderEditMode) {
-                    // Only disabling has a known outcome; a save can start or keep a
-                    // recording, so other states wait for the next status push.
-                    if (!this.recorderForm.enabled && this.recorderStatuses[this.recorderForm.id]) {
-                        this.recorderStatuses[this.recorderForm.id] = { state: 'disabled' };
+                    // Optimistic UI update for immediate feedback. Only disabling has a known outcome;
+                    // a save can start or keep a recording, so other states wait for the next status push.
+                    if (!form.enabled && this.recorderStatuses[form.id]) {
+                        this.recorderStatuses[form.id] = { state: 'disabled' };
                     }
-                    // Update recorder data in local array
-                    const index = this.recorders.findIndex(r => r.id === this.recorderForm.id);
-                    if (index !== -1) {
-                        Object.assign(this.recorders[index], result);
-                    }
+                    Object.assign(saved() ?? {}, result);
+                } else {
+                    await requestJSON(API.RECORDERS, { method: 'POST', body: data });
                 }
 
                 const toastMsg = this.isRecorderEditMode ? 'Recorder updated' : 'Recorder added';

@@ -7,7 +7,6 @@ import { loadApp } from './appHarness.js';
 async function saveRecorder(edit, stored = {}) {
     let body;
     const { app } = loadApp({
-        document: { querySelector: () => ({ content: 'token' }) },
         fetch: async (_url, init) => { body = JSON.parse(init.body); return { ok: app.saving, json: async () => ({ id: 'rec', enabled: body.enabled }) }; },
     });
     Object.assign(app, { loadConfig: () => true, showDashboard() {}, showToast() {}, showRequestError(err) { throw err; } });
@@ -38,7 +37,6 @@ test('a save that failed after it was written leaves the form for the reloaded l
     for (const [committed, reopen, view] of [[true, false, 'dashboard'], [false, false, 'stream-form'], [true, true, 'stream-form']]) {
         let loads = 0;
         const { app } = loadApp({
-            document: { querySelector: () => ({ content: 'token' }) },
             fetch: async () => Response.json({ error: 'failed' }, { status: 500, headers: committed ? { 'X-Config-Committed': 'true' } : {} }),
         });
         Object.assign(app, { loadConfig() { loads++; }, showToast() {} });

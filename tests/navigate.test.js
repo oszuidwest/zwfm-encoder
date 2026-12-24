@@ -110,7 +110,6 @@ test('settings open only on a configuration loaded since the click', async () =>
 
 test.each(['Stream', 'Recorder'])('a finished deletion closes only the form of the deleted item: %s', async (kind) => {
     const { app } = loadApp({
-        document: { querySelector: () => ({ content: 'token' }) },
         confirm: () => true,
         fetch: async () => ({ ok: true, json: async () => null }),
     });
@@ -139,7 +138,6 @@ test('settings are only saved over the settings they were opened with', async ()
     let answer = () => Response.json(config);
     const { app } = loadApp({
         console: { error() {} },
-        document: { querySelector: () => ({ content: 'token' }) },
         fetch: async (_url, init) => {
             if (!init?.body) return answer();
             bodies.push(JSON.parse(init.body));
@@ -176,10 +174,9 @@ test.each(['Stream', 'Recorder'])('an edit is only saved over the version it was
     const toasts = [];
     const { app } = loadApp({
         console: { error() {} },
-        document: { querySelector: () => ({ content: 'token' }) },
-        fetch: async (_url, init) => {
+        fetch: async (url, init) => {
             if (!init?.body) return Response.json(list && { [`${type}s`]: list });
-            sent.push(init.method);
+            sent.push({ url, method: init.method, ...JSON.parse(init.body) });
             return Response.json({ error: 'refused' }, { status: 500 });
         },
     });
@@ -192,6 +189,7 @@ test.each(['Stream', 'Recorder'])('an edit is only saved over the version it was
     for (list of [[{ id: 'b', enabled: false }, item], [{ id: 'b' }, { ...item, enabled: false }], [{ id: 'b' }], null]) {
         await app[`submit${kind}Form`]();
     }
-    expect([sent, app.saving, app.view, app[`${type}Form`].enabled]).toEqual([['PUT'], false, `${type}-form`, false]);
+    expect(sent).toMatchObject([{ url: `/api/${type}s/a`, method: 'PUT', enabled: false }]);
+    expect([app.saving, app.view, app[`${type}Form`].enabled]).toEqual([false, `${type}-form`, false]);
     expect(toasts).toEqual(['refused', 'Press Cancel', 'Press Cancel'].map((text) => expect.stringContaining(text)));
 });
