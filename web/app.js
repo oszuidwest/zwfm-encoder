@@ -232,6 +232,7 @@ const settingsFromConfig = (config = {}) => ({
         enabled: config.silence_dump?.enabled ?? true,
         retentionDays: config.silence_dump?.retention_days ?? 7
     },
+    hasWebhook: !!config.webhook_has_url,
     silenceWebhook: '', // Never pre-fill; empty = keep saved unless clearWebhook is true.
     clearWebhook: false,
     webhookEvents: eventSubscriptions(config.webhook_events),
@@ -252,6 +253,7 @@ const settingsFromConfig = (config = {}) => ({
     graph: {
         tenantId: config.graph_tenant_id || '',
         clientId: config.graph_client_id || '',
+        hasSecret: !!config.graph_has_secret,
         clientSecret: '', // Never pre-fill; empty = keep saved unless clearSecret is true.
         clearSecret: false,
         fromAddress: config.graph_from_address || '',
@@ -261,11 +263,6 @@ const settingsFromConfig = (config = {}) => ({
     recordingApiKey: '', // Only populated after regenerate so hidden keys are not copyable.
     recordingMaxDurationMinutes: config.recording_max_duration_minutes ?? 240
 });
-// A value edited since the form opened wins; one left alone takes what is saved now.
-const mergeEdits = (form, opened, saved) => Object.fromEntries(Object.entries(saved).map(([key, value]) => {
-    if (typeof value === 'object') return [key, mergeEdits(form[key], opened[key], value)];
-    return [key, form[key] === opened[key] ? value : form[key]];
-}));
 const isWildcardHost = (host) => ['', '0.0.0.0', '::', '[::]'].includes(host || '');
 const recorderHasS3Secret = (form) => Boolean(
     form.s3_secret_access_key || (form.has_s3_secret && !form.clear_s3_secret)
@@ -414,7 +411,7 @@ document.addEventListener('alpine:init', () => {
         configApplied: 0, // The newest load whose answer was applied
 
         settingsForm: settingsFromConfig(),
-        settingsOpened: {},
+        settingsOpened: '',
         settingsDirty: false,
         saving: false,
 
@@ -859,7 +856,7 @@ document.addEventListener('alpine:init', () => {
             if (!loaded) return; // The form would show old values.
 
             this.settingsForm = settingsFromConfig(this.config);
-            this.settingsOpened = settingsFromConfig(this.config);
+            this.settingsOpened = JSON.stringify(this.settingsForm);
             this.view = 'settings';
         },
 
@@ -892,17 +889,7 @@ document.addEventListener('alpine:init', () => {
         async saveSettings() {
             this.saving = true;
 
-            // The save sends every field, so it needs the ones someone else saved meanwhile.
-            if (!await this.loadConfig()) { // It failed and said so.
-                this.saving = false;
-                return;
-            }
-            const form = mergeEdits(this.settingsForm, this.settingsOpened, settingsFromConfig(this.config));
-            if (form.graph.clientSecret) { // A new secret only works with the application it was typed for.
-                const { tenantId, clientId } = this.settingsForm.graph;
-                Object.assign(form.graph, { tenantId, clientId });
-            }
-
+            const form = this.settingsForm;
             const payload = {
                 audio_input: form.audioInput,
                 silence_threshold: form.silenceThreshold,
@@ -935,12 +922,17 @@ document.addEventListener('alpine:init', () => {
             };
 
             try {
+                if (!await this.loadConfig()) return; // It failed and said so.
+                // The save sends every field, so it would undo what someone else saved meanwhile.
+                if (JSON.stringify(settingsFromConfig(this.config)) !== this.settingsOpened) {
+                    throw new Error('they changed since you opened them. Press Cancel, open Settings again and repeat your changes.');
+                }
                 await requestJSON(API.SETTINGS, { method: 'POST', body: payload });
 
                 this.showDashboard();
                 this.showToast('Settings saved', 'success');
             } catch (err) {
-                this.showRequestError(err, 'Failed to save settings', this.settingsForm);
+                this.showRequestError(err, 'Failed to save settings', form);
             } finally {
                 this.saving = false;
             }

@@ -132,9 +132,10 @@ test.each(['Stream', 'Recorder'])('a finished deletion closes only the form of t
     expect(app.view).toBe('dashboard');
 });
 
-test('saving settings keeps what someone else saved since they were opened', async () => {
-    const config = { audio_input: 'a', zabbix_host: 'old', zabbix_port: 10051, graph_tenant_id: 'old', graph_client_id: 'old' };
+test('settings are only saved over the settings they were opened with', async () => {
+    const config = { audio_input: 'a', zabbix_host: 'old' };
     const bodies = [];
+    const toasts = [];
     let answer = () => Response.json(config);
     const { app } = loadApp({
         console: { error() {} },
@@ -142,29 +143,27 @@ test('saving settings keeps what someone else saved since they were opened', asy
         fetch: async (_url, init) => {
             if (!init?.body) return answer();
             bodies.push(JSON.parse(init.body));
-            return Response.json({ error: 'failed' }, { status: 500 });
+            return Response.json({ error: 'refused' }, { status: 500 });
         },
     });
-    Object.assign(app, { showToast() {}, showBanner() {} });
+    Object.assign(app, { showToast(text) { toasts.push(text); }, showBanner() {} });
     await app.navigate('settings');
     app.settingsForm.audioInput = 'b';
-    app.settingsForm.zabbix.port = 10052;
-    // A failed save can be tried again. A typed secret goes with the application it was typed for.
-    for (const [saved, typed, tenant, client] of [
-        ['new', {}, 'new', 'new'],
-        ['newer', { clientSecret: 'typed' }, 'old', 'old'],
-        ['newest', { clientId: 'mine' }, 'old', 'mine'],
+    for (const _ of [1, 2]) { // A failed save can be tried again.
+        await app.saveSettings();
+        expect(bodies.pop()).toMatchObject({ audio_input: 'b', zabbix_host: 'old' });
+        expect(toasts.pop()).toContain('refused');
+    }
+    for (answer of [
+        () => Response.json({}, { status: 500 }),
+        () => new Response('{"audio_in'),
+        () => Response.json({ ...config, zabbix_host: 'new' }),
+        () => Response.json({ ...config, webhook_has_url: true }),
+        () => Response.json({ ...config, graph_has_secret: true }),
     ]) {
-        config.zabbix_host = config.graph_tenant_id = config.graph_client_id = saved;
-        Object.assign(app.settingsForm.graph, typed);
         await app.saveSettings();
-        expect(bodies.pop()).toMatchObject({
-            audio_input: 'b', zabbix_host: saved, zabbix_port: 10052,
-            graph_tenant_id: tenant, graph_client_id: client, graph_client_secret: app.settingsForm.graph.clientSecret,
-        });
+        await app.saveSettings(); // A second try does not get past a refusal.
+        expect([bodies.length, app.saving, app.view, app.settingsForm.audioInput]).toEqual([0, false, 'settings', 'b']);
     }
-    for (answer of [() => Response.json({}, { status: 500 }), () => new Response('{"audio_in')]) {
-        await app.saveSettings();
-        expect([bodies.length, app.saving, app.view]).toEqual([0, false, 'settings']);
-    }
+    expect(toasts).toEqual(Array(6).fill(expect.stringContaining('Press Cancel')));
 });
