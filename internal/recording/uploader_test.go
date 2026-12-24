@@ -1011,6 +1011,9 @@ func TestUploadRefusesFileThatChangesMeanwhile(t *testing.T) {
 		store.beforeWrite = func(string) { write(bytes.Repeat([]byte{2}, tc.size)) }
 		testUploader(r).process(t.Context(), &tk)
 		assertTicketState(t, r.outbox, tk.Path, ticketReady)
+		if !strings.Contains(tk.LastError, errNotRecorded.Error()) {
+			t.Errorf("last error = %q, want the file refused", tk.LastError)
+		}
 		if len(store.objects) != 0 || len(store.multipart) != 0 {
 			t.Errorf("%d objects and %d multipart uploads left", len(store.objects), len(store.multipart))
 		}
