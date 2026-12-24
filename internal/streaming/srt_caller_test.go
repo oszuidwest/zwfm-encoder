@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	srt "github.com/datarhei/gosrt"
@@ -266,8 +267,8 @@ func TestSRTCallerEnds(t *testing.T) {
 			name: "send fails",
 			conn: func() *fakeConn { conn := newFakeConn(); conn.writeErr = errors.New("queue full"); return conn },
 			end: func(conn *fakeConn, enc *fakeEncoder, _ *srtCaller) {
-				_ = conn.Close()                  // gosrt closes the connection before it returns a socket error
-				time.Sleep(20 * time.Millisecond) // let the read loop see that first
+				_ = conn.Close() // gosrt closes the connection before it returns a socket error
+				synctest.Wait()  // let the read loop see that first
 				_, _ = enc.out.Write(make([]byte, 2000))
 			},
 			wantErr: "send to 127.0.0.1:9000: queue full", wantKill: true,
@@ -303,40 +304,38 @@ func TestSRTCallerEnds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			conn := newFakeConn()
-			if tc.conn != nil {
-				conn = tc.conn()
-			}
-			dial := connectedDial(conn)
-			if tc.dial != nil {
-				dial = tc.dial(conn)
-			}
-			c, enc := startFakeCaller(t, types.CodecMP3, dial)
-			if tc.end != nil {
-				if tc.dial == nil {
-					waitDone(t, conn.reading, "the connection")
+			synctest.Test(t, func(t *testing.T) {
+				conn := newFakeConn()
+				if tc.conn != nil {
+					conn = tc.conn()
 				}
-				tc.end(conn, enc, c)
-			}
-			done := make(chan struct{})
-			go func() { _ = c.Wait(); close(done) }()
-			waitDone(t, done, "the run to end")
+				dial := connectedDial(conn)
+				if tc.dial != nil {
+					dial = tc.dial(conn)
+				}
+				c, enc := startFakeCaller(t, types.CodecMP3, dial)
+				if tc.end != nil {
+					if tc.dial == nil {
+						waitDone(t, conn.reading, "the connection")
+					}
+					tc.end(conn, enc, c)
+				}
+				synctest.Wait()
 
-			err := c.Wait()
-			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
-				t.Fatalf("Wait() = %v, want %q", err, tc.wantErr)
-			}
-			if cause := context.Cause(c.Context()); !errors.Is(cause, tc.wantCause) {
-				t.Fatalf("context cause = %v, want %v: a failure must not read as a Stop", cause, tc.wantCause)
-			}
-			if tc.wantKill {
-				waitUntil(t, "the encoder killed", enc.killed.Load) // the hangup path kills after it fails the run
-			} else if enc.killed.Load() {
-				t.Fatal("encoder killed, want it left running")
-			}
-			if tc.dial == nil {
-				waitDone(t, conn.closed, "the connection to close")
-			}
+				err := c.Wait()
+				if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+					t.Fatalf("Wait() = %v, want %q", err, tc.wantErr)
+				}
+				if cause := context.Cause(c.Context()); !errors.Is(cause, tc.wantCause) {
+					t.Fatalf("context cause = %v, want %v: a failure must not read as a Stop", cause, tc.wantCause)
+				}
+				if got := enc.killed.Load(); got != tc.wantKill {
+					t.Fatalf("encoder killed = %t, want %t", got, tc.wantKill)
+				}
+				if tc.dial == nil {
+					waitDone(t, conn.closed, "the connection to close")
+				}
+			})
 		})
 	}
 }

@@ -145,7 +145,7 @@ confirmed remote output.
 
 - **Severity:** `warning`
 - **UI Label:** Retry
-- **Triggered:** When a failed caller stream is about to reconnect, or when a local SRT listener encoder is about to restart after backoff. There is no retry limit: the wait doubles up to 60 seconds, plus up to 50% jitter, and retrying continues until the stream is stopped, disabled or removed.
+- **Triggered:** When a caller stream will reconnect or a local SRT listener encoder will restart, before the backoff wait starts. There is no retry limit: the wait doubles up to 60 seconds, plus up to 50% jitter, and retrying continues until the stream is stopped, disabled or removed.
 
 ```json
 {
@@ -155,7 +155,6 @@ confirmed remote output.
   "details": {
     "stream_name": "Main Stream",
     "mode": "caller",
-    "error": "connection to srt.example.com:9000 closed: srt: peer idle timeout",
     "retry": 1
   }
 }

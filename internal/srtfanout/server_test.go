@@ -209,7 +209,7 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 			if got := server.ClientCount(); got != 0 {
 				t.Fatalf("ClientCount() = %d, want 0", got)
 			}
-			if warned := logs.Len() != 0; warned == stopping {
+			if warned := bytes.Contains(logs.Bytes(), []byte(srt.ErrPeerShutdown.Error())); warned == stopping {
 				t.Errorf("stopping = %t: logs = %q", stopping, logs.String())
 			}
 		})
@@ -442,4 +442,4 @@ func (c *fakeConn) Close() error {
 func (c *fakeConn) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.ParseIP("192.0.2.10"), Port: 1234}
 }
-func (c *fakeConn) CloseReason() error { return nil }
+func (c *fakeConn) CloseReason() error { return srt.ErrPeerShutdown }
