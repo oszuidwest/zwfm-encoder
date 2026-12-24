@@ -96,8 +96,8 @@ func (c *srtCaller) connect(endpoint string, dial dialFunc, sinks chan<- io.Writ
 		return
 	}
 	defer func() { _ = conn.Close() }()
-	close(c.connected)
 	sinks <- conn
+	close(c.connected)
 	// Read only detects the end of the connection; anything the peer sends is ignored.
 	go func() {
 		_, err := io.Copy(io.Discard, conn)

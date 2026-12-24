@@ -145,7 +145,7 @@ confirmed remote output.
 
 - **Severity:** `warning`
 - **UI Label:** Retry
-- **Triggered:** When a caller stream will reconnect or a local SRT listener encoder will restart, before the backoff wait starts. There is no retry limit: the wait doubles up to 60 seconds, plus up to 50% jitter, and retrying continues until the stream is stopped, disabled or removed.
+- **Triggered:** When the reconnect of a caller, the rebind of a local SRT listener or the restart of its encoder is scheduled, before the backoff wait. There is no retry limit: the wait doubles up to 60 seconds, plus up to 50% jitter, and retrying continues until the stream is stopped, disabled or removed.
 
 ```json
 {
@@ -859,7 +859,7 @@ severity `info`, without a duration chip or an audio dump.
 | `stream_started` | stream | info | lifecycle | Started | Stream begins connecting or listener fan-out starts |
 | `stream_stable` | stream | success | recovery | Connected | Caller stream connected, run at least 10s old |
 | `stream_error` | stream | error | problem | Error | Stream encounters error |
-| `stream_retry` | stream | warning | problem | Retry | Caller stream or listener encoder retrying after failure |
+| `stream_retry` | stream | warning | problem | Retry | Caller, listener or listener encoder retry scheduled |
 | `stream_stopped` | stream | info | lifecycle | Stopped | Stream stopped, updated, or deleted |
 | `silence_start` | audio | warning | problem | Silence | Audio below threshold |
 | `silence_end` | audio | success | recovery | Recovered | Audio returns above threshold; `info`, `lifecycle`, `Stopped` when capture stopped |

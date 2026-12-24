@@ -72,10 +72,10 @@ func (e *fakeEncoder) EscalateUntil(done <-chan struct{}, signalTimeout, killTim
 	proc.Escalate(done, signalTimeout, killTimeout, func() { onSignal(); e.CloseStdin() }, func() { onKill(); _ = e.Kill() })
 }
 
-// write ends with an empty write, which returns only once the caller has handled the chunks.
-func (e *fakeEncoder) write(t *testing.T, chunks ...[]byte) {
+// write ends with an empty write, which returns only once the caller has handled the data.
+func (e *fakeEncoder) write(t *testing.T, data []byte) {
 	t.Helper()
-	for _, chunk := range append(chunks, nil) {
+	for _, chunk := range [][]byte{data, nil} {
 		if _, err := e.out.Write(chunk); err != nil {
 			t.Fatalf("encoder output write: %v", err)
 		}
@@ -88,7 +88,6 @@ type fakeConn struct {
 	writeErr   error
 	hangup     chan struct{}
 	closed     chan struct{}
-	reading    chan struct{}
 	once       sync.Once
 
 	mu   sync.Mutex
@@ -96,22 +95,7 @@ type fakeConn struct {
 }
 
 func newFakeConn() *fakeConn {
-	return &fakeConn{hangup: make(chan struct{}), closed: make(chan struct{}), reading: make(chan struct{})}
-}
-
-// readingConn closes reading at the run's first Read, which follows the hand-over of the connection.
-type readingConn struct {
-	srt.Conn
-	reading chan struct{}
-}
-
-func (c readingConn) Read(p []byte) (int, error) {
-	select {
-	case <-c.reading:
-	default:
-		close(c.reading) // only one goroutine reads
-	}
-	return c.Conn.Read(p)
+	return &fakeConn{hangup: make(chan struct{}), closed: make(chan struct{})}
 }
 
 func (c *fakeConn) Write(p []byte) (int, error) {
@@ -157,7 +141,7 @@ func gatedDial(conn *fakeConn, release <-chan struct{}) dialFunc {
 	return func(ctx context.Context) (srt.Conn, error) {
 		select {
 		case <-release:
-			return readingConn{conn, conn.reading}, nil
+			return conn, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -165,7 +149,7 @@ func gatedDial(conn *fakeConn, release <-chan struct{}) dialFunc {
 }
 
 func connectedDial(conn *fakeConn) dialFunc {
-	return func(context.Context) (srt.Conn, error) { return readingConn{conn, conn.reading}, nil }
+	return func(context.Context) (srt.Conn, error) { return conn, nil }
 }
 
 func startFakeCaller(t *testing.T, codec types.Codec, dial dialFunc) (*srtCaller, *fakeEncoder) {
@@ -181,15 +165,6 @@ func startFakeCaller(t *testing.T, codec types.Codec, dial dialFunc) (*srtCaller
 	}
 	t.Cleanup(func() { c.Cancel(errStoppedByUser); _ = c.Wait() })
 	return c, enc
-}
-
-func chunked(b []byte, size int) [][]byte {
-	var chunks [][]byte
-	for len(b) > 0 {
-		n := min(size, len(b))
-		chunks, b = append(chunks, b[:n]), b[n:]
-	}
-	return chunks
 }
 
 func TestSRTCallerFramesEncoderOutput(t *testing.T) {
@@ -215,8 +190,8 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 			c, enc := startFakeCaller(t, tc.codec, gatedDial(conn, release))
 			enc.write(t, tc.out[:tc.before])
 			close(release)
-			waitDone(t, conn.reading, "the connection")
-			enc.write(t, chunked(tc.out[tc.before:], 5*pcmts.PacketSize)...)
+			waitDone(t, c.connected, "the connection")
+			enc.write(t, tc.out[tc.before:])
 			enc.CloseStdin()
 			if err := c.Wait(); err != nil {
 				t.Fatalf("Wait() after CloseStdin = %v, want a clean end", err)
@@ -244,7 +219,7 @@ func TestSRTCallerEnds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name      string
-		conn      func() *fakeConn
+		writeErr  error
 		dial      func(*fakeConn) dialFunc
 		end       func(*fakeConn, *fakeEncoder, *srtCaller)
 		wantErr   string
@@ -264,8 +239,8 @@ func TestSRTCallerEnds(t *testing.T) {
 			wantErr: "connection to 127.0.0.1:9000 closed: peer hung up", wantKill: true,
 		},
 		{
-			name: "send fails",
-			conn: func() *fakeConn { conn := newFakeConn(); conn.writeErr = errors.New("queue full"); return conn },
+			name:     "send fails",
+			writeErr: errors.New("queue full"),
 			end: func(conn *fakeConn, enc *fakeEncoder, _ *srtCaller) {
 				_ = conn.Close() // gosrt closes the connection before it returns a socket error
 				synctest.Wait()  // let the read loop see that first
@@ -306,9 +281,7 @@ func TestSRTCallerEnds(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				conn := newFakeConn()
-				if tc.conn != nil {
-					conn = tc.conn()
-				}
+				conn.writeErr = tc.writeErr
 				dial := connectedDial(conn)
 				if tc.dial != nil {
 					dial = tc.dial(conn)
@@ -316,7 +289,7 @@ func TestSRTCallerEnds(t *testing.T) {
 				c, enc := startFakeCaller(t, types.CodecMP3, dial)
 				if tc.end != nil {
 					if tc.dial == nil {
-						waitDone(t, conn.reading, "the connection")
+						waitDone(t, c.connected, "the connection")
 					}
 					tc.end(conn, enc, c)
 				}
@@ -356,7 +329,7 @@ func TestSRTCallerReleasesConnectionWhenOutputEnds(t *testing.T) {
 			}
 			c, enc := startFakeCaller(t, types.CodecMP3, dial)
 			if connected {
-				waitDone(t, conn.reading, "the connection")
+				waitDone(t, c.connected, "the connection")
 				released = conn.closed
 			}
 			enc.endOutput()
@@ -400,27 +373,22 @@ func TestSRTCallerLoopback(t *testing.T) {
 	stream := &types.Stream{Host: "127.0.0.1", Port: port, StreamID: "studio", Password: password, Codec: types.CodecPCM}
 	cfg := callerSRTConfig(stream)
 	cfg.Latency = 100 * time.Millisecond
-	reading := make(chan struct{})
-	dial := func(ctx context.Context) (srt.Conn, error) {
-		conn, err := dialSRT(stream, cfg)(ctx)
-		return readingConn{conn, reading}, err
-	}
-	c, err := startSRTCaller(context.Background(), stream, dial, func(ctx context.Context, _ *types.Stream) (proc.Process, error) {
+	c, err := startSRTCaller(context.Background(), stream, dialSRT(stream, cfg), func(ctx context.Context, _ *types.Stream) (proc.Process, error) {
 		return proc.AsProcess(pcmts.StartEncoder(ctx, nil, types.CodecPCM, 0))
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { c.Cancel(errStoppedByUser); _ = c.Wait() }()
-	waitDone(t, reading, "the caller to connect")
+	waitDone(t, c.connected, "the caller to connect")
 	if id := <-gotStreamID; id != "studio" {
 		t.Fatalf("stream id = %q, want studio", id)
 	}
 
 	pcm := testPCM(50 * pcmts.BlockFrames)
 	// At the capture rate: a burst can overflow the receiver's UDP buffer.
-	for rest := pcm; len(rest) > 0; rest = rest[min(len(rest), 1000):] {
-		if _, err := c.WriteStdin(rest[:min(len(rest), 1000)]); err != nil {
+	for chunk := range slices.Chunk(pcm, 1000) {
+		if _, err := c.WriteStdin(chunk); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(pcmts.BlockDuration * 1000 / pcmts.BlockBytes)
