@@ -2,6 +2,7 @@ package streaming
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -85,6 +86,7 @@ func (e *fakeEncoder) write(t *testing.T, data []byte) {
 type fakeConn struct {
 	srt.Conn
 	closeDelay time.Duration
+	readErr    error // returned instead of EOF
 	writeErr   error
 	hangup     chan struct{}
 	closed     chan struct{}
@@ -109,7 +111,7 @@ func (c *fakeConn) Read([]byte) (int, error) {
 	case <-c.hangup:
 	case <-c.closed:
 	}
-	return 0, io.EOF
+	return 0, cmp.Or(c.readErr, io.EOF)
 }
 
 func (c *fakeConn) CloseReason() error {
@@ -227,6 +229,14 @@ func TestSRTCallerEnds(t *testing.T) {
 			name:    "peer hangs up",
 			end:     func(conn *fakeConn, _ *fakeEncoder, _ *srtCaller) { close(conn.hangup) },
 			wantErr: "connection to 127.0.0.1:9000 closed: peer hung up", wantKill: true,
+		},
+		{
+			name: "read fails",
+			end: func(conn *fakeConn, _ *fakeEncoder, _ *srtCaller) {
+				conn.readErr = errors.New("connection refused")
+				close(conn.hangup)
+			},
+			wantErr: "connection to 127.0.0.1:9000 closed: connection refused", wantKill: true,
 		},
 		{
 			name:     "send fails",
