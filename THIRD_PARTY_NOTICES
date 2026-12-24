@@ -1,7 +1,7 @@
 Third-party notices
 
-The encoder binary includes the software below. Its license terms require
-these notices in binary distributions.
+The encoder binary, or its Windows ZIP, includes the software below. Its
+license terms require these notices in binary distributions.
 
 ================================================================================
 gopus (github.com/thesyncim/gopus), v0.2.11
@@ -85,3 +85,11 @@ https://datatracker.ietf.org/ipr/1914/
 
 Broadcom Corporation:
 https://datatracker.ietf.org/ipr/1526/
+
+================================================================================
+LAME 3.100 (https://lame.sourceforge.io/), in the Windows ZIP only
+================================================================================
+
+LAME is included as a replaceable DLL from MSYS2. See COPYING-LAME.txt for the
+GNU LGPL and the mingw-w64-lame package for the source, patches and build
+recipe.
