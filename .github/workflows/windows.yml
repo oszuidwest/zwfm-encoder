@@ -61,8 +61,7 @@ jobs:
         env:
           REQUIRE_LAME: '1'
         run: |
-          Expand-Archive encoder-test-windows-${{ matrix.arch }}.zip -DestinationPath bundle
-          $encoder = Start-Process ./bundle/encoder.exe -ArgumentList '-version' -Wait -PassThru
+          Expand-Archive encoder-test-windows-${{ matrix.arch }}.zip -DestinationPath .
+          $encoder = Start-Process ./encoder.exe -ArgumentList '-version' -Wait -PassThru
           if ($encoder.ExitCode -ne 0) { throw 'Encoder failed to start' }
-          Move-Item lame-${{ matrix.arch }}.test.exe bundle
-          & ./bundle/lame-${{ matrix.arch }}.test.exe
+          & ./lame-${{ matrix.arch }}.test.exe
