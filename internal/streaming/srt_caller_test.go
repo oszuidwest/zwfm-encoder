@@ -161,8 +161,9 @@ func startFakeCaller(t *testing.T, codec types.Codec, dial dialFunc) (*srtCaller
 
 func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 	t.Parallel()
-	// The second PAT follows one 16-packet block and nine 14-packet blocks. The caller
-	// connects two full reads before its end, so it is the last packet of a read.
+	// The second PAT follows one 16-packet block and nine 14-packet blocks. The writes
+	// of five packets after connecting make it the last packet of a read, and 19 packets
+	// before it include the start of an audio block.
 	ts := pcmts.NewMuxer().AppendBlock(nil, testPCM(50*pcmts.BlockFrames))
 	secondPAT := (16 + 9*14) * pcmts.PacketSize
 	mp3 := testPCM(2000)
@@ -174,7 +175,8 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 		before int
 		want   []byte
 	}{
-		{"transport stream starts at a PAT", types.CodecOpus, ts, secondPAT + pcmts.PacketSize - 2*encoderStdoutBufferSize, ts[secondPAT:]},
+		{"transport stream starts at a PAT in the first read", types.CodecPCM, ts, secondPAT - 4*pcmts.PacketSize, ts[secondPAT:]},
+		{"transport stream starts at a PAT in a later read", types.CodecOpus, ts, secondPAT - 19*pcmts.PacketSize, ts[secondPAT:]},
 		{"mp3 is sent from the connection on", types.CodecMP3, mp3, 1234, mp3[1234:]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -184,7 +186,9 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 			enc.write(t, tc.out[:tc.before])
 			close(release)
 			waitDone(t, c.connected, "the connection")
-			enc.write(t, tc.out[tc.before:])
+			for chunk := range slices.Chunk(tc.out[tc.before:], 5*pcmts.PacketSize) {
+				enc.write(t, chunk)
+			}
 			enc.CloseStdin()
 			if err := c.Wait(); err != nil {
 				t.Fatalf("Wait() after CloseStdin = %v, want a clean end", err)
