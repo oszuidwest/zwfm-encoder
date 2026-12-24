@@ -64,19 +64,18 @@ confirmed remote output.
 
 ```json
 {
-  "stream_name": "Main Stream",
+  "stream_name": "srt.example.com:9000",
   "mode": "caller",
-  "error": "Connection refused",
   "retry": 3
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `stream_name` | string | Human-readable stream name |
+| `stream_name` | string | Address of the stream: the remote `host:port` for a caller, the local bind address for a listener |
 | `mode` | string | Stream mode at emit time; always present on stream events: `caller` or `listener` |
-| `error` | string | Error message (if applicable) |
-| `retry` | int | Current retry attempt number |
+| `error` | string | Failure reason, only on `stream_error` |
+| `retry` | int | Retry count, only on `stream_retry` and omitted when zero |
 
 ---
 
@@ -92,7 +91,7 @@ confirmed remote output.
   "type": "stream_started",
   "stream_id": "stream-4ce838a5",
   "details": {
-    "stream_name": "Main Stream",
+    "stream_name": "srt.example.com:9000",
     "mode": "caller"
   }
 }
@@ -108,11 +107,11 @@ confirmed remote output.
 
 ```json
 {
-  "ts": "2024-01-15T14:30:30.000Z",
+  "ts": "2024-01-15T14:30:10.000Z",
   "type": "stream_stable",
   "stream_id": "stream-4ce838a5",
   "details": {
-    "stream_name": "Main Stream",
+    "stream_name": "srt.example.com:9000",
     "mode": "caller"
   }
 }
@@ -124,15 +123,15 @@ confirmed remote output.
 
 - **Severity:** `error`
 - **UI Label:** Error
-- **Triggered:** When a push stream ends with an error: its encoder fails, or its SRT connection fails or closes. For local SRT listeners, subscriber disconnects are not stream errors; listener encoder exits are errors and retry through the normal backoff path while the fan-out listener remains bound.
+- **Triggered:** When a caller's encoder fails or its SRT connection fails or closes, or when a local SRT listener cannot bind, stops with an error or loses its encoder. While a listener's encoder is being retried, the listener stays bound. Subscriber disconnects are not stream errors.
 
 ```json
 {
-  "ts": "2024-01-15T14:31:00.000Z",
+  "ts": "2024-01-15T14:30:20.000Z",
   "type": "stream_error",
   "stream_id": "stream-4ce838a5",
   "details": {
-    "stream_name": "Main Stream",
+    "stream_name": "srt.example.com:9000",
     "mode": "caller",
     "error": "connection to srt.example.com:9000 closed: srt: peer idle timeout"
   }
@@ -149,11 +148,11 @@ confirmed remote output.
 
 ```json
 {
-  "ts": "2024-01-15T14:31:06.000Z",
+  "ts": "2024-01-15T14:30:20.001Z",
   "type": "stream_retry",
   "stream_id": "stream-4ce838a5",
   "details": {
-    "stream_name": "Main Stream",
+    "stream_name": "srt.example.com:9000",
     "mode": "caller",
     "retry": 1
   }
@@ -174,7 +173,7 @@ confirmed remote output.
   "type": "stream_stopped",
   "stream_id": "stream-4ce838a5",
   "details": {
-    "stream_name": "Main Stream",
+    "stream_name": "srt.example.com:9000",
     "mode": "caller"
   }
 }

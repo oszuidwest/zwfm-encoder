@@ -209,7 +209,8 @@ func TestHandleSubscribeDecrementsAfterClientWriteFailure(t *testing.T) {
 			if got := server.ClientCount(); got != 0 {
 				t.Fatalf("ClientCount() = %d, want 0", got)
 			}
-			if warned := bytes.Contains(logs.Bytes(), []byte(srt.ErrPeerShutdown.Error())); warned == stopping {
+			warned, withReason := logs.Len() != 0, bytes.Contains(logs.Bytes(), []byte(srt.ErrPeerShutdown.Error()))
+			if warned == stopping || withReason == stopping {
 				t.Errorf("stopping = %t: logs = %q", stopping, logs.String())
 			}
 		})

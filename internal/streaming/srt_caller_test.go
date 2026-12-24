@@ -89,9 +89,7 @@ type fakeConn struct {
 	hangup     chan struct{}
 	closed     chan struct{}
 	once       sync.Once
-
-	mu   sync.Mutex
-	msgs [][]byte
+	msgs       [][]byte
 }
 
 func newFakeConn() *fakeConn {
@@ -102,8 +100,6 @@ func (c *fakeConn) Write(p []byte) (int, error) {
 	if c.writeErr != nil {
 		return 0, c.writeErr
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.msgs = append(c.msgs, bytes.Clone(p))
 	return len(p), nil
 }
@@ -129,12 +125,6 @@ func (c *fakeConn) Close() error {
 	time.Sleep(c.closeDelay)
 	c.once.Do(func() { close(c.closed) })
 	return nil
-}
-
-func (c *fakeConn) messages() [][]byte {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return slices.Clone(c.msgs)
 }
 
 func gatedDial(conn *fakeConn, release <-chan struct{}) dialFunc {
@@ -199,7 +189,7 @@ func TestSRTCallerFramesEncoderOutput(t *testing.T) {
 			waitDone(t, conn.closed, "the connection to close")
 
 			var got []byte
-			for i, msg := range conn.messages() {
+			for i, msg := range conn.msgs {
 				if len(msg) == 0 {
 					t.Fatalf("message %d is empty", i)
 				}
@@ -395,20 +385,20 @@ func TestSRTCallerLoopback(t *testing.T) {
 	}
 	// Closing before delivery would drop what the receiver still buffers.
 	want := pcmts.NewMuxer().AppendBlock(nil, pcm)
-	var got []byte
-	var gotLargest int
 	waitUntil(t, "the muxer output to arrive", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		got, gotLargest = bytes.Clone(received), largest
-		return len(got) >= len(want)
+		return len(received) >= len(want)
 	})
-	if !bytes.Equal(got, want) || gotLargest != srtfanout.PayloadSize {
-		t.Fatalf("received %d bytes in messages of up to %d; want the %d-byte muxer output in messages of up to %d",
-			len(got), gotLargest, len(want), srtfanout.PayloadSize)
-	}
 	c.CloseStdin()
 	if err := c.Wait(); err != nil {
 		t.Fatalf("Wait() after CloseStdin = %v, want a clean end", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !bytes.Equal(received, want) || largest != srtfanout.PayloadSize {
+		t.Fatalf("received %d bytes in messages of up to %d; want the %d-byte muxer output in messages of up to %d",
+			len(received), largest, len(want), srtfanout.PayloadSize)
 	}
 }
