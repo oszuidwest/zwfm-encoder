@@ -84,12 +84,12 @@ func cosine32(a *[32]float32) {
 		j := 28 - i + 2*(i%2)
 		d := a[j] - a[i]
 		a[i] += a[j]
-		if i == 6 || i == 7 {
+		switch i {
+		case 6:
 			a[j] = root2(d)
-			if i == 7 {
-				a[j] = float32(mul64(math.Sqrt2, float64(d)) - float64(a[i]))
-			}
-		} else {
+		case 7:
+			a[j] = float32(mul64(math.Sqrt2, float64(d)) - float64(a[i]))
+		default:
 			a[j] = mul(d, analysisWindow[(13-i+i%2)*18+17])
 		}
 	}

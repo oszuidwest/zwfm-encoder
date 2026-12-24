@@ -15,8 +15,7 @@ import (
 type Manager struct {
 	mu sync.RWMutex
 
-	capturer  Capturer
-	outputDir string
+	capturer Capturer
 
 	// Cleanup configuration
 	retentionDays int
@@ -28,11 +27,8 @@ type Manager struct {
 
 // NewManager creates a new audio incident dump manager.
 func NewManager(port int, enabled bool, retentionDays int, onDumpReady DumpCallback) *Manager {
-	outputDir := outputDirForPort(port)
-
 	return &Manager{
-		capturer:      Capturer{outputDir: outputDir, enabled: enabled, onDumpReady: onDumpReady},
-		outputDir:     outputDir,
+		capturer:      Capturer{outputDir: outputDirForPort(port), enabled: enabled, onDumpReady: onDumpReady},
 		retentionDays: retentionDays,
 	}
 }
@@ -148,13 +144,13 @@ func (m *Manager) startCleanupScheduler(stopCh <-chan struct{}) {
 func (m *Manager) runCleanup() {
 	m.mu.RLock()
 	retentionDays := m.retentionDays
-	dir := m.outputDir
 	m.mu.RUnlock()
 
 	// Skip if retention is 0 (keep forever)
 	if retentionDays == 0 {
 		return
 	}
+	dir := m.capturer.outputDir
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		// Directory might not exist yet, which is fine

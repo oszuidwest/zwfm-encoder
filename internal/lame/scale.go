@@ -12,7 +12,7 @@ type coding struct {
 	gain, scale, preflag, compress, scaleBits int
 	sub                                       [3]int
 	sf                                        [39]int
-	ix                                        [576]int
+	ix                                        [576]int32
 }
 
 // scalefactors returns their number and that of the first slen group.
@@ -24,7 +24,7 @@ func (k blockType) scalefactors() (n, split int) {
 }
 
 func (c *coding) preemphasis() bool {
-	if c.preflag != 0 {
+	if c.kind == short || c.preflag != 0 {
 		return false
 	}
 	for i := 11; i < 21; i++ {
@@ -45,9 +45,7 @@ func (c *coding) preemphasis() bool {
 // compression index on a tie. -1 means reuse, -2 means don't care.
 func (c *coding) scaleCost(reuse bool) bool {
 	n, split := c.kind.scalefactors()
-	if c.kind != short {
-		c.preemphasis()
-	}
+	c.preemphasis()
 	var top, count [2]int
 	for i, v := range c.sf[:n] {
 		if v == -1 {
@@ -77,7 +75,7 @@ func (q *trial) store(ch int, reuse bool) {
 	recalc := reuse
 	used := 0
 	for i := range q.n {
-		if !slices.ContainsFunc(q.ix[q.edge[i]:q.edge[i+1]], func(v int) bool { return v != 0 }) {
+		if !slices.ContainsFunc(q.ix[q.edge[i]:q.edge[i+1]], func(v int32) bool { return v != 0 }) {
 			q.sf[i] = -2
 			recalc = true
 		} else {
@@ -93,7 +91,7 @@ func (q *trial) store(ch int, reuse bool) {
 		q.scale = 1
 		recalc = true
 	}
-	if q.kind != short && q.preemphasis() {
+	if q.preemphasis() {
 		recalc = true
 	}
 	if reuse {

@@ -12,7 +12,7 @@ import (
 func TestTables(t *testing.T) {
 	h := sha256.New()
 	for _, preset := range presets {
-		s := testEncoder(t, preset.rate).state
+		s := testEncoder(t, preset.rate)
 		a, z := &s.model, &s.q
 		for _, r := range []resolution{a.long, a.short} {
 			for _, p := range r.parts {

@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/oszuidwest/zwfm-encoder/internal/lame/lametest"
+	"github.com/oszuidwest/zwfm-encoder/internal/lame"
 )
 
 func TestRealLAMEWritesReservedMP3Output(t *testing.T) {
@@ -17,7 +17,8 @@ func TestRealLAMEWritesReservedMP3Output(t *testing.T) {
 	if err != nil {
 		t.Fatalf("output was not reserved before audio: %v", err)
 	}
-	r.WriteAudio(bytes.Repeat([]byte{0, 1, 0, 2}, 48000))
+	pcm := bytes.Repeat([]byte{0, 1, 0, 2}, 48000)
+	r.WriteAudio(pcm)
 	r.Stop()
 	final, err := os.Stat(path)
 	if err != nil || final.Size() == 0 || !os.SameFile(info, final) {
@@ -27,7 +28,11 @@ func TestRealLAMEWritesReservedMP3Output(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if frames := len(lametest.MP3Frames(t, data)); frames*1152 < 48000 {
-		t.Fatalf("recording holds %d MP3 frames, want at least 1 s of audio", frames)
+	enc, err := lame.NewEncoder(cfg.Codec.DefaultBitrate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, err := enc.AppendPCM(nil, pcm, true); err != nil || !bytes.Equal(data, want) {
+		t.Fatalf("recording holds %d bytes, want the %d bytes of the whole MP3: %v", len(data), len(want), err)
 	}
 }

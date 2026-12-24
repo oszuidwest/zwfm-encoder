@@ -82,7 +82,7 @@ func (b *bitsOut) side(c *coding) {
 }
 
 // Huffmancode. The book lengths already include the signs.
-func (b *bitsOut) pairs(t int, x []int, spectrum []float32) {
+func (b *bitsOut) pairs(t int, x []int32, spectrum []float32) {
 	t = resolve(t)
 	if t == 0 {
 		return
@@ -98,7 +98,7 @@ func (b *bitsOut) pairs(t int, x []int, spectrum []float32) {
 	}
 	book := &books[t]
 	for i := 1; i < len(x) && i < len(spectrum); i += 2 {
-		a, d := x[i-1], x[i]
+		a, d := int(x[i-1]), int(x[i])
 		index := min(a, 15)*n + min(d, 15)
 		word, width := int(book.code[index]), int(book.length[index])
 		word, width = tail(word, width, a, extra, spectrum[i-1])
@@ -139,7 +139,7 @@ func (b *bitsOut) main(c *coding, x *[576]float32) {
 	for i := c.big; i < c.end; i += 4 {
 		index, signs := 0, 0
 		for j := i; j < i+4; j++ {
-			index = index*2 + c.ix[j]
+			index = index*2 + int(c.ix[j])
 			if c.ix[j] != 0 {
 				signs *= 2
 				if x[j] < 0 {
@@ -194,7 +194,7 @@ func (s *stream) emit(dst, data []byte) []byte {
 		if s.left == 0 {
 			dst = append(dst, s.headers[0][:]...)
 			s.pending--
-			copy(s.headers[:s.pending], s.headers[1:s.pending+1])
+			copy(s.headers[:], s.headers[1:])
 			s.left = s.payload
 		}
 		n := min(len(data), s.left)

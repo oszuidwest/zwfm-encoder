@@ -51,6 +51,7 @@ package lame
 import (
 	"math"
 	"math/bits"
+	"slices"
 )
 
 type quantizer struct {
@@ -97,14 +98,11 @@ func (z *quantizer) init(p *preset) {
 		// quantize_lines_xrpow rounds y to int(y + adj43[int(y)]). For y
 		// in [k, k+1) that is k or k+1 and never decreases with y, so one
 		// comparison with the smallest y that rounds up gives the same
-		// result without a second conversion.
+		// result without a second conversion. Search up from just below.
 		mid := float64(z.pow43[i-1]+z.pow43[i]) * .5
 		a := float32(float64(i) - math.Pow(mid, .75))
 		next := float32(i)
-		y := next - a
-		for float32(y+a) >= next {
-			y = math.Nextafter32(y, 0)
-		}
+		y := math.Nextafter32(next-a, 0)
 		for float32(y+a) < next {
 			y = math.Nextafter32(y, next)
 		}
@@ -256,7 +254,7 @@ func (q *trial) quantize(lo, hi int, inv float32) {
 		if y >= roundUp[v] {
 			v++
 		}
-		ix[j] = v
+		ix[j] = int32(v)
 	}
 }
 
@@ -350,7 +348,7 @@ func (q *trial) quantizeBands(end int, inv float32) {
 			q.quantize(start, lo, inv)
 		}
 		for j := lo; j < hi; j++ {
-			v := 0
+			v := int32(0)
 			if q.power[j] >= cut {
 				v = 1
 			}
@@ -437,10 +435,7 @@ func (q *trial) noise(bestSSD int) score {
 		}
 		q.distortion[i] = mul(q.invXmin[i], total)
 	}
-	var worst float32
-	for _, d := range q.distortion[:q.n] {
-		worst = max(worst, d)
-	}
+	worst := slices.Max(q.distortion[:q.n])
 	q.worst = worst
 	q.raised = 0
 	q.prevGain = q.gain

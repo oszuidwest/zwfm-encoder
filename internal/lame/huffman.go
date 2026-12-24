@@ -97,19 +97,19 @@ var escapes = func() *bookGroup {
 // Accumulate lengths for the predicted alphabet while finding the real
 // peak. A byte index stays in bounds even for an incorrect guess.
 // Only a matching alphabet can use the sum.
-func (g *bookGroup) sum(x []int) (int, uint64) {
+func (g *bookGroup) sum(x []int32) (int, uint64) {
 	var sum uint64
 	left, right := 0, 0
 	if g.first == 16 {
 		for i := 0; i < len(x)-1; i += 2 {
-			l, r := x[i], x[i+1]
+			l, r := int(x[i]), int(x[i+1])
 			left, right = max(left, l), max(right, r)
 			sum += g.length[escapeIndex(l, r)]
 		}
 	} else {
 		n := dimensions[g.first]
 		for i := 0; i < len(x)-1; i += 2 {
-			l, r := x[i], x[i+1]
+			l, r := int(x[i]), int(x[i+1])
 			left, right = max(left, l), max(right, r)
 			sum += g.length[byte(l*n+r)]
 		}
@@ -119,7 +119,7 @@ func (g *bookGroup) sum(x []int) (int, uint64) {
 
 // choose_table_x. Lengths include the sign bits. Book 14 stands
 // for book 16, resolved when writing side information.
-func choose(x []int, previous int) (table, cost int) {
+func choose(x []int32, previous int) (table, cost int) {
 	// Most trials retain the previous alphabet. Both escape families
 	// use the same lengths for all peaks above 15.
 	guess := escapes
@@ -197,7 +197,7 @@ type regionCosts struct {
 	prefix [23][7]uint64
 }
 
-func (c *regionCosts) fill(x []int, start int) int {
+func (c *regionCosts) fill(x []int32, start int) int {
 	i := start
 	for ; longBands[i] < len(x); i++ {
 		lo := longBands[i]
@@ -205,7 +205,7 @@ func (c *regionCosts) fill(x []int, start int) int {
 		var peak int
 		sums := c.prefix[i]
 		for j := lo; j < end; j += 2 {
-			l, r := x[j], x[j+1]
+			l, r := int(x[j]), int(x[j+1])
 			peak = max(peak, l, r)
 			p := &pairCosts[escapeIndex(l, r)]
 			for k := range sums {
@@ -250,7 +250,7 @@ var quadLengths = func() (length [16]uint32) {
 	return
 }()
 
-func (h *huffman) quads(x []int, limit int) {
+func (h *huffman) quads(x []int32, limit int) {
 	var sum uint32
 	i := h.end
 	for i >= 4 && i > limit {
@@ -272,14 +272,6 @@ func (h *huffman) quads(x []int, limit int) {
 	h.bits = h.quadBits
 }
 
-func (h *huffman) pairs(x []int, i int) {
-	if len(x) > 0 {
-		t, n := choose(x, h.tables[i])
-		h.tables[i] = t
-		h.bits += n
-	}
-}
-
 // A fixed gain can leave entire regions untouched. The table numbers
 // already live in huffman, so cache just the boundaries and bit counts.
 type pairCache struct {
@@ -298,7 +290,7 @@ func (h *huffman) edges() [4]int {
 }
 
 // noquant_count_bits. Unused table fields retain the previous trial.
-func (h *huffman) count(x []int, prev *pairCache, lo, hi int) {
+func (h *huffman) count(x []int32, prev *pairCache, lo, hi int) {
 	i := len(x)
 	for i > 1 && x[i-1]|x[i-2] == 0 {
 		i -= 2
@@ -329,7 +321,7 @@ func (h *huffman) count(x []int, prev *pairCache, lo, hi int) {
 
 // best_huffman_divide. Cache the cheapest first two regions for each
 // possible start of region 2. Try a second alignment of the count1 groups.
-func (h *huffman) optimize(x []int) {
+func (h *huffman) optimize(x []int32) {
 	type split struct{ bits, first, t0, t1 int }
 	var prefix [23]split
 	var costs regionCosts
@@ -391,8 +383,13 @@ func (h *huffman) optimize(x []int) {
 		return
 	}
 	edges := trial.edges()
-	trial.pairs(x[:edges[1]], 0)
-	trial.pairs(x[edges[1]:trial.big], 1)
+	for i := range 2 {
+		if lo, hi := edges[i], edges[i+1]; lo < hi {
+			t, n := choose(x[lo:hi], trial.tables[i])
+			trial.tables[i] = t
+			trial.bits += n
+		}
+	}
 	if trial.bits < h.bits {
 		*h = trial
 	}

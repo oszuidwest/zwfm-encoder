@@ -68,8 +68,10 @@ func TestGolden(t *testing.T) {
 		320: "a6fe19cb92b8d006baf8b3b2c0fd304faee8782ee8ee6469784edb7b49fb12b6",
 	} {
 		t.Run(fmt.Sprint(rate), func(t *testing.T) {
+			t.Parallel()
 			enc := testEncoder(t, rate)
-			out := appendPCM(t, enc, nil, pcm, true)
+			out := appendPCM(t, enc, nil, pcm[:48000], false)
+			out = appendPCM(t, enc, out, pcm[48000:], true)
 			if got := fmt.Sprintf("%x", sha256.Sum256(out)); got != want {
 				t.Fatalf("file digest %s, want %s", got, want)
 			}
@@ -103,13 +105,8 @@ func TestStreamBoundaries(t *testing.T) {
 			if want := 1 + 384*(1+(n+1151)/1152); len(out) != want || out[0] != 123 || out[3] != 0x94 {
 				t.Fatalf("prefix %x, length %d, want %d", out[:min(5, len(out))], len(out), want)
 			}
-			for range 2 {
-				if err := e.Close(); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err := e.AppendPCM(nil, nil, true); err == nil {
-				t.Fatal("closed encoder accepted data")
+			if _, err := e.AppendPCM(nil, make([]byte, 4), false); err == nil {
+				t.Fatal("flushed encoder accepted data")
 			}
 		})
 	}

@@ -127,7 +127,7 @@ func writeValues(t *testing.T, w io.Writer, values ...any) {
 // every frame. They are a stricter test than the MP3, which often stays the
 // same after a small difference in the model.
 func writeModel(t *testing.T, w io.Writer, rate int, pcm []byte) {
-	s := testEncoder(t, rate).state
+	s := testEncoder(t, rate)
 	frames := 1 + (len(pcm)/4+1151)/1152
 	padded := make([]byte, 4*((frames-1)*1152+len(s.pcm[0])))
 	copy(padded[4*s.buffered:], pcm[:len(pcm)/4*4])

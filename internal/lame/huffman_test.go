@@ -4,10 +4,10 @@ import "testing"
 
 func TestRegionCosts(t *testing.T) {
 	// Cover every alphabet, escapes, and regions ending inside a band.
-	var x [576]int
-	for i, limit := range [...]int{0, 1, 2, 3, 5, 7, 15, 16, 30, 8206} {
+	var x [576]int32
+	for i, limit := range [...]int32{0, 1, 2, 3, 5, 7, 15, 16, 30, 8206} {
 		for j := longBands[i]; j < longBands[i+1]; j += 2 {
-			x[j], x[j+1] = limit, j%(limit+1)
+			x[j], x[j+1] = limit, int32(j)%(limit+1)
 		}
 	}
 	for big := 2; big <= len(x); big += 2 {
@@ -31,11 +31,11 @@ func TestRegionCosts(t *testing.T) {
 
 func TestPairPrediction(t *testing.T) {
 	// Force changes in both directions across every alphabet boundary.
-	for _, peak := range []int{0, 1, 2, 3, 5, 7, 15, 16, 30, 8206} {
-		x := []int{0, peak, peak, peak / 2}
+	for _, peak := range []int32{0, 1, 2, 3, 5, 7, 15, 16, 30, 8206} {
+		x := []int32{0, peak, peak, peak / 2}
 		var costs regionCosts
 		end := costs.fill(x, 0)
-		want, bits := costs.choose(0, end, peak)
+		want, bits := costs.choose(0, end, int(peak))
 		for _, previous := range []int{0, 1, 3, 6, 9, 12, 14, 16, 31} {
 			table, n := choose(x, previous)
 			if table != want || n != bits {
@@ -49,11 +49,11 @@ func TestPairPrediction(t *testing.T) {
 // recounted. Empty regions must retain their most recent table numbers.
 func TestPairCache(t *testing.T) {
 	for _, kind := range []blockType{normal, start, short, stop} {
-		var x [576]int
+		var x [576]int32
 		cached, full := huffman{kind: kind}, huffman{kind: kind}
 		var prev pairCache
 		for _, j := range []int{0, 38, 100, 381, 1, 39, 381, 100, 38, 39, 0, 1, 575} {
-			x[j] ^= j + 2
+			x[j] ^= int32(j + 2)
 			cached.count(x[:], &prev, j, j+1)
 			full.count(x[:], &pairCache{}, 0, len(x))
 			if cached != full {

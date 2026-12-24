@@ -39,10 +39,6 @@ const Version = "4.1"
 
 // Encoder owns one stream. Serialize calls on a given encoder.
 type Encoder struct {
-	state *session
-}
-
-type session struct {
 	model    analyzer
 	q        quantizer
 	out      stream
@@ -61,27 +57,27 @@ func NewEncoder(kbit int) (*Encoder, error) {
 		index++
 	}
 	p := &presets[index]
-	s := &session{buffered: 528} // ENCDELAY - MDCTDELAY
-	s.model.init(p)
+	e := &Encoder{buffered: 528} // ENCDELAY - MDCTDELAY
+	e.model.init(p)
 	// optimum_bandwidth runs before FindNearestBitrate. The bandwidth
 	// lookup rounds midpoint ties up, the MPEG bitrate lookup rounds down.
 	if index+1 < len(presets) && 2*kbit == p.rate+presets[index+1].rate {
-		s.model.cutoff = presets[index+1].cutoff
+		e.model.cutoff = presets[index+1].cutoff
 	}
-	s.q.init(p)
-	s.out.index = index + 5
-	s.out.payload = 3*p.rate - 36
-	return &Encoder{state: s}, nil
+	e.q.init(p)
+	e.out.index = index + 5
+	e.out.payload = 3*p.rate - 36
+	return e, nil
 }
 
-func (s *session) frame(dst []byte) ([]byte, error) {
+func (e *Encoder) frame(dst []byte) ([]byte, error) {
 	var gr [2]granule
-	mode := s.model.frame(&s.pcm, &gr)
-	s.q.encode(&gr, mode, s.model.ath)
+	mode := e.model.frame(&e.pcm, &gr)
+	e.q.encode(&gr, mode, e.model.ath)
 	for ch := range 2 {
-		s.buffered = copy(s.pcm[ch][:], s.pcm[ch][1152:])
+		e.buffered = copy(e.pcm[ch][:], e.pcm[ch][1152:])
 	}
-	return s.out.write(dst, &s.q, &gr, mode)
+	return e.out.write(dst, &e.q, &gr, mode)
 }
 
 // loadPCM splits interleaved samples and applies the volume of the preset.
@@ -96,11 +92,7 @@ func loadPCM(pcm []byte, scale float32, left, right []float32) {
 // AppendPCM appends output to dst. Each input frame holds a left and
 // right sample. A trailing partial frame is dropped. Set end on the last call.
 func (e *Encoder) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
-	s := e.state
-	if s == nil {
-		return dst, errors.New("lame encoder closed")
-	}
-	if s.ended {
+	if e.ended {
 		if end && len(pcm) == 0 {
 			return dst, nil
 		}
@@ -108,15 +100,15 @@ func (e *Encoder) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
 	}
 	var err error
 	for len(pcm) >= 4 {
-		n := min(len(pcm)/4, len(s.pcm[0])-s.buffered)
-		scale := s.model.preset.scale
-		loadPCM(pcm, scale, s.pcm[0][s.buffered:][:n], s.pcm[1][s.buffered:][:n])
+		n := min(len(pcm)/4, len(e.pcm[0])-e.buffered)
+		scale := e.model.preset.scale
+		loadPCM(pcm, scale, e.pcm[0][e.buffered:][:n], e.pcm[1][e.buffered:][:n])
 		pcm = pcm[4*n:]
-		s.buffered += n
-		if s.buffered == len(s.pcm[0]) {
-			dst, err = s.frame(dst)
+		e.buffered += n
+		if e.buffered == len(e.pcm[0]) {
+			dst, err = e.frame(dst)
 			if err != nil {
-				s.ended = true
+				e.ended = true
 				return dst, err
 			}
 		}
@@ -124,20 +116,17 @@ func (e *Encoder) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
 	if !end {
 		return dst, nil
 	}
-	s.ended = true
+	e.ended = true
 	// lame_encode_flush. Include one delay frame plus any partial input.
-	frames := 1 + (s.buffered-528+1151)/1152
+	frames := 1 + (e.buffered-528+1151)/1152
 	for range frames {
 		for ch := range 2 {
-			clear(s.pcm[ch][s.buffered:])
+			clear(e.pcm[ch][e.buffered:])
 		}
-		dst, err = s.frame(dst)
+		dst, err = e.frame(dst)
 		if err != nil {
 			return dst, err
 		}
 	}
-	return s.out.flush(dst), nil
+	return e.out.flush(dst), nil
 }
-
-// Close discards buffered data. It is safe to call repeatedly.
-func (e *Encoder) Close() error { e.state = nil; return nil }
