@@ -188,8 +188,9 @@ test.each(['Stream', 'Recorder'])('an edit is only saved over the version it was
     // Another item changed, this one changed, it was deleted, and an answer that was cut off.
     for (list of [[{ id: 'b', enabled: false }, item], [{ id: 'b' }, { ...item, enabled: false }], [{ id: 'b' }], null]) {
         await app[`submit${kind}Form`]();
+        await app[`submit${kind}Form`](); // A second try does not get past a refusal.
     }
-    expect(sent).toMatchObject([{ url: `/api/${type}s/a`, method: 'PUT', enabled: false }]);
+    expect(sent).toMatchObject(Array(2).fill({ url: `/api/${type}s/a`, method: 'PUT', enabled: false }));
     expect([app.saving, app.view, app[`${type}Form`].enabled]).toEqual([false, `${type}-form`, false]);
-    expect(toasts).toEqual(['refused', 'Press Cancel', 'Press Cancel'].map((text) => expect.stringContaining(text)));
+    expect(toasts).toEqual([...Array(2).fill('refused'), ...Array(4).fill('Press Cancel')].map((text) => expect.stringContaining(text)));
 });
