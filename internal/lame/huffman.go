@@ -250,20 +250,20 @@ var quadLengths = func() (length [16]uint32) {
 	return
 }()
 
-func (h *huffman) quads(x []int32, limit int) {
+func (h *huffman) quads(x []int32) {
+	h.end = len(x)
 	var sum uint32
-	i := h.end
-	for i >= 4 && i > limit {
-		p := x[i-4 : i]
+	for len(x) >= 4 {
+		p := x[len(x)-4:]
 		if p[0]|p[1]|p[2]|p[3] > 1 {
 			break
 		}
 		j := p[0]<<3 | p[1]<<2 | p[2]<<1 | p[3]
 		sum += quadLengths[j&15]
-		i -= 4
+		x = x[:len(x)-4]
 	}
 	a, b := int(uint16(sum)), int(sum>>16)
-	h.big = i
+	h.big = len(x)
 	h.quadTable = 0
 	if b < a {
 		h.quadTable = 1
@@ -295,8 +295,7 @@ func (h *huffman) count(x []int32, prev *pairCache, lo, hi int) {
 	for i > 1 && x[i-1]|x[i-2] == 0 {
 		i -= 2
 	}
-	h.end = i
-	h.quads(x, 0)
+	h.quads(x[:i])
 	if h.big == 0 {
 		prev.edges = [4]int{}
 		return
@@ -374,8 +373,9 @@ func (h *huffman) optimize(x []int32) {
 		return
 	}
 	trial := *h
-	trial.end += 2
-	trial.quads(x, h.big)
+	// This moves one pair into count1. The pair before it, if any, holds a
+	// value above 1, or the first scan would not have stopped there.
+	trial.quads(x[:h.end+2])
 	if h.kind == normal {
 		// Moving a pair into count1 only changes the last band.
 		end = costs.fill(x[:trial.big], end-1)
