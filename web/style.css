@@ -2299,26 +2299,6 @@
         color: var(--danger);
     }
 
-    .event-load-more {
-        display: block;
-        width: 100%;
-        padding: var(--space-4);
-        border: none;
-        border-top: 1px solid var(--border-default);
-        border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-        background: var(--border-default);
-        color: var(--text-secondary);
-        cursor: pointer;
-        font-size: var(--text-sm);
-        font-weight: 500;
-        transition: background var(--transition-fast), color var(--transition-fast);
-    }
-
-    .event-load-more:hover {
-        color: var(--text-primary);
-        background: var(--border-strong);
-    }
-
     @media (max-width: 640px) {
         .event-row-main {
             display: grid;

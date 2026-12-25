@@ -15,11 +15,8 @@
         return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
     };
 
-    const nextEventWindowSize = (currentSize, pageSize) => Math.min(EVENT_MAX_READ_LIMIT, currentSize + pageSize);
-
     root.eventUIHelpers = {
         EVENT_MAX_READ_LIMIT,
         formatSmartDuration,
-        nextEventWindowSize,
     };
 })(globalThis);

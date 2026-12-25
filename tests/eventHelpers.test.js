@@ -10,11 +10,3 @@ test('duration helper formats compact display values', () => {
     expect(helpers.formatSmartDuration(12_400)).toBe('12s');
     expect(helpers.formatSmartDuration(90_000)).toBe('1m 30s');
 });
-
-test('event window helpers clamp at the API read limit', () => {
-    expect(helpers.EVENT_MAX_READ_LIMIT).toBe(500);
-    expect(helpers.nextEventWindowSize(50, 50)).toBe(100);
-    expect(helpers.nextEventWindowSize(450, 50)).toBe(500);
-    expect(helpers.nextEventWindowSize(499, 50)).toBe(500);
-    expect(helpers.nextEventWindowSize(500, 50)).toBe(500);
-});

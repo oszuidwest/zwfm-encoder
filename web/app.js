@@ -17,7 +17,6 @@ const TEST_FEEDBACK_MS = 2000;
 const TOAST_DURATION_SUCCESS = 3000;
 const TOAST_DURATION_ERROR = 5000;
 const BANNER_AUTO_HIDE_MS = 10000;
-const EVENT_PAGE_SIZE = 50;
 const MAX_TOASTS = 3;
 const CONNECT_CONFIRM_MS = readCSSDuration('--duration-attention', 400);
 
@@ -392,9 +391,7 @@ document.addEventListener('alpine:init', () => {
         eventsLoading: false,
         eventSeq: 0, // latest event-log change counter reported over WebSocket
         lastEventSeq: 0, // event counter reflected by the currently loaded list
-        eventsHasMore: false,
         eventsLimitReached: false,
-        eventsWindowSize: EVENT_PAGE_SIZE,
         eventOpenRows: {},
 
         get devices() { return this.config.devices || []; },
@@ -1535,15 +1532,14 @@ document.addEventListener('alpine:init', () => {
 
         /**
          * Loads events from the API (stream, audio, and recorder events).
-         * Always requests the full newest-first window (no server-side
-         * filtering) so the server can pair problem/recovery events across it;
-         * the status-section filter is applied in the template via
-         * visibleEventSections().
-         * @param {boolean} reset - If true, resets pagination and replaces events
+         * The server groups only the events it returns, so this asks for the
+         * largest window, unfiltered: an open problem seems to start later, or
+         * is missing, once its first event is older than that. The status
+         * filter is applied in visibleEventSections().
+         * @param {boolean} reset - If true, clears the list and closes opened rows first
          */
         async loadEvents(reset = true) {
             if (reset) {
-                this.eventsWindowSize = EVENT_PAGE_SIZE;
                 this.eventHistoryGroups = normalizeEventGroups();
                 this.eventOpenRows = {};
                 this.eventsLimitReached = false;
@@ -1555,37 +1551,16 @@ document.addEventListener('alpine:init', () => {
             this.eventsError = '';
             this.eventsLoading = true;
             try {
-                // The API groups over the returned window, so load-more expands
-                // the newest-first window instead of asking for a separate page.
-                const params = new URLSearchParams({
-                    limit: String(this.eventsWindowSize),
-                    offset: '0',
-                });
-                const data = await requestJSON(`/api/events?${params}`);
+                const data = await requestJSON(`/api/events?limit=${EVENT_HELPERS.EVENT_MAX_READ_LIMIT}&offset=0`);
                 this.eventHistoryGroups = normalizeEventGroups(data.groups);
-                this.eventsHasMore = Boolean(data.has_more) && this.eventsWindowSize < EVENT_HELPERS.EVENT_MAX_READ_LIMIT;
-                this.eventsLimitReached = Boolean(data.has_more) && this.eventsWindowSize >= EVENT_HELPERS.EVENT_MAX_READ_LIMIT;
+                this.eventsLimitReached = Boolean(data.has_more);
                 this.lastEventSeq = seqAtLoad;
-                return true;
             } catch (error) {
                 console.error('Failed to load events:', error);
                 this.eventsError = `Could not load events: ${error?.message || 'request failed'}`;
-                return false;
             } finally {
                 this.eventsLoading = false;
             }
-        },
-
-        async loadMoreEvents() {
-            const previousWindowSize = this.eventsWindowSize;
-            if (previousWindowSize >= EVENT_HELPERS.EVENT_MAX_READ_LIMIT) {
-                this.eventsHasMore = false;
-                this.eventsLimitReached = true;
-                return;
-            }
-            this.eventsWindowSize = EVENT_HELPERS.nextEventWindowSize(previousWindowSize, EVENT_PAGE_SIZE);
-            const loaded = await this.loadEvents(false);
-            if (!loaded) this.eventsWindowSize = previousWindowSize;
         },
 
         formatEventTime(ts) {
