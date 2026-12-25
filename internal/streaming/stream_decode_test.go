@@ -108,10 +108,13 @@ func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 	port := testnet.FreeUDPPort(t) // Keep this test serial.
 	stream := &types.Stream{ID: "mp3-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3}
 	m, events := startStreamWith(t, nil, stream)
+	block := testPCM(pcmts.BlockFrames)
+	for range 110 { // Past the first second, so the encoder idles when the client connects.
+		m.WriteAudioFanOut(block)
+	}
 	received, fed := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(fed)
-		block := testPCM(pcmts.BlockFrames)
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(pcmts.BlockDuration) {
 			select {
 			case <-received:

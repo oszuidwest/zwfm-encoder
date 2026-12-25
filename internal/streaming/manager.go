@@ -38,8 +38,6 @@ const encoderStdoutBufferSize = 3 * srtfanout.PayloadSize
 const (
 	idleTestBytes   = 100 * pcmts.BlockBytes // 1 s
 	idlePeriodBytes = 60 * idleTestBytes
-	// opusPacketBytes must match the PCM in one PES packet of pcmts.OpusMuxer.
-	opusPacketBytes = 10 * pcmts.BlockBytes
 )
 
 // Variables so lifecycle tests can shorten escalation without changing production defaults.
@@ -107,7 +105,7 @@ type encoderRun struct {
 
 	// Guarded by Stream.encoderMu.
 	heard int // captured bytes modulo idlePeriodBytes
-	fed   int // queued bytes modulo opusPacketBytes, including dropped chunks
+	fed   int // queued bytes modulo pcmts.OpusPESBytes, including dropped chunks
 }
 
 // closeAudioCh safely closes the audio channel exactly once.
@@ -660,7 +658,7 @@ func (m *Manager) StopAll() {
 // read-only.
 func (m *Manager) WriteAudioFanOut(data []byte) {
 	var shared []byte
-	m.WriteAudioFanOutShared(func() []byte {
+	m.WriteAudioFanOutShared(len(data), func() []byte {
 		if shared == nil {
 			shared = bytes.Clone(data)
 		}
@@ -668,11 +666,11 @@ func (m *Manager) WriteAudioFanOut(data []byte) {
 	})
 }
 
-// WriteAudioFanOutShared queues one immutable chunk for every running stream,
-// obtaining it from copyChunk only when a live destination exists. The caller
-// may share the same copyChunk across consumers (streams and recorders) so one
-// clone serves the whole fan-out pass.
-func (m *Manager) WriteAudioFanOutShared(copyChunk func() []byte) {
+// WriteAudioFanOutShared queues one immutable chunk of size bytes for every
+// running stream, obtaining it from copyChunk only when a stream takes audio.
+// The caller may share the same copyChunk across consumers (streams and
+// recorders) so one clone serves the whole fan-out pass.
+func (m *Manager) WriteAudioFanOutShared(size int, copyChunk func() []byte) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -680,15 +678,15 @@ func (m *Manager) WriteAudioFanOutShared(copyChunk func() []byte) {
 		if stream.state != types.ProcessRunning {
 			continue
 		}
-		stream.offerAudioLazy(id, copyChunk)
+		stream.offerAudioLazy(id, size, copyChunk)
 	}
 }
 
 // offerAudioLazy sends a fan-out chunk to the caller queue or active listener
 // encoder; without clients, the latter gets only the test seconds. It invokes
-// copyChunk only after confirming a live destination, so the fan-out path can
-// share one cloned slice and skip cloning when no stream can receive audio.
-func (s *Stream) offerAudioLazy(streamID string, copyChunk func() []byte) {
+// copyChunk only for a destination that takes audio, so the fan-out path can
+// share one cloned slice and skip cloning when no stream takes any.
+func (s *Stream) offerAudioLazy(streamID string, size int, copyChunk func() []byte) {
 	if s.mode == types.StreamModeListener {
 		s.encoderMu.Lock()
 		defer s.encoderMu.Unlock()
@@ -697,23 +695,24 @@ func (s *Stream) offerAudioLazy(streamID string, copyChunk func() []byte) {
 			return
 		}
 		idle := s.fanout != nil && s.fanout.ClientCount() == 0
-		if chunk := run.takeAudio(copyChunk(), idle); len(chunk) > 0 {
-			s.offerAudio(streamID, run.audioCh, chunk, "listener encoder audio buffer full, dropping chunk")
+		if n := run.takeAudio(size, idle); n > 0 {
+			s.offerAudio(streamID, run.audioCh, copyChunk()[:n], "listener encoder audio buffer full, dropping chunk")
 		}
 		return
 	}
 	s.offerAudio(streamID, s.audioCh, copyChunk(), "audio buffer full, dropping chunk")
 }
 
-func (r *encoderRun) takeAudio(chunk []byte, idle bool) []byte {
+// takeAudio returns how many of the next n captured bytes to encode.
+func (r *encoderRun) takeAudio(n int, idle bool) int {
 	inTest := r.heard < idleTestBytes
-	r.heard = (r.heard + len(chunk)) % idlePeriodBytes
+	r.heard = (r.heard + n) % idlePeriodBytes
 	if idle && !inTest {
 		// A partly filled Opus packet would give the next client old audio.
-		chunk = chunk[:min(len(chunk), (opusPacketBytes-r.fed)%opusPacketBytes)]
+		n = min(n, (pcmts.OpusPESBytes-r.fed)%pcmts.OpusPESBytes)
 	}
-	r.fed = (r.fed + len(chunk)) % opusPacketBytes
-	return chunk
+	r.fed = (r.fed + n) % pcmts.OpusPESBytes
+	return n
 }
 
 func (s *Stream) offerAudio(streamID string, ch chan []byte, buf []byte, logMessage string) {
