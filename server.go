@@ -482,15 +482,17 @@ type staticFile struct {
 // gzipped returns the content compressed with gzip. The first call compresses,
 // so that start-up does not wait for it.
 func (f *staticFile) gzipped() []byte {
-	f.gzipOnce.Do(func() {
-		var buf bytes.Buffer
-		// The level is valid and a bytes.Buffer accepts every write.
-		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-		_, _ = zw.Write(f.content)
-		_ = zw.Close()
-		f.gzipContent = buf.Bytes()
-	})
+	f.gzipOnce.Do(func() { f.gzipContent = compress(f.content, gzip.BestCompression) })
 	return f.gzipContent
+}
+
+func compress(data []byte, level int) []byte {
+	var buf bytes.Buffer
+	// Callers pass a valid level, and a bytes.Buffer accepts every write.
+	zw, _ := gzip.NewWriterLevel(&buf, level)
+	_, _ = zw.Write(data)
+	_ = zw.Close()
+	return buf.Bytes()
 }
 
 var staticFiles = map[string]*staticFile{
@@ -514,14 +516,28 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	// Serve index.html with dynamic placeholders.
 	if path == "/index.html" {
 		cfg := s.config.Snapshot()
-		w.Header().Set("Content-Type", "text/html")
-		if err := indexTmpl.Execute(w, indexData{
+		var page bytes.Buffer
+		// Keep text from the request out of this page: the compressed length
+		// could then reveal the CSRF token (BREACH).
+		if err := indexTmpl.Execute(&page, indexData{
 			CSRFToken:   s.sessions.CSRFToken(r),
 			Year:        time.Now().Year(),
 			StationName: cfg.StationName,
 			//nolint:gosec // CSS from validated hex colors
 			PrimaryCSS: template.CSS(generateBrandCSS(cfg.StationColorLight, cfg.StationColorDark)),
 		}); err != nil {
+			slog.Error("failed to render index.html", "error", err)
+			http.Error(w, "Failed to render the page", http.StatusInternalServerError)
+			return
+		}
+		body := page.Bytes()
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Vary", "Accept-Encoding")
+		if acceptsGzip(r.Header) {
+			w.Header().Set("Content-Encoding", "gzip")
+			body = compress(body, gzip.BestSpeed)
+		}
+		if _, err := w.Write(body); err != nil {
 			slog.Error("failed to write index.html", "error", err)
 		}
 		return
