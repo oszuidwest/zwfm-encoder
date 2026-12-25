@@ -164,6 +164,7 @@ func (u *uploader) process(ctx context.Context, t *ticket) {
 		u.save(t) // If this is lost, a restart verifies the object again.
 		slog.Info("upload completed", "id", t.RecorderID, "s3_key", t.Key)
 		u.logEvent(eventlog.UploadCompleted, t, "")
+		u.outbox.makeDue(t.Dest, u.clock())
 		u.cleanup(t)
 	case errors.Is(err, errRecordingLost):
 		t.State, t.LastError = ticketLost, err.Error()
