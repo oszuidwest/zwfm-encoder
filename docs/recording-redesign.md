@@ -174,7 +174,7 @@ scenario needs a seam the redesign introduces (section 6).
 | I7 | After `Manager.Stop` no recorder runs until the next `Start`. The saved configuration is what runs. | `ClosedLifecycle/*`, `ConfigApplies/*` |
 | I8 | A failure stays visible until a later success or an operator action clears it. | `ErrorStaysVisible/*` |
 | I9 | Nothing deletes an undelivered recording except the operator. | white-box: `TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles`, `TestOutboxKeepsTicketItCannotRead` (also after a restart) |
-| I10 | An undelivered recording is retried until delivered, and is alerted as overdue after a threshold. | `Overdue/*`; white-box: `TestRecoveredUploadKeepsAgeAndBackoff` (after a restart), `TestDeadDestinationLeavesTurnsForOthers` |
+| I10 | An undelivered recording is retried until delivered, and is alerted as overdue after a threshold. | `Overdue/*`; white-box: `TestRecoveredUploadKeepsAgeAndBackoff` (after a restart), `TestDeadDestinationLeavesTurnsForOthers`, `TestFailingRecordingDoesNotHoldUpReleasedOnes` |
 | I11 | An input change or source restart does not cut a recording (R1). | encoder tests `TestRestartsKeepRecordingsRunning`, `TestRestartsKeepActiveRecordingInOneFile` |
 | I12 | During an input outage the file keeps pace with wall-clock time (silence), and a segment with only silence is discarded (D1). | `KeepsPace/*` |
 
@@ -305,11 +305,11 @@ outbox.
 
   The scan builds an in-memory index that afterwards changes only together
   with a ticket write, or in memory alone when a write fails, so a backoff
-  still holds. A ticket the scan cannot read is left on disk, counted as
-  lost, and pauses retention and destination pruning until a restart reads
-  it. Pending, overdue, failed and lost counts all come from
-  that index (I6). The in-memory channel, `retryQueue`, `retryInFlight`, the
-  abandoned map and its rescans disappear.
+  still holds, or when a successful upload ends the wait of others. A ticket
+  the scan cannot read is left on disk, counted as lost, and pauses retention
+  and destination pruning until a restart reads it. Pending, overdue, failed
+  and lost counts all come from that index (I6). The in-memory channel,
+  `retryQueue`, `retryInFlight`, the abandoned map and its rescans disappear.
 - **Removed recorders.** Their tickets keep their destination and are still
   delivered. They are counted under the removed recorder until delivered or
   explicitly cleared by the operator (#502, R2).
@@ -374,7 +374,8 @@ failure classes have different guarantees.
   recordings go before retries, so a backlog for a dead destination does not
   take every turn. Each transfer already sends up to five multipart parts in
   parallel. Backoff goes from 1 minute up to a cap of 1 hour, with no
-  abandonment (R3).
+  abandonment (R3). A successful upload makes the other recordings that wait
+  for its destination due at once, after new recordings and earlier due retries.
 - **Overdue alerting.** A recording becomes overdue two hours after it was
   finalized and became ready (D2). A single "uploads overdue" alert covers the overdue set. It
   clears when no overdue recordings remain.
