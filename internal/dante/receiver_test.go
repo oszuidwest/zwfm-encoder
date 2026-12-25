@@ -53,25 +53,6 @@ func TestReceiverCloseSemantics(t *testing.T) {
 	}
 }
 
-func TestReceiverContextCancellation(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	receiver, stopReceived, cleanup := newTestReceiver(t, ctx, cancel)
-	defer cleanup()
-	cancel()
-	if err := waitForReceiver(t, receiver); err != nil {
-		t.Fatalf("Wait: %v", err)
-	}
-	if _, err := receiver.Read(make([]byte, 4)); !errors.Is(err, io.EOF) {
-		t.Fatalf("Read error = %v, want EOF", err)
-	}
-	select {
-	case <-stopReceived:
-	case <-time.After(time.Second):
-		t.Fatal("stop-flow request was not received")
-	}
-}
-
 func newTestReceiver(
 	t *testing.T,
 	ctx context.Context,

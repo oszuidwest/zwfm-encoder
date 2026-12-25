@@ -40,6 +40,7 @@ func TestWriteAudioNeverBlocksAndCountsDrops(t *testing.T) {
 }
 
 func TestWriteAudioConcurrentWithTeardownNoPanic(t *testing.T) {
+	t.Parallel()
 	for range 50 {
 		r := &GenericRecorder{id: "r1", audioCh: make(chan []byte, 4)}
 		r.recording.Store(true)

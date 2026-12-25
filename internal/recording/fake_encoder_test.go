@@ -28,7 +28,7 @@ const (
 	// fakeEncoderStreamEnv enables streaming so crash tests can recover an unfinished file.
 	fakeEncoderStreamEnv = "ZWFM_RECORDING_FAKE_ENCODER_STREAM"
 
-	fakeEncoderFinalize = 100 * time.Millisecond
+	fakeEncoderFinalize = 10 * time.Millisecond
 )
 
 var (

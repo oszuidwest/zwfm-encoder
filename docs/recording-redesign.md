@@ -171,7 +171,7 @@ scenario needs a seam the redesign introduces (section 6).
 | I4 | Each recording reaches each destination exactly once and never replaces an object it did not write. | `RoundTrip/*`, `ExactlyOnce/*`, `Durable/*` |
 | I5 | Stopping a recorder or the manager is bounded by local work (encoder finalization), never by the network. | `BoundedStop/*` |
 | I6 | Every undelivered recording is counted, including during an upload and after its recorder is removed. All counts derive from one source. | `HonestPending/*` |
-| I7 | After `Manager.Stop` no recorder runs until the next `Start`. The saved configuration is what runs. | `ClosedLifecycle/*`, `ConfigApplies/*` |
+| I7 | After `Manager.Stop` no recorder runs until the next `Start`. The saved configuration is what runs. | `ConfigApplies/*`; white-box: `TestStartRecorderRefusesStart` |
 | I8 | A failure stays visible until a later success or an operator action clears it. | `ErrorStaysVisible/*` |
 | I9 | Nothing deletes an undelivered recording except the operator. | white-box: `TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles`, `TestOutboxKeepsTicketItCannotRead` (also after a restart) |
 | I10 | An undelivered recording is retried until delivered, and is alerted as overdue after a threshold. | `Overdue/*`; white-box: `TestRecoveredUploadKeepsAgeAndBackoff` (after a restart) |

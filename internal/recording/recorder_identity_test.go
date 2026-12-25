@@ -11,6 +11,7 @@ import (
 )
 
 func TestLiveRenameKeepsStableNewObjectKeyAndAudio(t *testing.T) {
+	t.Parallel()
 	store, cfg := newIdentityStore(t)
 	cfg.Name, cfg.RecordingMode = "Before", types.RecordingOnDemand
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})

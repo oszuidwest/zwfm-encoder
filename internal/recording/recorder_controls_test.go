@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -89,51 +90,53 @@ func TestFilenamePreparationRevalidatesConfigAndRun(t *testing.T) {
 			name = "new run"
 		}
 		t.Run(name, func(t *testing.T) {
-			cfg := localOnDemandRecorder(t, "test")
-			r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
-			entered, blocked := make(chan struct{}), make(chan struct{})
-			release := sync.OnceFunc(func() { close(blocked) })
-			originalReserve := reserveRecordingFile
-			blockFirst := sync.OnceFunc(func() { close(entered); <-blocked })
-			reserveRecordingFile = func(path string) (*os.File, error) {
-				file, err := originalReserve(path)
-				if strings.HasPrefix(path, cfg.LocalPath+string(os.PathSeparator)) {
-					blockFirst()
+			synctest.Test(t, func(t *testing.T) {
+				cfg := localOnDemandRecorder(t, "test")
+				r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+				entered, blocked := make(chan struct{}), make(chan struct{})
+				release := sync.OnceFunc(func() { close(blocked) })
+				originalReserve := reserveRecordingFile
+				blockFirst := sync.OnceFunc(func() { close(entered); <-blocked })
+				reserveRecordingFile = func(path string) (*os.File, error) {
+					file, err := originalReserve(path)
+					if strings.HasPrefix(path, cfg.LocalPath+string(os.PathSeparator)) {
+						blockFirst()
+					}
+					return file, err
 				}
-				return file, err
-			}
-			if err := r.Start(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { release(); reserveRecordingFile = originalReserve })
-			select {
-			case <-entered:
-			case <-time.After(3 * time.Second):
-				t.Fatal("filename check did not block")
-			}
-			updated := *cfg
-			updated.Name, updated.LocalPath = "Updated", t.TempDir()
-			if err := r.UpdateConfig(&updated); err != nil {
-				t.Fatal(err)
-			}
-			if restart {
-				r.Stop()
 				if err := r.Start(); err != nil {
 					t.Fatal(err)
 				}
+				t.Cleanup(func() { release(); reserveRecordingFile = originalReserve })
+				select {
+				case <-entered:
+				case <-time.After(3 * time.Second):
+					t.Fatal("filename check did not block")
+				}
+				updated := *cfg
+				updated.Name, updated.LocalPath = "Updated", t.TempDir()
+				if err := r.UpdateConfig(&updated); err != nil {
+					t.Fatal(err)
+				}
+				if restart {
+					r.Stop()
+					if err := r.Start(); err != nil {
+						t.Fatal(err)
+					}
+					waitForRecorderState(t, r, types.ProcessRunning)
+				}
 				waitForRecorderState(t, r, types.ProcessRunning)
-			}
-			waitForRecorderState(t, r, types.ProcessRunning)
-			newSegment := r.currentSegment()
-			release()
-			waitForEmptyDir(t, cfg.LocalPath)
-			seg, state := r.currentSegment(), r.Status().State
-			if state != types.ProcessRunning || !strings.HasPrefix(seg.file, filepath.Join(updated.LocalPath, updated.FilePrefix+"-")) || seg.cfg.Name != updated.Name {
-				t.Fatalf("prepared output used stale state: state=%s, file=%s", state, seg.file)
-			}
-			if seg != newSegment {
-				t.Fatal("old preparation replaced the newer run's process")
-			}
+				newSegment := r.currentSegment()
+				release()
+				waitForEmptyDir(t, cfg.LocalPath)
+				seg, state := r.currentSegment(), r.Status().State
+				if state != types.ProcessRunning || !strings.HasPrefix(seg.file, filepath.Join(updated.LocalPath, updated.FilePrefix+"-")) || seg.cfg.Name != updated.Name {
+					t.Fatalf("prepared output used stale state: state=%s, file=%s", state, seg.file)
+				}
+				if seg != newSegment {
+					t.Fatal("old preparation replaced the newer run's process")
+				}
+			})
 		})
 	}
 }

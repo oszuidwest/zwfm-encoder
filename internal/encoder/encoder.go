@@ -693,7 +693,7 @@ func (e *Encoder) RestartStream(streamID string) {
 
 	go func() {
 		select {
-		case <-time.After(types.StreamRestartDelay):
+		case <-time.After(e.streamRestartDelay):
 		case <-stopChan:
 			return
 		}

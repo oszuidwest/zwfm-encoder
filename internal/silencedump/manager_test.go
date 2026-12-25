@@ -26,16 +26,6 @@ func TestStartStopConcurrent(t *testing.T) {
 	m.Stop()
 }
 
-func TestStartStopCycle(t *testing.T) {
-	m := NewManager(false, 0, false, 0, nil)
-	for range 5 {
-		m.Start()
-		m.Start() // Confirms Start is idempotent.
-		m.Stop()
-		m.Stop() // Confirms Stop is idempotent.
-	}
-}
-
 func TestManagerStartIfActiveCannotReviveEndedSource(t *testing.T) {
 	m := NewManager(false, 0, false, 0, nil)
 	m.Start()

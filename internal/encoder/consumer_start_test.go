@@ -292,14 +292,14 @@ func TestSavedStreamFollowsSettings(t *testing.T) {
 				assertExited(t, savedProcess)
 				if !tc.enabled {
 					// The delayed restart in run 2 must not start a disabled stream.
-					time.Sleep(types.StreamRestartDelay + 100*time.Millisecond)
+					time.Sleep(testStreamRestartDelay + 100*time.Millisecond)
 				}
 			} else {
 				e.RestartStream("s1")
 				assertExited(t, savedProcess)
 				if tc.outage && tc.enabled {
 					// The delayed restart must not start the stream while the input is down.
-					time.Sleep(types.StreamRestartDelay + 100*time.Millisecond)
+					time.Sleep(testStreamRestartDelay + 100*time.Millisecond)
 					if e.streamManager.Statuses()["s1"].State == types.ProcessRunning {
 						t.Fatal("stream has a running process during the outage")
 					}
@@ -395,7 +395,7 @@ func (r *encoderRuns) start(ctx context.Context, stream *types.Stream) (proc.Pro
 
 func (r *encoderRuns) latest(t *testing.T, kbit int) *proctest.Fake {
 	t.Helper()
-	deadline := time.Now().Add(types.StreamRestartDelay + 3*time.Second)
+	deadline := time.Now().Add(testStreamRestartDelay + 3*time.Second)
 	for {
 		r.mu.Lock()
 		run := r.runs[kbit]
@@ -411,6 +411,7 @@ func (r *encoderRuns) latest(t *testing.T, kbit int) *proctest.Fake {
 }
 
 func TestStreamThatFailsToStartIsRetried(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := &Encoder{
 			config:        config.New(""),

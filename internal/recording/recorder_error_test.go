@@ -18,6 +18,7 @@ import (
 )
 
 func TestReplacedRecordingIsNotUploadedOrRemoved(t *testing.T) {
+	t.Parallel()
 	for _, audio := range []bool{false, true} {
 		name := "empty"
 		if audio {

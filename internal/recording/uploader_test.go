@@ -1028,6 +1028,7 @@ func TestUploadRefusesFileThatChangesMeanwhile(t *testing.T) {
 }
 
 func TestUploaderStopIsTerminal(t *testing.T) {
+	t.Parallel()
 	for _, started := range []bool{false, true} {
 		u := &uploader{outbox: &outbox{}, now: time.Now}
 		if started {

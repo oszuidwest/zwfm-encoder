@@ -6,6 +6,7 @@ import (
 )
 
 func TestStartStopConcurrent(t *testing.T) {
+	t.Parallel()
 	m, err := NewManager(t.TempDir(), 60, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +31,7 @@ func TestStartStopConcurrent(t *testing.T) {
 }
 
 func TestStartStopCycle(t *testing.T) {
+	t.Parallel()
 	m, err := NewManager(t.TempDir(), 60, nil)
 	if err != nil {
 		t.Fatal(err)

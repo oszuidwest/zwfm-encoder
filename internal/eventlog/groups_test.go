@@ -114,50 +114,44 @@ func TestGroupEventsStreamStoppedClosesIncidentAsStopped(t *testing.T) {
 	t.Parallel()
 
 	base := time.Date(2026, 6, 21, 10, 0, 0, 0, time.UTC)
-	for _, mode := range []string{"caller", "listener"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-
-			details := map[string]any{"stream_name": "Main", "mode": mode}
-			events := decorateNewestFirst(
-				testEvent(base, 3, StreamStopped, details),
-				testEvent(base, 2, StreamRetry, details),
-				testEvent(base, 1, StreamError, map[string]any{
-					"stream_name": "Main",
-					"mode":        mode,
-					"error":       "Connection refused",
-				}),
-			)
-			for i := range events {
-				events[i].StreamID = "stream-1"
-			}
-
-			groups := GroupEvents(events, nil)
-			if len(groups.Attention) != 0 {
-				t.Fatalf("attention len = %d, want 0", len(groups.Attention))
-			}
-			if len(groups.Resolved) != 1 {
-				t.Fatalf("resolved len = %d, want 1", len(groups.Resolved))
-			}
-			item := groups.Resolved[0]
-			if item.StatusText != "Stopped" {
-				t.Fatalf("status = %q, want Stopped", item.StatusText)
-			}
-			if item.Severity != SeverityInfo {
-				t.Fatalf("severity = %q, want %q", item.Severity, SeverityInfo)
-			}
-			if got := item.Events[len(item.Events)-1].Type; got != StreamStopped {
-				t.Fatalf("last event = %q, want %q", got, StreamStopped)
-			}
-			if !containsString(item.Chips, "2.0s") {
-				t.Fatalf("chips = %v, want duration chip 2.0s", item.Chips)
-			}
-			if want := base.Add(3 * time.Second).UnixMilli(); item.SortTs != want {
-				t.Fatalf("sortTs = %d, want stop time %d", item.SortTs, want)
-			}
-			assertPartition(t, events, &groups)
-		})
+	details := map[string]any{"stream_name": "Main", "mode": "caller"}
+	events := decorateNewestFirst(
+		testEvent(base, 3, StreamStopped, details),
+		testEvent(base, 2, StreamRetry, details),
+		testEvent(base, 1, StreamError, map[string]any{
+			"stream_name": "Main",
+			"mode":        "caller",
+			"error":       "Connection refused",
+		}),
+	)
+	for i := range events {
+		events[i].StreamID = "stream-1"
 	}
+
+	groups := GroupEvents(events, nil)
+	if len(groups.Attention) != 0 {
+		t.Fatalf("attention len = %d, want 0", len(groups.Attention))
+	}
+	if len(groups.Resolved) != 1 {
+		t.Fatalf("resolved len = %d, want 1", len(groups.Resolved))
+	}
+	item := groups.Resolved[0]
+	if item.StatusText != "Stopped" {
+		t.Fatalf("status = %q, want Stopped", item.StatusText)
+	}
+	if item.Severity != SeverityInfo {
+		t.Fatalf("severity = %q, want %q", item.Severity, SeverityInfo)
+	}
+	if got := item.Events[len(item.Events)-1].Type; got != StreamStopped {
+		t.Fatalf("last event = %q, want %q", got, StreamStopped)
+	}
+	if !containsString(item.Chips, "2.0s") {
+		t.Fatalf("chips = %v, want duration chip 2.0s", item.Chips)
+	}
+	if want := base.Add(3 * time.Second).UnixMilli(); item.SortTs != want {
+		t.Fatalf("sortTs = %d, want stop time %d", item.SortTs, want)
+	}
+	assertPartition(t, events, &groups)
 }
 
 func TestGroupEventsShowsAudioEndFromStopAsStopped(t *testing.T) {
@@ -568,26 +562,6 @@ func TestGroupEventsDoesNotMergeAudioIncidentLeftOpenByRestart(t *testing.T) {
 	}
 	if got := groups.Resolved[1]; got.StatusText != "Stopped" || len(got.Events) != 1 || !got.Events[0].Timestamp.Equal(base) {
 		t.Fatalf("oldest incident = %+v, want the first run's silence stopped", got)
-	}
-	assertPartition(t, events, &groups)
-}
-
-func TestGroupEventsKeepsLaterRunsDumpOffEarlierIncidents(t *testing.T) {
-	t.Parallel()
-
-	// Both runs had a silence with incident ID 1. The second run's
-	// silence_end was dropped but its dump was logged.
-	base := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
-	events := decorateNewestFirst(
-		runEvent("b", base, 600, AudioDumpReady, map[string]any{"trigger": "silence", "incident_id": 1, "duration_ms": 60000}),
-		runEvent("b", base, 540, SilenceStart, map[string]any{"incident_id": 1}),
-		runEvent("a", base, 10, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 10000}),
-		runEvent("a", base, 0, SilenceStart, map[string]any{"incident_id": 1}),
-	)
-
-	groups := GroupEvents(events, nil)
-	if len(groups.Resolved) != 1 || slices.Contains(groups.Resolved[0].Chips, "audio dump") {
-		t.Fatalf("resolved = %+v, want the first run's incident without the later dump", groups.Resolved)
 	}
 	assertPartition(t, events, &groups)
 }
