@@ -370,9 +370,9 @@ failure classes have different guarantees.
 
 ### 4.4 Uploader: one per manager, owns all upload I/O
 
-- **One worker** takes the ticket that is due first, the oldest on a tie. New
-  recordings go before retries, so a backlog for a dead destination does not
-  take every turn. Each transfer already sends up to five multipart parts in
+- **One worker** takes the ticket that is due first, the oldest on a tie, so a
+  backlog for a dead destination does not take every turn. New recordings go
+  before retries. Each transfer already sends up to five multipart parts in
   parallel. Backoff goes from 1 minute up to a cap of 1 hour, with no
   abandonment (R3).
 - **Overdue alerting.** A recording becomes overdue two hours after it was
