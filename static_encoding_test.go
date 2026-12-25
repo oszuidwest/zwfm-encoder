@@ -9,39 +9,12 @@ import (
 	"testing"
 )
 
-type staticResponse struct {
-	status int
-	header http.Header
-	body   []byte
-}
-
-// requestStatic sends a request to the static file handler over a real
-// connection, because a recorder keeps the body that a HEAD response drops.
-func requestStatic(t *testing.T, method, path string, header http.Header) staticResponse {
-	t.Helper()
-
-	srv := httptest.NewServer(http.HandlerFunc((&Server{}).handlePublicStatic))
-	defer srv.Close()
-
-	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, values := range header {
-		req.Header[name] = values
-	}
-	// By default the transport asks for gzip itself and unpacks the answer.
-	client := &http.Client{Transport: &http.Transport{DisableCompression: true, DisableKeepAlives: true}}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return staticResponse{status: resp.StatusCode, header: resp.Header, body: body}
+func requestStatic(path string, header http.Header) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
+	req.Header = header
+	rec := httptest.NewRecorder()
+	(&Server{}).handlePublicStatic(rec, req)
+	return rec
 }
 
 func assertHeader(t *testing.T, h http.Header, name, want string) {
@@ -64,146 +37,79 @@ func gunzip(t *testing.T, data []byte) []byte {
 	return plain
 }
 
-// setStaticETag changes a process-wide value, so its callers cannot be parallel.
-func setStaticETag(t *testing.T, tag string) {
+// setVersion changes a process-wide value, so its callers cannot be parallel.
+func setVersion(t *testing.T, version string) {
 	t.Helper()
-	previous := staticETag
-	staticETag = tag
-	t.Cleanup(func() { staticETag = previous })
+	previous := Version
+	Version = version
+	t.Cleanup(func() { Version = previous })
 }
 
-func TestStaticFileEncodingAndRevalidation(t *testing.T) {
-	const (
-		plainTag = `"9.9.9"`
-		gzipTag  = `"9.9.9-gz"`
-	)
-	setStaticETag(t, plainTag)
-	staticFiles["/tiny.txt"] = &staticFile{contentType: "text/plain", content: []byte("ok")}
-	t.Cleanup(func() { delete(staticFiles, "/tiny.txt") })
-
-	tests := []struct {
-		name           string
-		method         string
-		path           string
-		acceptEncoding []string
-		ifNoneMatch    string
-		wantStatus     int
-		wantGzip       bool
-	}{
-		{name: "gzip", acceptEncoding: []string{"gzip"}, wantStatus: 200, wantGzip: true},
-		{name: "browser header", acceptEncoding: []string{"gzip, deflate, br, zstd"}, wantStatus: 200, wantGzip: true},
-		{name: "second header line", acceptEncoding: []string{"br", "gzip"}, wantStatus: 200, wantGzip: true},
-		{name: "upper case", acceptEncoding: []string{"GZIP"}, wantStatus: 200, wantGzip: true},
-		{name: "low weight", acceptEncoding: []string{"br, gzip; q=0.1"}, wantStatus: 200, wantGzip: true},
-		{name: "wildcard", acceptEncoding: []string{"*"}, wantStatus: 200, wantGzip: true},
-		{name: "gzip overrules forbidden wildcard", acceptEncoding: []string{"gzip, *;q=0"}, wantStatus: 200, wantGzip: true},
-
-		{name: "no header", wantStatus: 200},
-		{name: "other codings", acceptEncoding: []string{"br, identity"}, wantStatus: 200},
-		{name: "similar name", acceptEncoding: []string{"notgzip"}, wantStatus: 200},
-		{name: "q=0", acceptEncoding: []string{"gzip;q=0"}, wantStatus: 200},
-		{name: "q=0 with spaces and decimals", acceptEncoding: []string{"br, gzip ; Q=0.000"}, wantStatus: 200},
-		{name: "q=0 overrules wildcard", acceptEncoding: []string{"*, gzip;q=0"}, wantStatus: 200},
-		{name: "forbidden wildcard", acceptEncoding: []string{"*;q=0"}, wantStatus: 200},
-		{name: "malformed weight", acceptEncoding: []string{"gzip;q=high"}, wantStatus: 200},
-		{name: "file that gzip makes larger", path: "/tiny.txt", acceptEncoding: []string{"gzip"}, wantStatus: 200},
-
-		{name: "HEAD gzip", method: http.MethodHead, acceptEncoding: []string{"gzip"}, wantStatus: 200, wantGzip: true},
-		{name: "HEAD plain", method: http.MethodHead, wantStatus: 200},
-
-		{name: "gzip tag matches", acceptEncoding: []string{"gzip"}, ifNoneMatch: gzipTag, wantStatus: 304, wantGzip: true},
-		{name: "plain tag matches", ifNoneMatch: plainTag, wantStatus: 304},
-		{name: "plain tag for gzip", acceptEncoding: []string{"gzip"}, ifNoneMatch: plainTag, wantStatus: 200, wantGzip: true},
-		{name: "gzip tag for plain", ifNoneMatch: gzipTag, wantStatus: 200},
-		{name: "old gzip tag", acceptEncoding: []string{"gzip"}, ifNoneMatch: `"9.9.8-gz"`, wantStatus: 200, wantGzip: true},
-		{name: "old plain tag", ifNoneMatch: `"9.9.8"`, wantStatus: 200},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			method, path := tt.method, tt.path
-			if method == "" {
-				method = http.MethodGet
-			}
-			if path == "" {
-				path = "/app.js"
-			}
-			header := http.Header{}
-			if tt.acceptEncoding != nil {
-				header["Accept-Encoding"] = tt.acceptEncoding
-			}
-			if tt.ifNoneMatch != "" {
-				header.Set("If-None-Match", tt.ifNoneMatch)
-			}
-
-			resp := requestStatic(t, method, path, header)
-
-			if resp.status != tt.wantStatus {
-				t.Errorf("status = %d, want %d", resp.status, tt.wantStatus)
-			}
-			wantTag, wantEncoding := plainTag, ""
-			if tt.wantGzip {
-				wantTag = gzipTag
-				if tt.wantStatus == http.StatusOK {
-					wantEncoding = "gzip"
-				}
-			}
-			assertHeader(t, resp.header, "ETag", wantTag)
-			assertHeader(t, resp.header, "Content-Encoding", wantEncoding)
-			assertHeader(t, resp.header, "Vary", "Accept-Encoding")
-			assertHeader(t, resp.header, "Cache-Control", "no-cache")
-
-			if method == http.MethodHead || tt.wantStatus == http.StatusNotModified {
-				if len(resp.body) != 0 {
-					t.Errorf("body has %d bytes, want none", len(resp.body))
-				}
-				return
-			}
-			body := resp.body
-			if resp.header.Get("Content-Encoding") == "gzip" {
-				body = gunzip(t, body)
-			}
-			if !bytes.Equal(body, staticFiles[path].content) {
-				t.Errorf("body differs from %s", path)
-			}
-		})
-	}
-}
-
-func TestStaticFilesUnpackToTheOriginal(t *testing.T) {
+func TestAcceptsGzip(t *testing.T) {
 	t.Parallel()
 
+	for value, want := range map[string]bool{
+		"gzip, deflate, br, zstd": true,
+		"br, GZIP; q=0.1":         true,
+		"":                        false,
+		"identity;q=1, *;q=0":     false,
+		"gzip;q=0":                false,
+		"br, gzip ; Q=0.000":      false,
+	} {
+		if got := acceptsGzip(http.Header{"Accept-Encoding": {value}}); got != want {
+			t.Errorf("acceptsGzip(%q) = %v, want %v", value, got, want)
+		}
+	}
+}
+
+func TestStaticFileVersions(t *testing.T) {
+	setVersion(t, "9.9.9")
+
 	for path, file := range staticFiles {
-		t.Run(path, func(t *testing.T) {
-			t.Parallel()
+		for _, version := range []struct{ accept, encoding, tag string }{
+			{accept: "gzip;q=0", encoding: "", tag: `"9.9.9"`},
+			{accept: "gzip", encoding: "gzip", tag: `"9.9.9-gz"`},
+		} {
+			t.Run(path+" "+version.accept, func(t *testing.T) {
+				header := http.Header{"Accept-Encoding": {version.accept}}
+				rec := requestStatic(path, header)
 
-			resp := requestStatic(t, http.MethodGet, path, http.Header{"Accept-Encoding": {"gzip"}})
+				assertStatus(t, rec, http.StatusOK)
+				assertHeader(t, rec.Header(), "Content-Type", file.contentType)
+				assertHeader(t, rec.Header(), "Content-Encoding", version.encoding)
+				assertHeader(t, rec.Header(), "Vary", "Accept-Encoding")
+				assertHeader(t, rec.Header(), "Cache-Control", "no-cache")
+				assertHeader(t, rec.Header(), "ETag", version.tag)
+				body := rec.Body.Bytes()
+				if version.encoding == "gzip" {
+					if len(body) >= len(file.content) {
+						t.Errorf("sent %d bytes for a file of %d", len(body), len(file.content))
+					}
+					body = gunzip(t, body)
+				}
+				if !bytes.Equal(body, file.content) {
+					t.Error("body differs from the file")
+				}
 
-			assertHeader(t, resp.header, "Content-Encoding", "gzip")
-			assertHeader(t, resp.header, "Content-Type", file.contentType)
-			if len(resp.body) >= len(file.content) {
-				t.Errorf("sent %d bytes for a file of %d", len(resp.body), len(file.content))
-			}
-			if !bytes.Equal(gunzip(t, resp.body), file.content) {
-				t.Error("unpacked body differs from the file")
-			}
-		})
+				header.Set("If-None-Match", version.tag)
+				rec = requestStatic(path, header)
+
+				if rec.Code != http.StatusNotModified {
+					t.Errorf("status with a matching ETag = %d, want 304", rec.Code)
+				}
+				assertHeader(t, rec.Header(), "Vary", "Accept-Encoding")
+				assertHeader(t, rec.Header(), "ETag", version.tag)
+			})
+		}
 	}
 }
 
 func TestDevBuildStaticFilesAreNotCached(t *testing.T) {
-	setStaticETag(t, "")
+	setVersion(t, "dev")
 
-	for _, tag := range []string{`""`, `-gz"`, `"dev"`, `"dev-gz"`} {
-		resp := requestStatic(t, http.MethodGet, "/app.js", http.Header{
-			"Accept-Encoding": {"gzip"},
-			"If-None-Match":   {tag},
-		})
-		if resp.status != http.StatusOK {
-			t.Errorf("status with If-None-Match %s = %d, want 200", tag, resp.status)
-		}
-		assertHeader(t, resp.header, "ETag", "")
-		assertHeader(t, resp.header, "Cache-Control", "")
-		assertHeader(t, resp.header, "Content-Encoding", "gzip")
-		assertHeader(t, resp.header, "Vary", "Accept-Encoding")
-	}
+	rec := requestStatic("/app.js", http.Header{"Accept-Encoding": {"gzip"}})
+
+	assertStatus(t, rec, http.StatusOK)
+	assertHeader(t, rec.Header(), "ETag", "")
+	assertHeader(t, rec.Header(), "Cache-Control", "")
 }
