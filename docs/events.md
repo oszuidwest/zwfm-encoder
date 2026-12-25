@@ -660,7 +660,7 @@ Recorder events track the lifecycle of audio recording, file uploads, and cleanu
 
 - **Severity:** `warning`
 - **UI Label:** Retry
-- **Triggered:** When a failed upload is attempted again: a minute after the first failure, doubling up to an hour between attempts. Uploads are retried until they succeed; a stop or restart does not reset the count.
+- **Triggered:** When a failed upload is attempted again: a minute after the first failure, doubling up to an hour between attempts, or sooner once another upload from the same recorder to the same bucket succeeds. Uploads are retried until they succeed; a stop or restart does not reset the count.
 
 ```json
 {

@@ -23,7 +23,7 @@ import (
 // when its output is reserved, so a crash at any point leaves the recording
 // findable. A ticket has one owner at a time: the recorder until the recording
 // is finalized, then the uploader. The owner persists a change before it is
-// published in the in-memory index.
+// published in the in-memory index; makeDue changes only the index.
 
 type ticketState string
 
@@ -508,6 +508,21 @@ func (o *outbox) nextDue(now time.Time) (t ticket, due bool, wait time.Duration)
 		wait = 0
 	}
 	return t, due, wait
+}
+
+// makeDue ends the wait of the recordings for dest, once an upload there
+// succeeded. They get now instead of zero, so new recordings and retries that
+// were due earlier keep their turn. A restart falls back to the saved wait.
+func (o *outbox) makeDue(dest string, now time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for id := range o.tickets {
+		c := o.tickets[id]
+		if c.State == ticketReady && c.Dest == dest && !c.recovering && c.NextAttempt.After(now) {
+			c.NextAttempt = now
+			o.tickets[id] = c
+		}
+	}
 }
 
 func (o *outbox) destinationPath(id string) string {
