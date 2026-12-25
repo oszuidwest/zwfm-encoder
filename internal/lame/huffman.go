@@ -195,19 +195,18 @@ type regionCosts struct {
 func (c *regionCosts) fill(x []int32, start int) int {
 	i := start
 	for ; longBands[i] < len(x); i++ {
-		lo := longBands[i]
-		end := min(longBands[i+1], len(x))
+		band := x[longBands[i]:min(longBands[i+1], len(x))]
 		var peak int
-		sums := c.prefix[i]
-		for j := lo; j < end; j += 2 {
-			l, r := int(x[j]), int(x[j+1])
+		sums := &c.prefix[i+1]
+		*sums = c.prefix[i]
+		for j := 0; j < len(band)-1; j += 2 {
+			l, r := int(band[j]), int(band[j+1])
 			peak = max(peak, l, r)
 			p := &pairCosts[escapeIndex(l, r)]
 			for k := range sums {
 				sums[k] += p[k]
 			}
 		}
-		c.prefix[i+1] = sums
 		c.peak[i] = peak
 	}
 	return i
