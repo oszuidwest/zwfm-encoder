@@ -759,7 +759,7 @@ GET /api/events?limit=50&offset=0&type=stream
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `limit` | int | Maximum events to return (default: 50, max: 500) |
-| `offset` | int | Number of events to skip for pagination |
+| `offset` | int | Number of events to skip for pagination (default: 0) |
 | `type` | string | Filter: `stream`, `audio`, `recorder`, or omit for all |
 
 ### Response

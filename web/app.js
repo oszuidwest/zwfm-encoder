@@ -392,7 +392,7 @@ document.addEventListener('alpine:init', () => {
         eventsLoading: false,
         eventSeq: 0, // latest event-log change counter reported over WebSocket
         lastEventSeq: 0, // event counter reflected by the currently loaded list
-        eventsLimitReached: false,
+        eventsLimitMessage: '',
         eventOpenRows: {},
 
         get devices() { return this.config.devices || []; },
@@ -1553,7 +1553,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 const data = await requestJSON(`/api/events?limit=${EVENT_LIMIT}`);
                 this.eventHistoryGroups = normalizeEventGroups(data.groups);
-                this.eventsLimitReached = Boolean(data.has_more);
+                this.eventsLimitMessage = data.has_more ? `Showing the ${EVENT_LIMIT} most recent events` : '';
                 this.lastEventSeq = seqAtLoad;
             } catch (error) {
                 console.error('Failed to load events:', error);
@@ -1574,10 +1574,6 @@ document.addEventListener('alpine:init', () => {
             if (diff < 60 * MS_PER_MINUTE) return RELATIVE_TIME_FORMATTER.format(-Math.floor(diff / MS_PER_MINUTE), 'minute');
             if (diff < MS_PER_DAY) return RELATIVE_TIME_FORMATTER.format(-Math.floor(diff / (60 * MS_PER_MINUTE)), 'hour');
             return RELATIVE_TIME_FORMATTER.format(-Math.floor(diff / MS_PER_DAY), 'day');
-        },
-
-        eventWindowLimitMessage() {
-            return `Showing the ${EVENT_LIMIT} most recent events`;
         },
 
         // eventGroupCount returns how many items the named section contributes.
