@@ -1,66 +1,46 @@
 import { expect, test } from 'bun:test';
 
-import '../web/eventHelpers.js';
 import { loadApp } from './appHarness.js';
 
-function openEventsPage(answer) {
+test('the events page shows the 500 newest events and keeps opened rows when it refreshes', async () => {
+    const page = (events, more) => () => Response.json({ has_more: more, groups: { attention: [{ key: 'a', events }] } });
     const urls = [];
+    let answer = page([{ type: 'stream_error' }, { type: 'stream_retry' }], true);
     const { app } = loadApp({
         console: { error() {} },
         setTimeout() {},
         clearTimeout() {},
-        window: { eventUIHelpers: globalThis.eventUIHelpers },
         fetch: async (url) => {
             urls.push(url);
             return answer();
         },
     });
     app.loadConfig = () => {};
-    return { app, urls };
-}
-
-const settled = () => new Promise((resolve) => setTimeout(resolve));
-
-test('the events page asks for the 500 newest events, when it opens and on a new event', async () => {
-    const { app, urls } = openEventsPage(() => Response.json({ has_more: true }));
+    const settled = () => new Promise((resolve) => setTimeout(resolve));
+    const newEvent = async () => {
+        app.handleStatus({ encoder: {}, event_seq: app.eventSeq + 1 });
+        await settled();
+    };
 
     app.navigate('events');
     await settled();
-    app.handleStatus({ encoder: {}, event_seq: 1 });
-    await settled();
-
-    expect(urls).toEqual(Array(2).fill('/api/events?limit=500&offset=0'));
-});
-
-test('the events page says that there are older events only when there are', async () => {
-    let more = true;
-    const { app } = openEventsPage(() => Response.json({ has_more: more }));
-
-    await app.loadEvents();
     expect(app.eventsLimitReached).toBe(true);
     expect(app.eventWindowLimitMessage()).toBe('Showing the 500 most recent events');
+    app.toggleEventRow('a');
 
-    more = false;
-    await app.loadEvents(false);
+    answer = page([{ type: 'stream_error' }, { type: 'stream_retry' }, { type: 'stream_error' }], false);
+    await newEvent();
     expect(app.eventsLimitReached).toBe(false);
-});
+    expect(app.visibleEventTrail(app.eventHistoryGroups.attention[0])).toHaveLength(3);
 
-test('a refresh keeps the opened rows and the list, also when it fails', async () => {
-    const incident = { key: 'incident:ongoing:stream:a:1', events: [{ type: 'stream_error' }, { type: 'stream_retry' }] };
-    let answer = () => Response.json({ groups: { attention: [incident] } });
-    const { app } = openEventsPage(() => answer());
-    await app.loadEvents();
-    app.toggleEventRow(incident.key);
-
-    for (answer of [
-        () => Response.json({ groups: { attention: [{ ...incident, events: [{ type: 'stream_error' }, ...incident.events] }] } }),
-        () => Response.json({ error: 'refused' }, { status: 500 }),
-    ]) {
-        await app.loadEvents(false);
-        expect(app.visibleEventTrail(app.eventHistoryGroups.attention[0])).toHaveLength(3);
-    }
+    answer = () => Response.json({ error: 'refused' }, { status: 500 });
+    await newEvent();
     expect(app.eventsError).toContain('refused');
+    expect(app.visibleEventTrail(app.eventHistoryGroups.attention[0])).toHaveLength(3);
 
+    app.navigate('dashboard');
     app.navigate('events');
-    expect(app.isEventRowOpen(incident.key)).toBe(false);
+    await settled();
+    expect(app.isEventRowOpen('a')).toBe(false);
+    expect(urls).toEqual(Array(4).fill('/api/events?limit=500'));
 });
