@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -51,12 +52,13 @@ func TestAcceptsGzip(t *testing.T) {
 	for value, want := range map[string]bool{
 		"gzip, deflate, br, zstd": true,
 		"br, GZIP; q=0.1":         true,
+		"br\ngzip":                true, // Two header lines.
 		"":                        false,
 		"identity;q=1, *;q=0":     false,
 		"gzip;q=0":                false,
 		"br, gzip ; Q=0.000":      false,
 	} {
-		if got := acceptsGzip(http.Header{"Accept-Encoding": {value}}); got != want {
+		if got := acceptsGzip(http.Header{"Accept-Encoding": strings.Split(value, "\n")}); got != want {
 			t.Errorf("acceptsGzip(%q) = %v, want %v", value, got, want)
 		}
 	}
@@ -90,6 +92,9 @@ func TestStaticFileVersions(t *testing.T) {
 				if !bytes.Equal(body, file.content) {
 					t.Error("body differs from the file")
 				}
+
+				header.Set("Range", "bytes=0-9")
+				assertStatus(t, requestStatic(path, header), http.StatusOK)
 
 				header.Set("If-None-Match", version.tag)
 				rec = requestStatic(path, header)

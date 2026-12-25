@@ -374,6 +374,8 @@ func serveStaticFile(w http.ResponseWriter, r *http.Request, path string) bool {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("ETag", `"`+tag+`"`)
 	}
+	// ServeContent would answer a range with a slice of the gzip bytes.
+	r.Header.Del("Range")
 	http.ServeContent(w, r, path, time.Time{}, bytes.NewReader(content))
 	return true
 }
@@ -381,7 +383,7 @@ func serveStaticFile(w http.ResponseWriter, r *http.Request, path string) bool {
 // acceptsGzip reports whether the Accept-Encoding header names gzip with a
 // weight above 0. A client that only sends "*" gets the plain version.
 func acceptsGzip(h http.Header) bool {
-	for entry := range strings.SplitSeq(h.Get("Accept-Encoding"), ",") {
+	for entry := range strings.SplitSeq(strings.Join(h.Values("Accept-Encoding"), ","), ",") {
 		coding, params, err := mime.ParseMediaType(entry)
 		if err != nil || coding != "gzip" {
 			continue
