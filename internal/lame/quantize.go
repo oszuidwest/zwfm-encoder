@@ -128,12 +128,14 @@ type trial struct {
 }
 
 // athAdjust scales the absolute hearing threshold in logarithmic units.
-func athAdjust(a, x, floor float32) float32 {
+func (z *quantizer) athAdjust(a float32, bands []float32) {
 	const ref = float32(90.30873362)
-	u := float32(math.Log10(float64(x))*10) - floor
 	w := max(0, float32(1+mul64(math.Log10(float64(mul(a, a))), float64(10/ref))))
-	u = mul(u, w) + (floor + ref - float32(94.82444863))
-	return pow10(float64(mul(.1, u)))
+	for i, x := range bands {
+		u := float32(math.Log10(float64(x))*10) - z.athFloor
+		u = mul(u, w) + (z.athFloor + ref - float32(94.82444863))
+		z.adjusted[i] = pow10(float64(mul(.1, u)))
+	}
 }
 
 // init_outer_loop and init_xrpow. Group the interleaved short spectra
@@ -192,9 +194,7 @@ func (q *trial) thresholds(a float32, b *ratio) {
 		if q.kind == short {
 			bands = z.athShort[:]
 		}
-		for i, v := range bands {
-			z.adjusted[i] = athAdjust(a, v, z.athFloor)
-		}
+		z.athAdjust(a, bands)
 		z.athLevel, z.athBands = a, q.n
 	}
 	const epsilon = 0x1p-52

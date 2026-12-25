@@ -67,7 +67,7 @@ func newResolution(size int, p *preset) (r resolution) {
 
 		ath := float32(math.MaxFloat32)
 		for i := first; i < next; i++ {
-			level := p.threshold(float32(48000*i)/float32(1000*size)*1000) - 20
+			level := p.threshold(step*float32(i)) - 20
 			ath = min(ath, mul(pow10(.1*float64(level)), float32(n)))
 		}
 		arg := min(float64(bark(step*float32(first+n/2))), 15.5) / 15.5
