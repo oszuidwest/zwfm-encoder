@@ -379,7 +379,7 @@ func serveStaticFile(w http.ResponseWriter, r *http.Request, path string) bool {
 }
 
 // acceptsGzip reports whether the Accept-Encoding header names gzip with a
-// weight above 0. It ignores "*", for which the plain version is a valid answer.
+// weight above 0. A client that only sends "*" gets the plain version.
 func acceptsGzip(h http.Header) bool {
 	for entry := range strings.SplitSeq(h.Get("Accept-Encoding"), ",") {
 		coding, params, err := mime.ParseMediaType(entry)

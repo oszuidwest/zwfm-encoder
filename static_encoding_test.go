@@ -107,7 +107,7 @@ func TestStaticFileVersions(t *testing.T) {
 func TestDevBuildStaticFilesAreNotCached(t *testing.T) {
 	setVersion(t, "dev")
 
-	rec := requestStatic("/app.js", http.Header{"Accept-Encoding": {"gzip"}})
+	rec := requestStatic("/style.css", http.Header{"Accept-Encoding": {"gzip"}})
 
 	assertStatus(t, rec, http.StatusOK)
 	assertHeader(t, rec.Header(), "ETag", "")
