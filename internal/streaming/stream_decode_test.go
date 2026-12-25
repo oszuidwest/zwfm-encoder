@@ -108,29 +108,19 @@ func TestMP3ListenerStreamServesLateSubscriber(t *testing.T) {
 	port := testnet.FreeUDPPort(t) // Keep this test serial.
 	stream := &types.Stream{ID: "mp3-listener", Enabled: true, Mode: types.StreamModeListener, Host: "127.0.0.1", Port: port, Codec: types.CodecMP3}
 	m, events := startStreamWith(t, nil, stream)
-	block := testPCM(pcmts.BlockFrames)
-	for range 110 { // Past the first second, so the encoder idles when the client connects.
-		m.WriteAudioFanOut(block)
+	t.Cleanup(func() { m.Stop(stream.ID) })
+	run := waitListenerRun(t, m, stream.ID, nil)
+	chunk := testPCM(pcmts.SampleRate / 10)
+	for range 10 { // After the first second, the encoder idles until the client connects.
+		m.WriteAudioFanOut(chunk)
+		waitForListenerWriterToTakeAudio(t, run)
 	}
-	received, fed := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(fed)
-		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(pcmts.BlockDuration) {
-			select {
-			case <-received:
-				return
-			default:
-				m.WriteAudioFanOut(block)
-			}
-		}
-	}()
-	t.Cleanup(func() { m.Stop(stream.ID); <-fed })
+	feedAudio(t, m)
 	time.Sleep(500 * time.Millisecond)
 
 	conn := dialTestSubscriber(t, stream.Endpoint())
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	n, err := conn.Read(make([]byte, 2048))
-	close(received)
 	_ = conn.Close()
 	if n == 0 {
 		t.Fatalf("late subscriber Read() = 0, %v; want encoded audio", err)

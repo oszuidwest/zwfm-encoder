@@ -20,13 +20,6 @@ const (
 	opusPacket = 10 * pcmts.BlockBytes
 )
 
-func queuedBytes(ch chan []byte) (n int) {
-	for len(ch) > 0 {
-		n += len(<-ch)
-	}
-	return n
-}
-
 func TestIdleListenerEncodesOnlyTestSeconds(t *testing.T) {
 	stream := &types.Stream{Host: "127.0.0.1", Port: testnet.FreeUDPPort(t)}
 	fanout, err := srtfanout.NewServer(listenerFanoutConfig(stream))
@@ -41,23 +34,25 @@ func TestIdleListenerEncodesOnlyTestSeconds(t *testing.T) {
 	// The second size does not divide an Opus packet; the third is the largest read of the capture loop.
 	for _, size := range []int{pcmts.BlockBytes, 1024 * 4, opusPacket} {
 		m := NewManager()
-		const queue = 150 * 100
-		run, caller := &encoderRun{audioCh: make(chan []byte, queue)}, make(chan []byte, queue)
+		run, caller := &encoderRun{audioCh: make(chan []byte, 1)}, make(chan []byte, 1)
 		m.streams["listener"] = &Stream{state: types.ProcessRunning, mode: types.StreamModeListener, fanout: fanout, encoder: run}
 		m.streams["caller"] = &Stream{state: types.ProcessRunning, mode: types.StreamModeCaller, audioCh: caller}
 		chunk := make([]byte, size)
 		feed := func(seconds int) (queued, all int) {
-			copies := 0
 			for ; all < seconds*testSecond; all += size {
+				copies := 0
 				m.WriteAudioFanOutShared(size, func() []byte { copies++; return chunk })
+				if want := len(run.audioCh) + len(caller); copies != want {
+					t.Fatalf("chunks of %d bytes: asked for %d chunks to queue %d", size, copies, want)
+				}
+				if len(caller) != 1 || len(<-caller) != size {
+					t.Fatalf("chunks of %d bytes: the push stream did not get the whole chunk after %d bytes", size, all)
+				}
+				if len(run.audioCh) == 1 {
+					queued += len(<-run.audioCh)
+				}
 			}
-			if want := len(run.audioCh) + len(caller); copies != want {
-				t.Errorf("chunks of %d bytes: asked for %d chunks to queue %d", size, copies, want)
-			}
-			if got := queuedBytes(caller); got != all {
-				t.Errorf("chunks of %d bytes: the push stream got %d bytes, want all %d", size, got, all)
-			}
-			return queuedBytes(run.audioCh), all
+			return queued, all
 		}
 
 		idle, _ := feed(150)
@@ -114,9 +109,10 @@ func TestIdleListenerReportsEncoderFailure(t *testing.T) {
 			m.WriteAudioFanOut(chunk)
 		}
 
-		waitUntil(t, "the encoder failure", func() bool {
-			return slices.Equal(events.names(), []string{"stream_started", "stream_error", "stream_retry"})
-		})
+		events.waitFor(t, "stream_retry", 1)
+		if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_error", "stream_retry"}) {
+			t.Errorf("%+v: events = %v, want [stream_started stream_error stream_retry]", seconds, got)
+		}
 		if got := m.Statuses()[stream.ID]; got.State != types.ProcessRunning || got.EncoderRunning || got.Error == "" || got.RetryCount != 1 {
 			t.Errorf("%+v: status = %+v, want a running listener whose encoder failed once", seconds, got)
 		}

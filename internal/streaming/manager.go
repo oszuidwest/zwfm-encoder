@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/eventlog"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/proc"
@@ -34,11 +35,9 @@ const audioBufferSize = 5
 // inside a packet.
 const encoderStdoutBufferSize = 3 * srtfanout.PayloadSize
 
-// Listeners without clients need some audio, or a broken encoder stays unnoticed.
-const (
-	idleTestBytes   = 100 * pcmts.BlockBytes // 1 s
-	idlePeriodBytes = 60 * idleTestBytes
-)
+// idlePeriodBytes is a minute of audio. A listener without clients encodes the
+// first second of it, or a broken encoder would stay unnoticed.
+const idlePeriodBytes = 60 * audio.BytesPerSecond
 
 // Variables so lifecycle tests can shorten escalation without changing production defaults.
 var (
@@ -666,10 +665,10 @@ func (m *Manager) WriteAudioFanOut(data []byte) {
 	})
 }
 
-// WriteAudioFanOutShared queues one immutable chunk of size bytes for every
-// running stream, obtaining it from copyChunk only when a stream takes audio.
-// The caller may share the same copyChunk across consumers (streams and
-// recorders) so one clone serves the whole fan-out pass.
+// WriteAudioFanOutShared queues one immutable chunk of size bytes for the
+// running streams, obtaining it from copyChunk only when one takes audio. The
+// caller may share the same copyChunk across consumers (streams and recorders)
+// so one clone serves the whole fan-out pass.
 func (m *Manager) WriteAudioFanOutShared(size int, copyChunk func() []byte) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -683,9 +682,9 @@ func (m *Manager) WriteAudioFanOutShared(size int, copyChunk func() []byte) {
 }
 
 // offerAudioLazy sends a fan-out chunk to the caller queue or active listener
-// encoder; without clients, the latter gets only the test seconds. It invokes
-// copyChunk only for a destination that takes audio, so the fan-out path can
-// share one cloned slice and skip cloning when no stream takes any.
+// encoder, which without clients takes only part of the audio. It invokes
+// copyChunk only when audio is taken, so the fan-out path can share one cloned
+// slice and skip cloning when no stream takes any.
 func (s *Stream) offerAudioLazy(streamID string, size int, copyChunk func() []byte) {
 	if s.mode == types.StreamModeListener {
 		s.encoderMu.Lock()
@@ -705,7 +704,7 @@ func (s *Stream) offerAudioLazy(streamID string, size int, copyChunk func() []by
 
 // takeAudio returns how many of the next n captured bytes to encode.
 func (r *encoderRun) takeAudio(n int, idle bool) int {
-	inTest := r.heard < idleTestBytes
+	inTest := r.heard < audio.BytesPerSecond
 	r.heard = (r.heard + n) % idlePeriodBytes
 	if idle && !inTest {
 		// A partly filled Opus packet would give the next client old audio.
