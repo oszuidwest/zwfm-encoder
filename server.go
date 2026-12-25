@@ -495,6 +495,21 @@ func compress(data []byte, level int) []byte {
 	return buf.Bytes()
 }
 
+// writeCompressible sends body, with gzip if the client accepts it. The
+// compressed length can reveal a secret in the body if the body also holds text
+// that a stranger chose (BREACH).
+func writeCompressible(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Vary", "Accept-Encoding")
+	if acceptsGzip(r.Header) {
+		w.Header().Set("Content-Encoding", "gzip")
+		body = compress(body, gzip.BestSpeed)
+	}
+	if _, err := w.Write(body); err != nil {
+		slog.Error("failed to write response", "path", r.URL.Path, "error", err)
+	}
+}
+
 var staticFiles = map[string]*staticFile{
 	"/style.css":       {contentType: "text/css", content: []byte(styleCSS)},
 	"/app.js":          {contentType: "application/javascript", content: []byte(appJS)},
@@ -530,16 +545,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Failed to render the page", http.StatusInternalServerError)
 			return
 		}
-		body := page.Bytes()
-		w.Header().Set("Content-Type", "text/html")
-		w.Header().Set("Vary", "Accept-Encoding")
-		if acceptsGzip(r.Header) {
-			w.Header().Set("Content-Encoding", "gzip")
-			body = compress(body, gzip.BestSpeed)
-		}
-		if _, err := w.Write(body); err != nil {
-			slog.Error("failed to write index.html", "error", err)
-		}
+		writeCompressible(w, r, "text/html", page.Bytes())
 		return
 	}
 

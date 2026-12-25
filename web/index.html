@@ -345,9 +345,8 @@
                 <div class="event-loading" x-show="eventsLoading">
                     <p>Loading...</p>
                 </div>
-                <button type="button" class="event-load-more" x-show="eventsHasMore && !eventsLoading && !eventsError" @click="loadMoreEvents()">Load older events</button>
-                <div class="event-empty" x-show="eventsLimitReached && !eventsLoading && !eventsError">
-                    <p x-text="eventWindowLimitMessage()"></p>
+                <div class="event-empty" x-show="eventsLimitMessage && !eventsLoading && !eventsError">
+                    <p x-text="eventsLimitMessage"></p>
                 </div>
             </div>
         </div>

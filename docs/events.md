@@ -759,7 +759,7 @@ GET /api/events?limit=50&offset=0&type=stream
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `limit` | int | Maximum events to return (default: 50, max: 500) |
-| `offset` | int | Number of events to skip for pagination |
+| `offset` | int | Number of events to skip for pagination (default: 0) |
 | `type` | string | Filter: `stream`, `audio`, `recorder`, or omit for all |
 
 ### Response
@@ -823,9 +823,13 @@ described above.
 
 Grouping is computed over the returned event window only. If an API client uses
 small `limit` values or non-zero `offset` pagination, an incident can be split
-across pages and therefore grouped differently on each page. The embedded UI
-loads an expanding newest-first window so problem and recovery events can be
-paired within the same response.
+across pages and therefore grouped differently on each page. An open incident
+that began before the window seems to start at its first problem event inside it,
+and is missing from `attention` if there is none. The embedded UI therefore
+always asks for the 500 newest events.
+
+A successful response is compressed with gzip when `Accept-Encoding` lists `gzip`
+with a weight above 0.
 
 A stream incident starts with `stream_error` or `stream_retry` and is listed
 under `attention` with status `Ongoing` until it ends:
