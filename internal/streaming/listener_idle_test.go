@@ -15,7 +15,17 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/util"
 )
 
-const testSecond = 100 * pcmts.BlockBytes
+const (
+	testSecond = 100 * pcmts.BlockBytes
+	opusPacket = 10 * pcmts.BlockBytes
+)
+
+func queuedBytes(ch chan []byte) (n int) {
+	for len(ch) > 0 {
+		n += len(<-ch)
+	}
+	return n
+}
 
 func TestIdleListenerEncodesOnlyTestSeconds(t *testing.T) {
 	stream := &types.Stream{Host: "127.0.0.1", Port: testnet.FreeUDPPort(t)}
@@ -28,27 +38,30 @@ func TestIdleListenerEncodesOnlyTestSeconds(t *testing.T) {
 	}
 	t.Cleanup(func() { fanout.Shutdown(); _ = fanout.Wait() })
 
-	// The second size does not divide an Opus packet.
-	for _, size := range []int{pcmts.BlockBytes, 1024 * 4} {
+	// The second size does not divide an Opus packet; the third is the largest read of the capture loop.
+	for _, size := range []int{pcmts.BlockBytes, 1024 * 4, opusPacket} {
 		m := NewManager()
-		run := &encoderRun{audioCh: make(chan []byte, 60*100)}
+		const queue = 150 * 100
+		run, caller := &encoderRun{audioCh: make(chan []byte, queue)}, make(chan []byte, queue)
 		m.streams["listener"] = &Stream{state: types.ProcessRunning, mode: types.StreamModeListener, fanout: fanout, encoder: run}
+		m.streams["caller"] = &Stream{state: types.ProcessRunning, mode: types.StreamModeCaller, audioCh: caller}
+		chunk := make([]byte, size)
 		feed := func(seconds int) (queued, all int) {
 			copies := 0
 			for ; all < seconds*testSecond; all += size {
-				m.WriteAudioFanOutShared(size, func() []byte { copies++; return make([]byte, size) })
+				m.WriteAudioFanOutShared(size, func() []byte { copies++; return chunk })
 			}
-			if copies != len(run.audioCh) {
-				t.Errorf("chunks of %d bytes: copied %d chunks to queue %d", size, copies, len(run.audioCh))
+			if want := len(run.audioCh) + len(caller); copies != want {
+				t.Errorf("chunks of %d bytes: asked for %d chunks to queue %d", size, copies, want)
 			}
-			for len(run.audioCh) > 0 {
-				queued += len(<-run.audioCh)
+			if got := queuedBytes(caller); got != all {
+				t.Errorf("chunks of %d bytes: the push stream got %d bytes, want all %d", size, got, all)
 			}
-			return queued, all
+			return queuedBytes(run.audioCh), all
 		}
 
 		idle, _ := feed(150)
-		if idle < 3*testSecond || idle > 3*(testSecond+pcmts.OpusPESBytes) || idle%pcmts.OpusPESBytes != 0 {
+		if idle < 3*testSecond || idle > 3*(testSecond+opusPacket) || idle%opusPacket != 0 {
 			t.Errorf("chunks of %d bytes: 150 s without clients queued %d bytes, want three seconds in whole Opus packets", size, idle)
 		}
 
@@ -64,7 +77,7 @@ func TestIdleListenerEncodesOnlyTestSeconds(t *testing.T) {
 			fanout.Write([]byte{0}) // The server notices a closed client only on a write.
 			return fanout.ClientCount() == 0
 		})
-		if rest, _ := feed(10); rest >= pcmts.OpusPESBytes || (served+rest)%pcmts.OpusPESBytes != 0 {
+		if rest, _ := feed(10); rest >= opusPacket || (served+rest)%opusPacket != 0 {
 			t.Errorf("chunks of %d bytes: %d bytes with a client and %d after it left, want only the last Opus packet filled", size, served, rest)
 		}
 	}
@@ -92,6 +105,9 @@ func TestIdleListenerReportsEncoderFailure(t *testing.T) {
 		chunk := make([]byte, testSecond/10)
 		for range 10 * seconds.healthy {
 			m.WriteAudioFanOut(chunk)
+		}
+		if !m.Statuses()[stream.ID].EncoderRunning {
+			t.Errorf("%+v: a healthy encoder without clients is not reported as running", seconds)
 		}
 		chunk[0] = 1
 		for range 10 * seconds.broken {
