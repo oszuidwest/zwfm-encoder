@@ -24,13 +24,12 @@ test('the events page shows the 500 newest events and keeps opened rows when it 
 
     app.navigate('events');
     await settled();
-    expect(app.eventsLimitReached).toBe(true);
-    expect(app.eventWindowLimitMessage()).toBe('Showing the 500 most recent events');
+    expect(app.eventsLimitMessage).toBe('Showing the 500 most recent events');
     app.toggleEventRow('a');
 
     answer = page([{ type: 'stream_error' }, { type: 'stream_retry' }, { type: 'stream_error' }], false);
     await newEvent();
-    expect(app.eventsLimitReached).toBe(false);
+    expect(app.eventsLimitMessage).toBe('');
     expect(app.visibleEventTrail(app.eventHistoryGroups.attention[0])).toHaveLength(3);
 
     answer = () => Response.json({ error: 'refused' }, { status: 500 });

@@ -35,7 +35,7 @@ func TestEventsWindowAndEncoding(t *testing.T) {
 			t.Errorf("%q gives %d events, want %d", query, got, want)
 		}
 		inputLost := slices.ContainsFunc(answer.Groups.Attention, func(item eventlog.EventGroupItem) bool {
-			return item.Title == "Audio input lost"
+			return item.Events[0].Type == eventlog.InputLost
 		})
 		if inputLost != (want == 500) {
 			t.Errorf("%q lists the lost input: %v", query, inputLost)
