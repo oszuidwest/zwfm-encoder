@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
@@ -40,20 +41,22 @@ func TestRotationDiscardsReplacedTimer(t *testing.T) {
 }
 
 func TestRecorderRejectsStartDuringStop(t *testing.T) {
-	neverRotate(t)
-	t.Setenv(fakeEncoderFinalizeEnv, "500ms")
-	r := startHourlyTestRecorder(t, "stop-start")
-	done := make(chan struct{})
-	go func() { r.Stop(); close(done) }()
-	waitForRecorderState(t, r, types.ProcessStopping)
-	err := r.Start()
-	if !errors.Is(err, ErrRecorderStopping) {
-		t.Errorf("Start during Stop = %v, want ErrRecorderStopping", err)
-	}
-	if err != nil && r.Status().State != types.ProcessStopping {
-		t.Error("rejected Start changed the stopping state")
-	}
-	<-done
+	synctest.Test(t, func(t *testing.T) {
+		neverRotate(t)
+		t.Setenv(fakeEncoderFinalizeEnv, "500ms")
+		r := startHourlyTestRecorder(t, "stop-start")
+		done := make(chan struct{})
+		go func() { r.Stop(); close(done) }()
+		waitForRecorderState(t, r, types.ProcessStopping)
+		err := r.Start()
+		if !errors.Is(err, ErrRecorderStopping) {
+			t.Errorf("Start during Stop = %v, want ErrRecorderStopping", err)
+		}
+		if err != nil && r.Status().State != types.ProcessStopping {
+			t.Error("rejected Start changed the stopping state")
+		}
+		<-done
+	})
 }
 
 // neverRotate replaces the hourly timer so a test rotates by hand and a real
@@ -139,6 +142,7 @@ func TestHourlyRotationLosesNoAudio(t *testing.T) {
 }
 
 func TestScheduleRotationTargetsNextHour(t *testing.T) {
+	t.Parallel()
 	want := time.Date(2026, time.September, 28, 15, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name string

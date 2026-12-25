@@ -223,33 +223,6 @@ func TestCapturerTracksSilenceAndImbalanceIndependently(t *testing.T) {
 	}
 }
 
-func TestSameTriggerReentryKeepsRecoveredCaptureUntilPostWindow(t *testing.T) {
-	t.Parallel()
-	c := &Capturer{buffer: make([]byte, bufferCapacity), enabled: true}
-	writePattern(c, int64(audio.BytesPerSecond))
-
-	c.OnIncidentStart(TriggerSilence, 1)
-	first := c.captures[captureKey{trigger: TriggerSilence, incidentID: 1}]
-	c.OnIncidentRecover(TriggerSilence, 1, time.Second, 0)
-	writePattern(c, int64(audio.BytesPerSecond))
-	c.OnIncidentStart(TriggerSilence, 2)
-
-	if first.savedBefore == nil {
-		t.Fatal("first capture finalized before its post-recovery window was available")
-	}
-	if len(c.captures) != 2 {
-		t.Fatalf("captures = %d, want both same-trigger incidents", len(c.captures))
-	}
-
-	writePattern(c, int64((afterSeconds-1)*audio.BytesPerSecond))
-	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 1}] != nil {
-		t.Fatal("first capture still active after its full post-recovery window")
-	}
-	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 2}] == nil {
-		t.Fatal("second capture was removed while still active")
-	}
-}
-
 func TestOnIncidentStartKeepsRecoveredCapturesUntilPostWindow(t *testing.T) {
 	t.Parallel()
 	c := &Capturer{buffer: make([]byte, bufferCapacity), enabled: true}

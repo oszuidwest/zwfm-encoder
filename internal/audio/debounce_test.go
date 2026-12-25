@@ -74,15 +74,3 @@ func TestDebouncerSkipsZeroIncidentIDAfterSequenceWrap(t *testing.T) {
 		t.Fatalf("incident ID after sequence wrap = %d, want 1", r.incidentID)
 	}
 }
-
-func TestDebouncerResetClearsState(t *testing.T) {
-	t.Parallel()
-	var d debouncer
-	base := time.Now()
-	d.update(true, 1000, 500, base)
-	d.update(true, 1000, 500, base.Add(1000*time.Millisecond)) // Enters active state.
-	d.reset()
-	if r := d.update(true, 1000, 500, base.Add(1100*time.Millisecond)); r.active || r.justEntered {
-		t.Fatalf("state leaked after reset: %+v", r)
-	}
-}

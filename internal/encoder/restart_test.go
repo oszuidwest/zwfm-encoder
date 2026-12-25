@@ -56,6 +56,7 @@ func heldTeardown(release chan struct{}) func(context.Context) <-chan struct{} {
 }
 
 func TestRestartWaitsForActualSourceTeardown(t *testing.T) {
+	t.Parallel()
 	for _, delay := range []time.Duration{sourceShutdownTimeout - 50*time.Millisecond, sourceShutdownTimeout + 50*time.Millisecond} {
 		t.Run(delay.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -82,6 +83,7 @@ func waitNoError(t *testing.T, result <-chan error) {
 }
 
 func TestRestartWaitsForAnAlreadyRunningStop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(types.ShutdownTimeout+50*time.Millisecond))
 		stopped := make(chan error, 1)
@@ -99,6 +101,7 @@ func TestRestartWaitsForAnAlreadyRunningStop(t *testing.T) {
 }
 
 func TestRestartFailureIsPublishedToStatus(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newSourceLifecycleTestEncoder(t)
 		e.config.Audio.Input = ""
@@ -112,6 +115,7 @@ func TestRestartFailureIsPublishedToStatus(t *testing.T) {
 }
 
 func TestExplicitStopSupersedesRestartsWaitingForTeardown(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		e, opens := startDanteEncoder(t, heldTeardown(release))
@@ -139,6 +143,7 @@ func TestExplicitStopSupersedesRestartsWaitingForTeardown(t *testing.T) {
 }
 
 func TestRestartDeadlineDoesNotStartOverAnUnfinishedSource(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		e, _ := startDanteEncoder(t, heldTeardown(release))
@@ -159,6 +164,7 @@ func TestRestartDeadlineDoesNotStartOverAnUnfinishedSource(t *testing.T) {
 }
 
 func TestConcurrentRestartsBothSucceed(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(time.Second))
 		results := make(chan error, 2)
@@ -173,6 +179,7 @@ func TestConcurrentRestartsBothSucceed(t *testing.T) {
 }
 
 func TestStopAfterBackgroundRestartRequestWins(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(0))
 		// The restart goroutine has not run yet when the operator stops.
@@ -272,6 +279,7 @@ func TestRestartOfDisabledStreamLogsNoFailure(t *testing.T) {
 }
 
 func TestSlowRestartIsReportedWhileItWaits(t *testing.T) {
+	t.Parallel()
 	for _, generation := range []uint64{0, 1} { // 1 as after an operator Stop and Start.
 		synctest.Test(t, func(t *testing.T) {
 			release := make(chan struct{})
@@ -297,6 +305,7 @@ func TestSlowRestartIsReportedWhileItWaits(t *testing.T) {
 
 // R1: restarts, also a failed one, leave recordings alone; Stop ends them.
 func TestRestartsKeepRecordingsRunning(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
 		probe := &types.Recorder{
@@ -417,6 +426,7 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 }
 
 func TestInputChangeStartsEncoderLeftStoppedByAFailure(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
 		e.config.Audio.Input = ""
@@ -443,6 +453,7 @@ func TestInputChangeStartsEncoderLeftStoppedByAFailure(t *testing.T) {
 }
 
 func TestInputChangeRecoversAfterExplicitStopAndRestart(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(0))
 		if err := e.Stop(); err != nil {
@@ -470,6 +481,7 @@ func TestInputChangeRecoversAfterExplicitStopAndRestart(t *testing.T) {
 }
 
 func TestStaleRestartLeavesOperatorRunAlone(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(0))
 		e.mu.RLock()
@@ -493,6 +505,7 @@ func TestStaleRestartLeavesOperatorRunAlone(t *testing.T) {
 }
 
 func TestStallNoticeEndsWithTheRestart(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		e, opens := startDanteEncoder(t, heldTeardown(release))

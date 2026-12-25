@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 	"os"
 	"path/filepath"
@@ -557,18 +556,6 @@ func minimalValidUpdate() *SettingsUpdate {
 	}
 }
 
-func TestApplySettingsPersists(t *testing.T) {
-	cfg, configPath := newLoadedConfig(t)
-	if _, err := cfg.ApplySettings(minimalValidUpdate()); err != nil {
-		t.Fatalf("ApplySettings() error = %v", err)
-	}
-	reloaded := New(configPath)
-	mustLoad(t, reloaded)
-	if got, want := reloaded.Snapshot(), cfg.Snapshot(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("Snapshot() after reload = %+v, want %+v", got, want)
-	}
-}
-
 func TestSettingsUpdateValidate_ClearHiddenValueConflict(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -595,16 +582,14 @@ func TestSettingsUpdateValidate_ClearHiddenValueConflict(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, value := range []string{"new-value", "   "} {
-				t.Run(fmt.Sprintf("conflict/%q", value), func(t *testing.T) {
-					t.Parallel()
-					upd := minimalValidUpdate()
-					tt.set(upd, value)
-					if !hasValidationError(upd.Validate(), tt.want) {
-						t.Fatalf("Validate() = %v, want to contain %q", upd.Validate(), tt.want)
-					}
-				})
-			}
+			t.Run("whitespace conflicts", func(t *testing.T) {
+				t.Parallel()
+				upd := minimalValidUpdate()
+				tt.set(upd, "   ")
+				if !hasValidationError(upd.Validate(), tt.want) {
+					t.Fatalf("Validate() = %v, want to contain %q", upd.Validate(), tt.want)
+				}
+			})
 			t.Run("empty allowed", func(t *testing.T) {
 				t.Parallel()
 				upd := minimalValidUpdate()

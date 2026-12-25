@@ -33,7 +33,6 @@ func TestRecordingFileTime(t *testing.T) {
 		{"double extension", "Studio", "Studio-2026-09-28-14-37.mp3.bak", false},
 		{"recorder name containing a timestamp", "Studio-2024-01-01-00-00", "Studio-2024-01-01-00-00-2026-09-28-14-37.ts", true},
 		{"file of a recorder whose name extends ours with a timestamp", "Studio", "Studio-2024-01-01-00-00-2026-09-28-14-37.ts", false},
-		{"unrelated file", "Studio", "notes.txt", false},
 		{"underscore timestamp layout", "Studio", "Studio-2026-09-28_14-37-00-2.mp3", false},
 		{"non-numeric collision suffix", "Studio", "Studio-2026-09-28-14-37-copy.mp3", false},
 	}

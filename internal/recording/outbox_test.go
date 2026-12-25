@@ -306,6 +306,7 @@ func TestStartDoesNotWaitForRecovery(t *testing.T) {
 // A loaded ticket is never delivered before its own check: a failure marker
 // may turn it into a failed recording.
 func TestUncheckedTicketIsNotDue(t *testing.T) {
+	t.Parallel()
 	ob := openRecovered(t, t.TempDir())
 	tk := ticket{Path: "ready.mp3", Dest: "d"}
 	if err := ob.newTicket(&tk); err != nil {
@@ -323,6 +324,7 @@ func TestUncheckedTicketIsNotDue(t *testing.T) {
 // Two tickets can name one path after a failed ticket write: removing one
 // keeps the path reserved for the other, also while that one is not checked.
 func TestPathStaysReservedForRemainingTicket(t *testing.T) {
+	t.Parallel()
 	ob := openRecovered(t, t.TempDir())
 	delivered, unchecked := ticket{Path: "rec.mp3", Dest: "d"}, ticket{Path: "rec.mp3", Dest: "d", recovering: true}
 	for _, tk := range []*ticket{&unchecked, &delivered} {

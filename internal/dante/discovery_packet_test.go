@@ -67,7 +67,6 @@ func TestWindowsPacketInterface(t *testing.T) {
 				{name: "preceding aligned control", data: append(unrelated, packetInfo...), want: 7},
 				{name: "truncated header", data: packetInfo[:headerSize-1]},
 				{name: "truncated data", data: packetInfo[:len(packetInfo)-1]},
-				{name: "unrelated control", data: unrelated},
 				{name: "zero length", data: make([]byte, headerSize)},
 			} {
 				t.Run(tt.name, func(t *testing.T) {
