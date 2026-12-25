@@ -75,11 +75,11 @@ func TestStaticFileVersions(t *testing.T) {
 				rec := requestStatic(path, header)
 
 				assertStatus(t, rec, http.StatusOK)
-				assertHeader(t, rec.Header(), "Content-Type", file.contentType)
-				assertHeader(t, rec.Header(), "Content-Encoding", version.encoding)
-				assertHeader(t, rec.Header(), "Vary", "Accept-Encoding")
-				assertHeader(t, rec.Header(), "Cache-Control", "no-cache")
-				assertHeader(t, rec.Header(), "ETag", version.tag)
+				assertHeader(t, rec.Result().Header, "Content-Type", file.contentType)
+				assertHeader(t, rec.Result().Header, "Content-Encoding", version.encoding)
+				assertHeader(t, rec.Result().Header, "Vary", "Accept-Encoding")
+				assertHeader(t, rec.Result().Header, "Cache-Control", "no-cache")
+				assertHeader(t, rec.Result().Header, "ETag", version.tag)
 				body := rec.Body.Bytes()
 				if version.encoding == "gzip" {
 					if len(body) >= len(file.content) {
@@ -97,8 +97,8 @@ func TestStaticFileVersions(t *testing.T) {
 				if rec.Code != http.StatusNotModified {
 					t.Errorf("status with a matching ETag = %d, want 304", rec.Code)
 				}
-				assertHeader(t, rec.Header(), "Vary", "Accept-Encoding")
-				assertHeader(t, rec.Header(), "ETag", version.tag)
+				assertHeader(t, rec.Result().Header, "Vary", "Accept-Encoding")
+				assertHeader(t, rec.Result().Header, "ETag", version.tag)
 			})
 		}
 	}
@@ -110,6 +110,6 @@ func TestDevBuildStaticFilesAreNotCached(t *testing.T) {
 	rec := requestStatic("/style.css", http.Header{"Accept-Encoding": {"gzip"}})
 
 	assertStatus(t, rec, http.StatusOK)
-	assertHeader(t, rec.Header(), "ETag", "")
-	assertHeader(t, rec.Header(), "Cache-Control", "")
+	assertHeader(t, rec.Result().Header, "ETag", "")
+	assertHeader(t, rec.Result().Header, "Cache-Control", "")
 }
