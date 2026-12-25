@@ -469,21 +469,14 @@ func TestWriteAudioFanOutListenerUsesBoundedEncoderQueue(t *testing.T) {
 	}
 	stream.encoder = run
 	m.streams["listener-1"] = stream
-	for _, chunk := range [][]byte{
-		[]byte("one"),
-		[]byte("two"),
-		[]byte("three"),
-		[]byte("four"),
-		[]byte("five"),
-		[]byte("six"),
-	} {
-		m.WriteAudioFanOut(chunk)
+	for i := range audioBufferSize + 1 {
+		m.WriteAudioFanOut([]byte(strconv.Itoa(i)))
 	}
 	if got := len(run.audioCh); got != audioBufferSize {
 		t.Fatalf("listener encoder queue len = %d, want %d", got, audioBufferSize)
 	}
-	if got := string(<-run.audioCh); got != "two" {
-		t.Fatalf("oldest queued chunk = %q, want two", got)
+	if got := string(<-run.audioCh); got != "1" {
+		t.Fatalf("oldest queued chunk = %q, want 1", got)
 	}
 	if got := stream.audioDrops.Load(); got != 1 {
 		t.Fatalf("audio drops = %d, want 1", got)

@@ -321,8 +321,9 @@ failure classes have different guarantees.
 
 - **Service crash** (kill, panic, OOM). The kernel keeps every byte that
   the encoder had written; the encoders run in the service, so the file ends
-  at the crash. What is lost: audio still in the capture buffer (at most
-  about 3 s) and audio still inside the encoder.
+  at the crash. What is lost: audio still in capture, in each segment's queue
+  (up to 300 chunks, or 6 s at 20 ms per chunk), in its writer and in the
+  encoder.
   - PCM is muxed in-process in 10 ms blocks. A crash can lose queued audio,
     the partial block and a write that has not completed.
   - Opus is encoded in-process. It holds frames until their 100 ms PES is

@@ -23,7 +23,7 @@ type muxer interface {
 	AppendPCM(dst, pcm []byte, end bool) ([]byte, error)
 }
 
-// readBytes is one 100 ms capture chunk, so a chunk usually costs one write.
+// readBytes fits the distributor's largest chunk (100 ms).
 const readBytes = 10 * BlockBytes
 
 // Encoder encodes 48 kHz, 16-bit little-endian stereo PCM.

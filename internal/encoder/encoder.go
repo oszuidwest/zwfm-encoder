@@ -27,7 +27,7 @@ import (
 const (
 	// LevelUpdateSamples is the sample count between level updates.
 	LevelUpdateSamples = 12000
-	// distributorBufferSize holds ~100ms of PCM audio per read.
+	// distributorBufferSize limits each PCM chunk to 100 ms.
 	distributorBufferSize = audio.BytesPerSecond / 10
 	// inputCheckInterval is how often a running source is checked for audio.
 	inputCheckInterval = 250 * time.Millisecond

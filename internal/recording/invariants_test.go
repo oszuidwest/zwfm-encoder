@@ -296,8 +296,7 @@ func record(t *testing.T, m *recording.Manager, id, payload string) {
 	feed(m, payload)
 }
 
-// feed writes payload in a few chunks, well below the recorder's 30-chunk
-// buffer, so a correct recorder drops nothing.
+// feed assumes payload fits in the recorder's queue.
 func feed(m *recording.Manager, payload string) {
 	for chunk := range slices.Chunk([]byte(payload), 512) {
 		m.WriteAudio(chunk)

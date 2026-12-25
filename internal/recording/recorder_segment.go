@@ -63,8 +63,8 @@ var (
 var errRecorderStopped = errors.New("recorder stopped")
 
 const (
-	// recorderAudioBufferChunks bounds backlog to about 3s of audio.
-	recorderAudioBufferChunks = 30
+	// recorderAudioBufferChunks holds at least 3 s of audio in chunks of 10 ms or more.
+	recorderAudioBufferChunks = 300
 	// silenceGap is how long a segment may get no PCM before its writer fills
 	// the outage with silence (D1); well above the capture chunk interval.
 	silenceGap = time.Second
