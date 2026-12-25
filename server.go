@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -8,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -352,7 +355,7 @@ func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 
 // staticETag identifies the embedded asset build. Assets only change with a
 // new binary, so release builds let clients revalidate with a conditional
-// request instead of re-downloading ~100 KB of scripts on every page load.
+// request instead of re-downloading them on every page load.
 // Dev builds share one version string, so they skip caching entirely.
 var staticETag = func() string {
 	if Version == "dev" {
@@ -367,19 +370,53 @@ func serveStaticFile(w http.ResponseWriter, r *http.Request, path string) bool {
 	if !ok {
 		return false
 	}
+	content, etag, encoding := file.content, staticETag, ""
+	if acceptsGzip(r.Header) {
+		if gz := file.gzipped(); gz != nil {
+			content, encoding = gz, "gzip"
+			// Not "-gzip": Caddy's encode handler strips that suffix from
+			// If-None-Match.
+			etag = strings.TrimSuffix(etag, `"`) + `-gz"`
+		}
+	}
 	w.Header().Set("Content-Type", file.contentType)
+	w.Header().Set("Vary", "Accept-Encoding")
 	if staticETag != "" {
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("ETag", staticETag)
-		if r.Header.Get("If-None-Match") == staticETag {
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return true
 		}
 	}
-	if _, err := w.Write(file.content); err != nil {
+	if encoding != "" {
+		w.Header().Set("Content-Encoding", encoding)
+	}
+	if _, err := w.Write(content); err != nil {
 		slog.Error("failed to write static file", "file", path, "error", err)
 	}
 	return true
+}
+
+// acceptsGzip reports whether the Accept-Encoding header allows gzip. An entry
+// for gzip overrules "*", and a weight of 0 forbids a coding.
+func acceptsGzip(h http.Header) bool {
+	accepted := false
+	for entry := range strings.SplitSeq(strings.Join(h.Values("Accept-Encoding"), ","), ",") {
+		coding, params, err := mime.ParseMediaType(entry)
+		if err != nil || (coding != "gzip" && coding != "*") {
+			continue
+		}
+		weight := 1.0
+		if q, ok := params["q"]; ok {
+			weight, _ = strconv.ParseFloat(q, 64) // 0 if q is not a number.
+		}
+		if coding == "gzip" {
+			return weight > 0
+		}
+		accepted = weight > 0
+	}
+	return accepted
 }
 
 // handleLogin serves the login page and processes form submissions.
@@ -461,9 +498,28 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 type staticFile struct {
 	contentType string
 	content     []byte
+
+	gzipOnce    sync.Once
+	gzipContent []byte
 }
 
-var staticFiles = map[string]staticFile{
+// gzipped returns the content compressed with gzip, or nil if that is not
+// smaller. The first call compresses, so that start-up does not wait for it.
+func (f *staticFile) gzipped() []byte {
+	f.gzipOnce.Do(func() {
+		var buf bytes.Buffer
+		// The level is valid and a bytes.Buffer accepts every write.
+		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		_, _ = zw.Write(f.content)
+		_ = zw.Close()
+		if buf.Len() < len(f.content) {
+			f.gzipContent = buf.Bytes()
+		}
+	})
+	return f.gzipContent
+}
+
+var staticFiles = map[string]*staticFile{
 	"/style.css":       {contentType: "text/css", content: []byte(styleCSS)},
 	"/app.js":          {contentType: "application/javascript", content: []byte(appJS)},
 	"/eventHelpers.js": {contentType: "application/javascript", content: []byte(eventHelpersJS)},
