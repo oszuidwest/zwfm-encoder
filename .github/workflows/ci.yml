@@ -47,6 +47,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # The go job's key hashes go.mod. Under the same key, this faster job
+          # would save first, without the race and vet builds the go job needs.
+          cache-dependency-path: go.sum
 
       - name: Build and vet for windows
         env:

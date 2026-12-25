@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # Keeps the go job's cache key free, as in ci.yml.
+          cache-dependency-path: go.sum
 
       - name: Build the packages and the MP3 tests
         env:
