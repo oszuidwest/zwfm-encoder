@@ -1,8 +1,6 @@
 (function initEventHelpers(root) {
     const MS_PER_SECOND = 1000;
     const MS_PER_MINUTE = 60 * MS_PER_SECOND;
-    // Keep in sync with internal/eventlog/logger.go MaxReadLimit.
-    const EVENT_MAX_READ_LIMIT = 500;
 
     const formatSmartDuration = (ms) => {
         if (ms < MS_PER_SECOND) return `${Math.round(ms)}ms`;
@@ -16,7 +14,6 @@
     };
 
     root.eventUIHelpers = {
-        EVENT_MAX_READ_LIMIT,
         formatSmartDuration,
     };
 })(globalThis);

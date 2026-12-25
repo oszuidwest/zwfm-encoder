@@ -17,6 +17,7 @@ const TEST_FEEDBACK_MS = 2000;
 const TOAST_DURATION_SUCCESS = 3000;
 const TOAST_DURATION_ERROR = 5000;
 const BANNER_AUTO_HIDE_MS = 10000;
+const EVENT_LIMIT = 500; // Keep in sync with MaxReadLimit in internal/eventlog/logger.go.
 const MAX_TOASTS = 3;
 const CONNECT_CONFIRM_MS = readCSSDuration('--duration-attention', 400);
 
@@ -1542,7 +1543,6 @@ document.addEventListener('alpine:init', () => {
             if (reset) {
                 this.eventHistoryGroups = normalizeEventGroups();
                 this.eventOpenRows = {};
-                this.eventsLimitReached = false;
             }
             // Capture the counter before the request so events logged while it is
             // in flight still trigger one more refresh on the next tick rather
@@ -1551,7 +1551,7 @@ document.addEventListener('alpine:init', () => {
             this.eventsError = '';
             this.eventsLoading = true;
             try {
-                const data = await requestJSON(`/api/events?limit=${EVENT_HELPERS.EVENT_MAX_READ_LIMIT}&offset=0`);
+                const data = await requestJSON(`/api/events?limit=${EVENT_LIMIT}`);
                 this.eventHistoryGroups = normalizeEventGroups(data.groups);
                 this.eventsLimitReached = Boolean(data.has_more);
                 this.lastEventSeq = seqAtLoad;
@@ -1577,7 +1577,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         eventWindowLimitMessage() {
-            return `Showing the ${EVENT_HELPERS.EVENT_MAX_READ_LIMIT} most recent events`;
+            return `Showing the ${EVENT_LIMIT} most recent events`;
         },
 
         // eventGroupCount returns how many items the named section contributes.

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1213,7 +1212,7 @@ func (s *Server) handleAPIEventsFromPath(w http.ResponseWriter, r *http.Request,
 	}
 
 	if logPath == "" {
-		s.writeEvents(w, r, emptyResponse)
+		s.writeJSON(w, http.StatusOK, emptyResponse)
 		return
 	}
 
@@ -1226,30 +1225,17 @@ func (s *Server) handleAPIEventsFromPath(w http.ResponseWriter, r *http.Request,
 
 	views := eventlog.DecorateEvents(eventList)
 	streamExists := func(streamID string) bool { return s.config.Stream(streamID) != nil }
-	s.writeEvents(w, r, map[string]any{
+	// Keep secrets out of this answer: it is compressed and also holds error
+	// texts from remote servers (BREACH).
+	body, err := json.Marshal(map[string]any{
 		"events":   views,
 		"groups":   eventlog.GroupEvents(views, streamExists),
 		"has_more": hasMore,
 	})
-}
-
-// writeEvents sends event history, with gzip if the client accepts it. The
-// history must hold no secret: it also has error texts from remote servers, and
-// next to those the compressed length can reveal a secret (BREACH).
-func (s *Server) writeEvents(w http.ResponseWriter, r *http.Request, history map[string]any) {
-	body, err := json.Marshal(history)
 	if err != nil {
-		slog.Error("failed to encode event history", "error", err)
+		slog.Error("failed to encode events", "error", err)
 		s.writeError(w, http.StatusInternalServerError, "Could not read event history")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Vary", "Accept-Encoding")
-	if acceptsGzip(r.Header) {
-		w.Header().Set("Content-Encoding", "gzip")
-		body = compress(body, gzip.BestSpeed)
-	}
-	if _, err := w.Write(body); err != nil {
-		slog.Error("failed to write event history", "error", err)
-	}
+	writeCompressible(w, r, "application/json", body)
 }
