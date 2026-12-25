@@ -42,6 +42,14 @@ func (b *Backoff) Current() time.Duration {
 	return jitter(b.current)
 }
 
+// CurrentUpTo returns the current delay, capped at limit, plus jitter. The
+// delay itself keeps growing past limit.
+func (b *Backoff) CurrentUpTo(limit time.Duration) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return jitter(min(b.current, limit))
+}
+
 // jitter adds up to 50% of d at random so that retries do not run in lockstep.
 func jitter(d time.Duration) time.Duration {
 	if d < 2 {

@@ -943,6 +943,11 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 
 		retryDelay := backoff.Current()
 		retryCount := m.RetryCount(streamID)
+		// Not for a listener: its rebind can resolve a host name under m.mu,
+		// which blocks the audio of every stream and recorder.
+		if owned.mode != types.StreamModeListener && retryCount <= types.CallerFastRetries {
+			retryDelay = backoff.CurrentUpTo(types.CallerMaxRetryDelay)
+		}
 		slog.Info("stream stopped, waiting before retry",
 			"stream_id", streamID, "delay", retryDelay, "retry", retryCount)
 		m.emitIfOwned(streamID, owned, "stream_retry",
