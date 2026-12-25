@@ -150,7 +150,7 @@ func (a *analyzer) spectrum(pcm [2][]float32, block int, active bool) {
 			h = &a.noise[ch]
 			if ch < 2 {
 				var loud float32
-				for i, c := range a.equal {
+				for i, c := range &a.equal {
 					loud += mul(c, e[i])
 				}
 				a.loudness[ch] = float32(float64(loud) * (1.0 / (14752 * 14752) / 512))

@@ -58,7 +58,7 @@ func (c *coding) scaleCost(reuse bool) bool {
 	if !reuse {
 		c.scaleBits = tooMany
 	}
-	for k, p := range slen {
+	for k, p := range &slen {
 		if top[0] >= 1<<p[0] || top[1] >= 1<<p[1] {
 			continue
 		}
