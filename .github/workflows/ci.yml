@@ -55,8 +55,13 @@ jobs:
           go build ./...
           go vet ./...
 
+      # Both packages come from Ubuntu. An outage of the runner's preinstalled
+      # Microsoft package source must not fail the job.
       - name: Install libmp3lame and FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libmp3lame0 ffmpeg
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmp3lame0 ffmpeg
 
       # The libmp3lame loader must work with cgo disabled.
       - name: Test with libmp3lame and a real FFmpeg
@@ -73,6 +78,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
+    env:
+      FFMPEG_VERSION: '9.1.0'
 
     steps:
       - uses: actions/checkout@v7
@@ -84,24 +91,31 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Test native UDP interface metadata and receiver behavior
-        env:
-          CGO_ENABLED: '1'
-        run: go test -race -shuffle=on -count=1 -v ./internal/dante
-
-      - name: Test the WASAPI capture lifecycle and device list
-        env:
-          CGO_ENABLED: '1'
-        run: go test -race -shuffle=on -count=1 -v ./internal/audio/...
+      - name: Cache FFmpeg
+        id: ffmpeg
+        uses: actions/cache@v6
+        with:
+          path: C:\ffmpeg
+          key: ffmpeg-windows-${{ env.FFMPEG_VERSION }}
 
       - name: Install FFmpeg
-        run: choco install ffmpeg -y --no-progress
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          choco install ffmpeg --version $env:FFMPEG_VERSION -y --no-progress
+          New-Item -ItemType Directory C:\ffmpeg | Out-Null
+          Get-ChildItem C:\ProgramData\chocolatey\lib\ffmpeg\tools -Recurse -Include ffmpeg.exe, ffprobe.exe |
+            Copy-Item -Destination C:\ffmpeg
 
-      - name: Test native recording file reservations and lifecycle
+      - name: Add FFmpeg to the path
+        run: |
+          Add-Content $env:GITHUB_PATH C:\ffmpeg
+          C:\ffmpeg\ffmpeg.exe -version
+
+      - name: Test Dante, WASAPI capture and recording files
         env:
           CGO_ENABLED: '1'
           REQUIRE_FFMPEG: '1'
-        run: go test -race -shuffle=on -count=1 -v ./internal/recording
+        run: go test -race -shuffle=on -count=1 -v ./internal/dante ./internal/audio/... ./internal/recording
 
       - name: Test streaming with a real FFmpeg
         env:
