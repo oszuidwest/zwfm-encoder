@@ -304,8 +304,8 @@ outbox.
     already confirmed the object.
 
   The scan builds an in-memory index that afterwards changes only together
-  with a ticket write, or in memory alone when a write fails, so a backoff
-  still holds, or when a successful upload ends the wait of others. A ticket
+  with a ticket write, or in memory alone: when a write fails, so a backoff
+  still holds, and when a successful upload ends the wait of others. A ticket
   the scan cannot read is left on disk, counted as lost, and pauses retention
   and destination pruning until a restart reads it. Pending, overdue, failed
   and lost counts all come from that index (I6). The in-memory channel,
@@ -374,8 +374,8 @@ failure classes have different guarantees.
   recordings go before retries, so a backlog for a dead destination does not
   take every turn. Each transfer already sends up to five multipart parts in
   parallel. Backoff goes from 1 minute up to a cap of 1 hour, with no
-  abandonment (R3). A successful upload makes the other recordings that wait
-  for its destination due at once, after new recordings and earlier due retries.
+  abandonment (R3). A successful upload makes the retries that wait for the
+  same destination due now.
 - **Overdue alerting.** A recording becomes overdue two hours after it was
   finalized and became ready (D2). A single "uploads overdue" alert covers the overdue set. It
   clears when no overdue recordings remain.
