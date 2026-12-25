@@ -63,7 +63,8 @@ type historicalIncident struct {
 	startTs    int64
 	endTs      int64
 	durationMs int64
-	attempts   int
+	failures   int
+	retries    int
 	dump       bool
 	stopped    bool // ended by a stop or stream removal rather than recovery
 	events     []groupedEvent
@@ -316,9 +317,12 @@ func (i *historicalIncident) add(event groupedEvent) {
 	if duration := detailInt64(event.details, "duration_ms"); duration > 0 {
 		i.durationMs = duration
 	}
-	// A storage incident logs again when it switches between low and unavailable; that is not a retry.
-	if event.view.Reason == ReasonProblem && event.view.Type != RecordingStorageLow {
-		i.attempts++
+	switch {
+	case event.view.Type == StreamRetry || event.view.Type == UploadRetry:
+		i.retries++
+	// Storage can switch between low and unavailable within one incident; that is not a new failure.
+	case event.view.Reason == ReasonProblem && event.view.Type != RecordingStorageLow:
+		i.failures++
 	}
 	if event.view.Severity == SeverityError {
 		i.severity = SeverityError
@@ -360,8 +364,9 @@ func incidentItem(incident *historicalIncident, status string) EventGroupItem {
 	if ended && duration > 0 {
 		chips = append(chips, formatSmartDuration(duration))
 	}
-	if incident.attempts > 1 {
-		chips = append(chips, fmt.Sprintf("%d tries", incident.attempts))
+	// The counts overlap: a failed attempt usually logs both events, a clean stream exit only a retry.
+	if tries := max(incident.failures, incident.retries); tries > 1 {
+		chips = append(chips, fmt.Sprintf("%d tries", tries))
 	}
 	if incident.dump {
 		chips = append(chips, "audio dump")
