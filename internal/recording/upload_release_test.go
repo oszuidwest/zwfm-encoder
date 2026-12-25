@@ -27,7 +27,7 @@ func TestUploadSuccessEndsWaitOfItsDestination(t *testing.T) {
 	}
 	add("failing", fresh.Dest, ticketReady, ready, now.Add(-time.Minute))
 	add("oldest", fresh.Dest, ticketReady, now.Add(-9*time.Hour), later)
-	add("waiting", fresh.Dest, ticketReady, now.Add(-8*time.Hour), later)
+	add("waiting", fresh.Dest, ticketReady, now.Add(-time.Hour), later)
 	add("elsewhere", "elsewhere", ticketReady, now, later)
 	add("cleanup", fresh.Dest, ticketDelivered, now, later)
 
