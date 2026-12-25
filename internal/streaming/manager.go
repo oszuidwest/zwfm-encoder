@@ -34,6 +34,14 @@ const audioBufferSize = 5
 // inside a packet.
 const encoderStdoutBufferSize = 3 * srtfanout.PayloadSize
 
+// Listeners without clients need some audio, or a broken encoder stays unnoticed.
+const (
+	idleTestBytes   = 100 * pcmts.BlockBytes // 1 s
+	idlePeriodBytes = 60 * idleTestBytes
+	// opusPacketBytes must match the PCM in one PES packet of pcmts.OpusMuxer.
+	opusPacketBytes = 10 * pcmts.BlockBytes
+)
+
 // Variables so lifecycle tests can shorten escalation without changing production defaults.
 var (
 	encoderRunSignalTimeout = 5 * time.Second
@@ -96,6 +104,10 @@ type encoderRun struct {
 	wg         sync.WaitGroup
 	stdoutDone chan struct{}
 	startedAt  time.Time
+
+	// Guarded by Stream.encoderMu.
+	heard int // captured bytes modulo idlePeriodBytes
+	fed   int // queued bytes modulo opusPacketBytes, including dropped chunks
 }
 
 // closeAudioCh safely closes the audio channel exactly once.
@@ -673,20 +685,35 @@ func (m *Manager) WriteAudioFanOutShared(copyChunk func() []byte) {
 }
 
 // offerAudioLazy sends a fan-out chunk to the caller queue or active listener
-// encoder. It invokes copyChunk only after confirming a live destination, so the
-// fan-out path can share one cloned slice and skip cloning when no stream can
-// receive audio.
+// encoder; without clients, the latter gets only the test seconds. It invokes
+// copyChunk only after confirming a live destination, so the fan-out path can
+// share one cloned slice and skip cloning when no stream can receive audio.
 func (s *Stream) offerAudioLazy(streamID string, copyChunk func() []byte) {
 	if s.mode == types.StreamModeListener {
-		s.encoderMu.RLock()
+		s.encoderMu.Lock()
+		defer s.encoderMu.Unlock()
 		run := s.encoder
-		if run != nil && run.audioCh != nil {
-			s.offerAudio(streamID, run.audioCh, copyChunk(), "listener encoder audio buffer full, dropping chunk")
+		if run == nil || run.audioCh == nil {
+			return
 		}
-		s.encoderMu.RUnlock()
+		idle := s.fanout != nil && s.fanout.ClientCount() == 0
+		if chunk := run.takeAudio(copyChunk(), idle); len(chunk) > 0 {
+			s.offerAudio(streamID, run.audioCh, chunk, "listener encoder audio buffer full, dropping chunk")
+		}
 		return
 	}
 	s.offerAudio(streamID, s.audioCh, copyChunk(), "audio buffer full, dropping chunk")
+}
+
+func (r *encoderRun) takeAudio(chunk []byte, idle bool) []byte {
+	inTest := r.heard < idleTestBytes
+	r.heard = (r.heard + len(chunk)) % idlePeriodBytes
+	if idle && !inTest {
+		// A partly filled Opus packet would give the next client old audio.
+		chunk = chunk[:min(len(chunk), (opusPacketBytes-r.fed)%opusPacketBytes)]
+	}
+	r.fed = (r.fed + len(chunk)) % opusPacketBytes
+	return chunk
 }
 
 func (s *Stream) offerAudio(streamID string, ch chan []byte, buf []byte, logMessage string) {
