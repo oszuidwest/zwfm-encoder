@@ -3,6 +3,7 @@ package lame
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"testing"
 )
 
@@ -29,5 +30,15 @@ func TestTables(t *testing.T) {
 	}
 	if got, want := fmt.Sprintf("%x", h.Sum(nil)), "4788fd5ae284cb22deaa7f9a772c0b23c9a01b718ea8277a9834eabfc28ef622"; got != want {
 		t.Errorf("digest %s, want %s", got, want)
+	}
+}
+
+// vbrpsy_mask_add indexes its table with (int)(log10(ratio) * 16).
+func TestMaskBoostBounds(t *testing.T) {
+	index := func(ratio float32) int { return int(math.Log10(float64(ratio)) * 16) }
+	for i, step := range maskBoost {
+		if below := math.Nextafter32(step.upper, 0); index(below) != i || index(step.upper) != i+1 {
+			t.Errorf("bound %d: index %d just below it and %d at it", i, index(below), index(step.upper))
+		}
 	}
 }

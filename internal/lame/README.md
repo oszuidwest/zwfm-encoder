@@ -2,7 +2,7 @@
 
 A Go port of the LAME 4.1 MP3 encoder. It uses only the Go standard library: no cgo, no shared library to install and no assembly.
 
-The port covers what a radio encoder needs: 48 kHz stereo in, constant bitrate joint stereo out, 64 to 320 kbit/s, at LAME's default quality. For the same input it produces the same bytes as LAME 4.1 in C on Linux, built without vector code, fast-math or fused multiply-add.
+The port covers what a radio encoder needs: 48 kHz stereo in, constant bitrate joint stereo out, 64 to 320 kbit/s, at LAME's default quality. In every comparison so far it produced the same bytes as LAME 4.1 in C on Linux, built without vector code, fast-math or fused multiply-add. [testdata/reference](testdata/reference/README.md) names the one known difference in rounding.
 
 Not included: variable and average bitrate, other sample rates and resampling, mono and other channel modes, other quality settings, tags, decoding and ReplayGain.
 

@@ -128,6 +128,8 @@ type trial struct {
 }
 
 // athAdjust scales the absolute hearing threshold in logarithmic units.
+// C ends with powf, which in glibc misses the nearest value in about one
+// call in 2000. This always returns the nearest.
 func (z *quantizer) athAdjust(a float32, bands []float32) {
 	const ref = float32(90.30873362)
 	w := max(0, float32(1+mul64(math.Log10(float64(mul(a, a))), float64(10/ref))))

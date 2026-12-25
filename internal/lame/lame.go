@@ -93,9 +93,6 @@ func loadPCM(pcm []byte, scale float32, left, right []float32) {
 // right sample. A trailing partial frame is dropped. Set end on the last call.
 func (e *Encoder) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
 	if e.ended {
-		if end && len(pcm) == 0 {
-			return dst, nil
-		}
 		return dst, errors.New("lame: stream already flushed")
 	}
 	var err error
