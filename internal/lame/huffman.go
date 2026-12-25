@@ -48,7 +48,6 @@ type bookGroup struct {
 
 // Indexed by peak value. All peaks above 15 share the escape books.
 var pairBooks = func() (groups [17]*bookGroup) {
-	groups[16] = escapes
 	peak := 1
 	for index, span := range [][2]int{{1, 1}, {2, 3}, {5, 6}, {7, 9}, {10, 12}, {13, 15}} {
 		g := &bookGroup{first: span[0], last: span[1], index: index}
@@ -61,12 +60,25 @@ var pairBooks = func() (groups [17]*bookGroup) {
 			groups[peak] = g
 		}
 	}
-	// Book 14 estimates book 16 with one escape bit.
-	for i, v := range escapes.length {
-		groups[15].length[i] |= uint64(uint16(v)+uint16(v>>32)) << 16
+	// The escape books share a 16x16 alphabet. Count symbols needing
+	// extra bits in the third field, including values exactly equal to 15.
+	groups[16] = &bookGroup{first: 16, last: 31, index: 6}
+	for i, v := range books[16].length {
+		var esc uint64
+		if i/16 == 15 {
+			esc++
+		}
+		if i%16 == 15 {
+			esc++
+		}
+		groups[16].length[i] = uint64(v) | uint64(books[24].length[i])<<16 | esc<<32
+		// Book 14 estimates book 16 with one escape bit.
+		groups[15].length[i] |= (uint64(v) + esc) << 16
 	}
 	return
 }()
+
+var escapes = pairBooks[16]
 
 // Escape books encode all magnitudes from 15 up as symbol 15.
 // Keep the pair index a byte so the lookup covers its full range.
@@ -76,23 +88,6 @@ func escapeIndex(left, right int) byte {
 	r := right | (15-right)>>(bits.UintSize-1)
 	return byte(l<<4 | r&15)
 }
-
-var escapes = func() *bookGroup {
-	g := &bookGroup{first: 16, last: 31, index: 6}
-	// The escape books share a 16x16 alphabet. Count symbols needing
-	// extra bits in the third field, including values exactly equal to 15.
-	for i, v := range books[16].length {
-		esc := 0
-		if i/16 == 15 {
-			esc++
-		}
-		if i%16 == 15 {
-			esc++
-		}
-		g.length[i] = uint64(v) | uint64(books[24].length[i])<<16 | uint64(esc)<<32
-	}
-	return g
-}()
 
 // Accumulate lengths for the predicted alphabet while finding the real
 // peak. A byte index stays in bounds even for an incorrect guess.

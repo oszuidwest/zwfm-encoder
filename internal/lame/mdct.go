@@ -29,7 +29,7 @@ func analyze(pcm []float32, prev, next *bands, kind blockType, cutoff int, spect
 		}
 	}
 	constants := mdctWindow[short][:]
-	for band, col := range bandOrder {
+	for band, col := range &bandOrder {
 		offset := 18 * band
 		out := spectrum[offset : offset+18]
 		if band >= cutoff {
