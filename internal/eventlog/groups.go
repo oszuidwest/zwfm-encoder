@@ -316,7 +316,7 @@ func (i *historicalIncident) add(event groupedEvent) {
 	if duration := detailInt64(event.details, "duration_ms"); duration > 0 {
 		i.durationMs = duration
 	}
-	// One event per try: a clean stream exit logs a retry without an error, and
+	// One event per try: a clean caller exit logs a retry without an error, and
 	// an upload logs its retry only when the next attempt starts.
 	switch event.view.Type {
 	case StreamRetry, UploadFailed, RecorderError:
