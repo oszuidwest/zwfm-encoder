@@ -47,6 +47,11 @@ var alpineJS string
 //go:embed THIRD_PARTY_NOTICES
 var thirdPartyNotices string
 
+// lameLicense completes thirdPartyNotices, which ends with LAME.
+//
+//go:embed internal/lame/COPYING
+var lameLicense string
+
 // faviconSVG is the embedded favicon SVG template.
 //
 //go:embed web/favicon.svg

@@ -174,7 +174,7 @@ scenario needs a seam the redesign introduces (section 6).
 | I7 | After `Manager.Stop` no recorder runs until the next `Start`. The saved configuration is what runs. | `ConfigApplies/*`; white-box: `TestStartRecorderRefusesStart` |
 | I8 | A failure stays visible until a later success or an operator action clears it. | `ErrorStaysVisible/*` |
 | I9 | Nothing deletes an undelivered recording except the operator. | white-box: `TestCleanupLocalFilesDeletesOnlyExpiredOwnedFiles`, `TestOutboxKeepsTicketItCannotRead` (also after a restart) |
-| I10 | An undelivered recording is retried until delivered, and is alerted as overdue after a threshold. | `Overdue/*`; white-box: `TestRecoveredUploadKeepsAgeAndBackoff` (after a restart) |
+| I10 | An undelivered recording is retried until delivered, and is alerted as overdue after a threshold. | `Overdue/*`; white-box: `TestRecoveredUploadKeepsAgeAndBackoff` (after a restart), `TestDeadDestinationLeavesTurnsForOthers` |
 | I11 | An input change or source restart does not cut a recording (R1). | encoder tests `TestRestartsKeepRecordingsRunning`, `TestRestartsKeepActiveRecordingInOneFile` |
 | I12 | During an input outage the file keeps pace with wall-clock time (silence), and a segment with only silence is discarded (D1). | `KeepsPace/*` |
 
@@ -328,8 +328,8 @@ failure classes have different guarantees.
   - Opus is encoded in-process. It holds frames until their 100 ms PES is
     complete, so a crash can also lose those frames and the encoder's 6.5 ms
     lookahead.
-  - MP3 is encoded in-process through libmp3lame. A crash also loses the
-    audio libmp3lame has not yet emitted.
+  - A crash also loses any audio still buffered by the built-in LAME
+    MP3 encoder.
   - MP3 and MPEG-TS stay playable up to the last complete frame.
 - **Power loss.** The page cache is lost.
   - While recording, a helper fsyncs the output every W = 30 seconds (D4).
@@ -370,9 +370,11 @@ failure classes have different guarantees.
 
 ### 4.4 Uploader: one per manager, owns all upload I/O
 
-- **One worker** takes the oldest ticket whose next attempt is due; each
-  transfer already sends up to five multipart parts in parallel. Backoff goes
-  from 1 minute up to a cap of 1 hour, with no abandonment (R3).
+- **One worker** takes the ticket that is due first, the oldest on a tie, so a
+  backlog for a dead destination does not take every turn. New recordings go
+  before retries. Each transfer already sends up to five multipart parts in
+  parallel. Backoff goes from 1 minute up to a cap of 1 hour, with no
+  abandonment (R3).
 - **Overdue alerting.** A recording becomes overdue two hours after it was
   finalized and became ready (D2). A single "uploads overdue" alert covers the overdue set. It
   clears when no overdue recordings remain.

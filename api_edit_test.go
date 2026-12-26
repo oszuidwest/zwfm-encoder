@@ -25,7 +25,7 @@ import (
 // newTestEncoder returns an encoder for cfg with an input that opens and stays silent.
 func newTestEncoder(t *testing.T, cfg *config.Config) *encoder.Encoder {
 	t.Helper()
-	enc, err := encoder.New(cfg, false, filepath.Join(t.TempDir(), "events.jsonl"))
+	enc, err := encoder.New(cfg, filepath.Join(t.TempDir(), "events.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

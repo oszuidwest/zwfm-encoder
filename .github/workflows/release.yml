@@ -42,7 +42,6 @@ jobs:
          {"os":"windows","arch":"arm64","ldflags":"-H windowsgui"}]
       version: ${{ inputs.version }}
       allow-tag-rebuild: false
-      package-script: deploy/package-windows.sh
       release-body: |
         ## Installation
 
@@ -51,6 +50,6 @@ jobs:
         d=$(mktemp -d) && curl -fsSL -o "$d/install.sh" https://raw.githubusercontent.com/oszuidwest/zwfm-encoder/main/deploy/install.sh && sudo bash "$d/install.sh"
         ```
 
-        On Windows, extract the full ZIP for your processor (amd64 or arm64) and run `encoder.exe`. The ZIP includes LAME for MP3 and incident dumps.
+        On Windows, download the `.exe` for your processor (amd64 or arm64), save it as `encoder.exe` in a writable folder and run it.
     permissions:
       contents: write

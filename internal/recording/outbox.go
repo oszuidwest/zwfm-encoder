@@ -482,8 +482,11 @@ func (o *outbox) snapshot() []ticket {
 	return out
 }
 
-// nextDue returns the deliverable ticket that is due first, and how long to
-// wait when none is due yet. A delivered ticket only needs its local cleanup.
+// nextDue returns the deliverable ticket that is due first, the oldest on a
+// tie, and how long to wait when none is due yet. A new recording has a zero
+// NextAttempt, so it goes before every retry. Picking by age alone would let a
+// backlog for a dead destination take every turn. A delivered ticket only needs
+// its local cleanup.
 func (o *outbox) nextDue(now time.Time) (t ticket, due bool, wait time.Duration) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -494,7 +497,7 @@ func (o *outbox) nextDue(now time.Time) (t ticket, due bool, wait time.Duration)
 			continue
 		}
 		if !c.NextAttempt.After(now) {
-			if !due || c.ReadyAt.Before(t.ReadyAt) {
+			if !due || cmp.Or(c.NextAttempt.Compare(t.NextAttempt), c.ReadyAt.Compare(t.ReadyAt)) < 0 {
 				t, due = c, true
 			}
 			continue

@@ -65,7 +65,6 @@ var ErrRecordingNotAvailable = errors.New("recording not available")
 // Encoder is the audio capture and distribution engine.
 type Encoder struct {
 	config              *config.Config
-	mp3Available        bool
 	openDanteSource     func(context.Context, string) (source, error)
 	OpenNativeCapture   func(context.Context, string) (audio.Source, error) // Tests may replace it before Start.
 	abandonedOpen       chan struct{}                                       // closed when an abandoned open and any source it returned have ended; source loop only
@@ -123,7 +122,7 @@ type Encoder struct {
 type source = audio.Source
 
 // New creates an Encoder with the given configuration and event log.
-func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, error) {
+func New(cfg *config.Config, eventLogPath string) (*Encoder, error) {
 	snap := cfg.Snapshot()
 	logger, err := eventlog.NewLogger(eventLogPath)
 	if err != nil {
@@ -142,7 +141,6 @@ func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, 
 	orchestrator := notify.NewAlertOrchestrator(cfg, dispatcher)
 
 	dumpManager := silencedump.NewManager(
-		mp3Available,
 		snap.WebPort,
 		snap.SilenceDumpEnabled,
 		snap.SilenceDumpRetentionDays,
@@ -155,7 +153,6 @@ func New(cfg *config.Config, mp3Available bool, eventLogPath string) (*Encoder, 
 
 	e := &Encoder{
 		config:            cfg,
-		mp3Available:      mp3Available,
 		OpenNativeCapture: audio.OpenCapture,
 		openDanteSource: func(ctx context.Context, input string) (source, error) {
 			return dante.Open(ctx, input)
@@ -285,11 +282,6 @@ func (e *Encoder) State() types.EncoderState {
 // Stream returns the stream configuration for the given ID.
 func (e *Encoder) Stream(streamID string) *types.Stream {
 	return e.config.Stream(streamID)
-}
-
-// MP3Available reports whether libmp3lame was available at startup.
-func (e *Encoder) MP3Available() bool {
-	return e.mp3Available
 }
 
 // IsRunning reports whether the encoder is in running state.

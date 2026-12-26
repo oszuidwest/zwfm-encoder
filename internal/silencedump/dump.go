@@ -310,7 +310,6 @@ func encodeToMP3(
 		return result
 	}
 	mp3, err := enc.AppendPCM(nil, pcm, true)
-	_ = enc.Close()
 	if err != nil {
 		result.Error = fmt.Errorf("encode mp3: %w", err)
 		return result

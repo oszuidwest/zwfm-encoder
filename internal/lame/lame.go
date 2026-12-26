@@ -1,178 +1,129 @@
-// Package lame encodes PCM as MP3 with a dynamically loaded libmp3lame.
+/*
+ *      LAME MP3 encoding engine
+ *
+ *      Copyright (c) 1999-2000 Mark Taylor
+ *      Copyright (c) 2000-2005 Takehiro Tominaga
+ *      Copyright (c) 2000-2019 Robert Hegemann
+ *      Copyright (c) 2000-2005 Gabriel Bouvigne
+ *      Copyright (c) 2000-2004 Alexander Leidinger
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Library General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Library General Public License for more details.
+ *
+ * You should have received a copy of the GNU Library General Public
+ * License along with this library; if not, write to the
+ * Free Software Foundation, Inc., 59 Temple Place - Suite 330,
+ * Boston, MA 02111-1307, USA.
+ */
+// Adapted to Go in December 2026 from the LAME 4.1 input and flush paths.
+// Bitrate selection from util.c, Copyright (c) 1999 Albert L Faber
+// and Copyright (c) 2000-2005 Alexander Leidinger.
+
+// Package lame encodes 48 kHz stereo s16le PCM as joint-stereo CBR MP3.
 package lame
 
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
-	"sync"
-
-	"github.com/ebitengine/purego"
 )
 
-const (
-	sampleRate = 48000
-	channels   = 2
-	frameBytes = channels * 2
+// Version is the LAME release this port follows.
+const Version = "4.1"
 
-	// modeJointStereo and vbrOff match JOINT_STEREO and vbr_off in lame.h.
-	modeJointStereo = 1
-	vbrOff          = 0
-)
-
-// ErrUnavailable indicates that libmp3lame or a required symbol could not be loaded.
-var ErrUnavailable = errors.New("libmp3lame not found")
-
-type lib struct {
-	version          func() string
-	initFlags        func() uintptr
-	setNumChannels   func(gfp uintptr, n int32) int32
-	setInSampleRate  func(gfp uintptr, hz int32) int32
-	setOutSampleRate func(gfp uintptr, hz int32) int32
-	setBrate         func(gfp uintptr, kbit int32) int32
-	setMode          func(gfp uintptr, mode int32) int32
-	setVBR           func(gfp uintptr, mode int32) int32
-	setWriteVbrTag   func(gfp uintptr, on int32) int32
-	initParams       func(gfp uintptr) int32
-	encodeInterleave func(gfp uintptr, pcm *int16, samples int32, out *byte, size int32) int32
-	encodeFlush      func(gfp uintptr, out *byte, size int32) int32
-	closeFlags       func(gfp uintptr) int32
-}
-
-// setupMu serializes LAME setup because lame_init_params writes shared quantization tables.
-var setupMu sync.Mutex
-
-var load = sync.OnceValues(func() (*lib, error) {
-	var errs []error
-	for _, name := range candidates {
-		handle, err := openLibrary(name)
-		if err == nil {
-			return bind(handle)
-		}
-		errs = append(errs, err)
-	}
-	return nil, fmt.Errorf("%w: %w", ErrUnavailable, errors.Join(errs...))
-})
-
-// bind translates purego's panic on a missing symbol into [ErrUnavailable].
-func bind(handle uintptr) (l *lib, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			l, err = nil, fmt.Errorf("%w: %v", ErrUnavailable, r)
-		}
-	}()
-	l = &lib{}
-	for name, fn := range map[string]any{
-		"get_lame_version":               &l.version,
-		"lame_init":                      &l.initFlags,
-		"lame_set_num_channels":          &l.setNumChannels,
-		"lame_set_in_samplerate":         &l.setInSampleRate,
-		"lame_set_out_samplerate":        &l.setOutSampleRate,
-		"lame_set_brate":                 &l.setBrate,
-		"lame_set_mode":                  &l.setMode,
-		"lame_set_VBR":                   &l.setVBR,
-		"lame_set_bWriteVbrTag":          &l.setWriteVbrTag,
-		"lame_init_params":               &l.initParams,
-		"lame_encode_buffer_interleaved": &l.encodeInterleave,
-		"lame_encode_flush":              &l.encodeFlush,
-		"lame_close":                     &l.closeFlags,
-	} {
-		purego.RegisterLibFunc(fn, handle, name)
-	}
-	return l, nil
-}
-
-// Version returns the libmp3lame version, or an error if any required symbol is unavailable.
-func Version() (string, error) {
-	l, err := load()
-	if err != nil {
-		return "", err
-	}
-	return l.version(), nil
-}
-
-// Encoder converts 48 kHz s16le stereo PCM to constant-bitrate joint-stereo MP3.
-// Callers must serialize access to each encoder.
+// Encoder owns one stream. Serialize calls on a given encoder.
 type Encoder struct {
-	l       *lib
-	gfp     uintptr
-	samples []int16
-	out     []byte
+	model    analyzer
+	q        quantizer
+	out      stream
+	pcm      [2][1904]float32
+	buffered int
+	ended    bool
 }
 
-// NewEncoder creates an MP3 encoder. For targets from 64 to 320 kbit/s,
-// LAME selects the nearest MPEG-1 Layer III bitrate.
+// NewEncoder selects the nearest MPEG-1 rate, rounding ties downward.
 func NewEncoder(kbit int) (*Encoder, error) {
-	l, err := load()
-	if err != nil {
-		return nil, err
+	if kbit < 64 || kbit > 320 {
+		return nil, errors.New("lame: bitrate outside 64–320 kbit/s")
 	}
-	setupMu.Lock()
-	defer setupMu.Unlock()
-	gfp := l.initFlags()
-	if gfp == 0 {
-		return nil, errors.New("lame_init failed")
+	index := 0
+	for index+1 < len(presets) && 2*kbit > presets[index].rate+presets[index+1].rate {
+		index++
 	}
-	// Keep 48 kHz even at low bitrates. Streamed output cannot backpatch a LAME tag.
-	if l.setNumChannels(gfp, channels) < 0 || l.setInSampleRate(gfp, sampleRate) < 0 ||
-		l.setOutSampleRate(gfp, sampleRate) < 0 ||
-		l.setMode(gfp, modeJointStereo) < 0 || l.setVBR(gfp, vbrOff) < 0 ||
-		l.setBrate(gfp, int32(kbit)) < 0 || l.setWriteVbrTag(gfp, 0) < 0 { //nolint:gosec // G115: LAME takes a C int.
-		l.closeFlags(gfp)
-		return nil, fmt.Errorf("configure lame for %d kbit/s", kbit)
+	p := &presets[index]
+	e := &Encoder{buffered: 528} // ENCDELAY - MDCTDELAY
+	e.model.init(p)
+	// optimum_bandwidth runs before FindNearestBitrate. The bandwidth
+	// lookup rounds midpoint ties up, the MPEG bitrate lookup rounds down.
+	if index+1 < len(presets) && 2*kbit == p.rate+presets[index+1].rate {
+		e.model.cutoff = presets[index+1].cutoff
 	}
-	if code := l.initParams(gfp); code < 0 {
-		l.closeFlags(gfp)
-		return nil, fmt.Errorf("lame_init_params failed: %d", code)
-	}
-	return &Encoder{l: l, gfp: gfp}, nil
+	e.q.init(p)
+	e.out.index = index + 5
+	e.out.payload = 3*p.rate - 36
+	return e, nil
 }
 
-// AppendPCM appends encoded MP3 to dst. Like the other pcmts muxers, it takes
-// whole sample frames; a trailing partial frame is dropped. When end is true,
-// it also flushes LAME.
+func (e *Encoder) frame(dst []byte) ([]byte, error) {
+	var gr [2]granule
+	mode := e.model.frame(&e.pcm, &gr)
+	e.q.encode(&gr, mode, e.model.ath)
+	for ch := range 2 {
+		e.buffered = copy(e.pcm[ch][:], e.pcm[ch][1152:])
+	}
+	return e.out.write(dst, &e.q, &gr, mode)
+}
+
+// loadPCM splits interleaved samples and applies the volume of the preset.
+func loadPCM(pcm []byte, scale float32, left, right []float32) {
+	for i := range left {
+		v := binary.LittleEndian.Uint32(pcm[4*i:])
+		left[i] = mul(float32(int16(v)), scale)
+		right[i] = mul(float32(int16(v>>16)), scale)
+	}
+}
+
+// AppendPCM appends output to dst. Each input frame holds a left and
+// right sample. A trailing partial frame is dropped. Set end on the last call.
 func (e *Encoder) AppendPCM(dst, pcm []byte, end bool) ([]byte, error) {
-	if e.gfp == 0 {
-		return dst, errors.New("lame encoder closed")
+	if e.ended {
+		return dst, errors.New("lame: stream already flushed")
 	}
-	if frames := len(pcm) / frameBytes; frames > 0 {
-		e.samples = grow(e.samples, frames*channels)
-		for i := range e.samples {
-			e.samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:])) //nolint:gosec // G115: s16le samples
+	var err error
+	for len(pcm) >= 4 {
+		n := min(len(pcm)/4, len(e.pcm[0])-e.buffered)
+		scale := e.model.preset.scale
+		loadPCM(pcm, scale, e.pcm[0][e.buffered:][:n], e.pcm[1][e.buffered:][:n])
+		pcm = pcm[4*n:]
+		e.buffered += n
+		if e.buffered == len(e.pcm[0]) {
+			dst, err = e.frame(dst)
+			if err != nil {
+				e.ended = true
+				return dst, err
+			}
 		}
-		e.out = grow(e.out, frames*5/4+7200)                                                         // The lame.h size estimate uses samples per channel.
-		n := e.l.encodeInterleave(e.gfp, &e.samples[0], int32(frames), &e.out[0], int32(len(e.out))) //nolint:gosec // G115: LAME takes C int lengths.
-		if n < 0 {
-			return dst, fmt.Errorf("lame_encode_buffer_interleaved failed: %d", n)
+	}
+	if !end {
+		return dst, nil
+	}
+	e.ended = true
+	// lame_encode_flush. Include one delay frame plus any partial input.
+	frames := 1 + (e.buffered-528+1151)/1152
+	for range frames {
+		for ch := range 2 {
+			clear(e.pcm[ch][e.buffered:])
 		}
-		dst = append(dst, e.out[:n]...)
-	}
-	if end {
-		e.out = grow(e.out, 7200)                                 // Minimum flush buffer size recommended by lame.h.
-		n := e.l.encodeFlush(e.gfp, &e.out[0], int32(len(e.out))) //nolint:gosec // G115: buffer fits int32
-		if n < 0 {
-			return dst, fmt.Errorf("lame_encode_flush failed: %d", n)
+		dst, err = e.frame(dst)
+		if err != nil {
+			return dst, err
 		}
-		dst = append(dst, e.out[:n]...)
 	}
-	return dst, nil
-}
-
-// Close releases the encoder without flushing it and may be called repeatedly.
-func (e *Encoder) Close() error {
-	if e.gfp == 0 {
-		return nil
-	}
-	setupMu.Lock()
-	defer setupMu.Unlock()
-	e.l.closeFlags(e.gfp)
-	e.gfp = 0
-	return nil
-}
-
-func grow[T any](b []T, n int) []T {
-	if cap(b) < n {
-		return make([]T, n)
-	}
-	return b[:n]
+	return e.out.flush(dst), nil
 }

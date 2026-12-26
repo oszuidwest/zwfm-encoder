@@ -18,7 +18,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-var errEncoderStart = errors.New("start mp3 encoder: libmp3lame not found")
+var errEncoderStart = errors.New("start mp3 encoder: initialization failed")
 
 func failingStart(context.Context, *types.Stream) (proc.Process, error) {
 	return nil, errEncoderStart

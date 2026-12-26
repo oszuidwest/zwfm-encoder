@@ -419,7 +419,6 @@ document.addEventListener('alpine:init', () => {
 
         version: { current: '', latest: '', update_available: false, commit: '', build_time: '' },
 
-        mp3Available: true, // Assume available until we get status
         recordingAvailable: true, // Assume available until we get status
 
         // Notification test state (unified object for all test types)
@@ -765,7 +764,6 @@ document.addEventListener('alpine:init', () => {
             statusStaleTimer = setTimeout(() => {
                 if (this.ready) this.ready = { level: 'pending', label: 'Status unknown', components: [] };
             }, STATUS_STALE_MS);
-            this.mp3Available = msg.mp3_available ?? true;
             this.recordingAvailable = msg.recording_available ?? true;
 
             this.encoder.state = msg.encoder.state;

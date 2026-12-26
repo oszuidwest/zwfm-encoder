@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -8,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -241,7 +244,6 @@ func (s *Server) buildWSRuntime() types.WSRuntimeStatus {
 
 	return types.WSRuntimeStatus{
 		Type:               "status",
-		MP3Available:       s.encoder.MP3Available(),
 		RecordingAvailable: in.recordingAvailable,
 		Encoder:            status,
 		StreamStatus:       in.streamStatuses,
@@ -350,36 +352,46 @@ func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// staticETag identifies the embedded asset build. Assets only change with a
-// new binary, so release builds let clients revalidate with a conditional
-// request instead of re-downloading ~100 KB of scripts on every page load.
-// Dev builds share one version string, so they skip caching entirely.
-var staticETag = func() string {
-	if Version == "dev" {
-		return ""
-	}
-	return `"` + Version + `"`
-}()
-
-// serveStaticFile reports whether the path was found and served.
+// serveStaticFile reports whether the path was found and served. The ETag is the
+// version, because the files only change with a new binary. Dev builds share one
+// version string, so they skip caching entirely.
 func serveStaticFile(w http.ResponseWriter, r *http.Request, path string) bool {
 	file, ok := staticFiles[path]
 	if !ok {
 		return false
 	}
+	content, tag := file.content, Version
+	if acceptsGzip(r.Header) {
+		// Not "-gzip": Caddy's encode handler strips that suffix from
+		// If-None-Match.
+		content, tag = file.gzipped(), Version+"-gz"
+		w.Header().Set("Content-Encoding", "gzip")
+	}
 	w.Header().Set("Content-Type", file.contentType)
-	if staticETag != "" {
+	w.Header().Set("Vary", "Accept-Encoding")
+	if Version != "dev" {
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("ETag", staticETag)
-		if r.Header.Get("If-None-Match") == staticETag {
-			w.WriteHeader(http.StatusNotModified)
-			return true
-		}
+		w.Header().Set("ETag", `"`+tag+`"`)
 	}
-	if _, err := w.Write(file.content); err != nil {
-		slog.Error("failed to write static file", "file", path, "error", err)
-	}
+	// ServeContent would answer a range with a slice of the gzip bytes.
+	r.Header.Del("Range")
+	http.ServeContent(w, r, path, time.Time{}, bytes.NewReader(content))
 	return true
+}
+
+// acceptsGzip reports whether the Accept-Encoding header names gzip with a
+// weight above 0. A client that only sends "*" gets the plain version.
+func acceptsGzip(h http.Header) bool {
+	for entry := range strings.SplitSeq(strings.Join(h.Values("Accept-Encoding"), ","), ",") {
+		coding, params, err := mime.ParseMediaType(entry)
+		if err != nil || coding != "gzip" {
+			continue
+		}
+		q, ok := params["q"]
+		weight, _ := strconv.ParseFloat(q, 64) // 0 if q is not a number.
+		return !ok || weight > 0
+	}
+	return false
 }
 
 // handleLogin serves the login page and processes form submissions.
@@ -461,16 +473,35 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 type staticFile struct {
 	contentType string
 	content     []byte
+
+	gzipOnce    sync.Once
+	gzipContent []byte
 }
 
-var staticFiles = map[string]staticFile{
+// gzipped returns the content compressed with gzip. The first call compresses,
+// so that start-up does not wait for it.
+func (f *staticFile) gzipped() []byte {
+	f.gzipOnce.Do(func() { f.gzipContent = compress(f.content, gzip.BestCompression) })
+	return f.gzipContent
+}
+
+func compress(data []byte, level int) []byte {
+	var buf bytes.Buffer
+	// Callers pass a valid level, and a bytes.Buffer accepts every write.
+	zw, _ := gzip.NewWriterLevel(&buf, level)
+	_, _ = zw.Write(data)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+var staticFiles = map[string]*staticFile{
 	"/style.css":       {contentType: "text/css", content: []byte(styleCSS)},
 	"/app.js":          {contentType: "application/javascript", content: []byte(appJS)},
 	"/eventHelpers.js": {contentType: "application/javascript", content: []byte(eventHelpersJS)},
 	"/waveform.js":     {contentType: "application/javascript", content: []byte(waveformJS)},
 	"/icons.js":        {contentType: "application/javascript", content: []byte(iconsJS)},
 	"/alpine.min.js":   {contentType: "application/javascript", content: []byte(alpineJS)},
-	"/notices.txt":     {contentType: "text/plain; charset=utf-8", content: []byte(thirdPartyNotices)},
+	"/notices.txt":     {contentType: "text/plain; charset=utf-8", content: []byte(thirdPartyNotices + "\n" + lameLicense)},
 	// favicon.svg is served dynamically via handleFavicon
 }
 
@@ -484,14 +515,28 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	// Serve index.html with dynamic placeholders.
 	if path == "/index.html" {
 		cfg := s.config.Snapshot()
-		w.Header().Set("Content-Type", "text/html")
-		if err := indexTmpl.Execute(w, indexData{
+		var page bytes.Buffer
+		// Keep text from the request out of this page: the compressed length
+		// could then reveal the CSRF token (BREACH).
+		if err := indexTmpl.Execute(&page, indexData{
 			CSRFToken:   s.sessions.CSRFToken(r),
 			Year:        time.Now().Year(),
 			StationName: cfg.StationName,
 			//nolint:gosec // CSS from validated hex colors
 			PrimaryCSS: template.CSS(generateBrandCSS(cfg.StationColorLight, cfg.StationColorDark)),
 		}); err != nil {
+			slog.Error("failed to render index.html", "error", err)
+			http.Error(w, "Failed to render the page", http.StatusInternalServerError)
+			return
+		}
+		body := page.Bytes()
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Vary", "Accept-Encoding")
+		if acceptsGzip(r.Header) {
+			w.Header().Set("Content-Encoding", "gzip")
+			body = compress(body, gzip.BestSpeed)
+		}
+		if _, err := w.Write(body); err != nil {
 			slog.Error("failed to write index.html", "error", err)
 		}
 		return

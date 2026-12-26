@@ -1,7 +1,7 @@
 Third-party notices
 
-The encoder binary, or its Windows ZIP, includes the software below. Its
-license terms require these notices in binary distributions.
+The encoder binary includes the software below. Its license terms require
+these notices in binary distributions.
 
 ================================================================================
 gopus (github.com/thesyncim/gopus), v0.2.11
@@ -87,9 +87,21 @@ Broadcom Corporation:
 https://datatracker.ietf.org/ipr/1526/
 
 ================================================================================
-LAME 3.100 (https://lame.sourceforge.io/), in the Windows ZIP only
+LAME 4.1 (https://lame.sourceforge.io/), ported to Go
 ================================================================================
 
-LAME is included as a replaceable DLL from MSYS2. See COPYING-LAME.txt for the
-GNU LGPL and the mingw-w64-lame package for the source, patches and build
-recipe.
+The encoder uses LAME for MP3 encoding. The Go port and its source are in
+https://github.com/oszuidwest/zwfm-encoder/tree/main/internal/lame. LAME and
+the port are covered by the GNU Library General Public License, version 2 or
+later. The version 2 license is in internal/lame/COPYING. The web interface
+shows it below, at /notices.txt.
+
+Copyright (c) 1988, 1993 Ron Mayer
+Copyright (c) 1999 Albert L Faber
+Copyright (c) 1999-2000 Mark Taylor
+Copyright (c) 1999-2005 Takehiro Tominaga
+Copyright (c) 2000-2005 Alexander Leidinger
+Copyright (c) 2000-2008 Gabriel Bouvigne
+Copyright (c) 2000-2019 Robert Hegemann
+Copyright (c) 2001 John Dahlstrom
+Copyright (c) 2001-2002 Naoki Shibata
