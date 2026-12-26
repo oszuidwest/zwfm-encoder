@@ -59,15 +59,7 @@ func TestWriteAudioConcurrentWithTeardownNoPanic(t *testing.T) {
 				}
 			})
 		}
-		wg.Go(func() {
-			r.audioMu.Lock()
-			audioCh := r.audioCh
-			r.audioCh = nil
-			r.audioMu.Unlock()
-			if audioCh != nil {
-				close(audioCh)
-			}
-		})
+		wg.Go(func() { r.setAudio(nil) })
 		wg.Wait()
 		<-drained
 	}

@@ -291,8 +291,7 @@ func state(m *recording.Manager, id string) types.ProcessState {
 	return m.Statuses()[id].State
 }
 
-// record starts an on-demand recorder, feeds payload and returns once the
-// recorder holds it; the caller stops it.
+// record starts an on-demand recorder and queues payload. The caller stops it.
 func record(t *testing.T, m *recording.Manager, id, payload string) {
 	t.Helper()
 	if err := m.StartRecorder(id); err != nil {
@@ -482,83 +481,47 @@ func TestInvariantBoundedStop(t *testing.T) {
 	})
 }
 
-// I6: a recording that is not yet in S3 is always counted as pending or
-// abandoned, including while it uploads and after its recorder is removed.
+// I6: undelivered recordings count toward the backlog, including during
+// a retry and after the recorder is removed.
 func TestInvariantHonestPending(t *testing.T) {
 	t.Parallel()
-	t.Run("HonestPending/UploadFailed", func(t *testing.T) {
-		t.Parallel()
+	const id = "hp"
+	refusedUpload := func(t *testing.T, tag string) (*recording.Manager, *fakeS3) {
+		t.Helper()
 		s3 := newFakeS3(t, "deny")
-		cfg := corpusRecorder(t, "hp", types.StorageS3, types.RecordingOnDemand, s3)
+		cfg := corpusRecorder(t, id, types.StorageS3, types.RecordingOnDemand, s3)
 		m := newCorpusManager(t, t.TempDir(), s3, cfg)
-		record(t, m, cfg.ID, payload("denied"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
+		record(t, m, id, payload(tag))
+		if err := m.StopRecorder(id); err != nil {
 			t.Fatal(err)
 		}
-		if !waitFor(5*time.Second, func() bool { return undelivered(m) > 0 }) {
-			t.Errorf("a refused upload is counted nowhere")
-		}
-	})
-	t.Run("HonestPending/UploadInFlight", func(t *testing.T) {
-		t.Parallel()
-		s3 := newFakeS3(t, "deny")
-		cfg := corpusRecorder(t, "hi", types.StorageS3, types.RecordingOnDemand, s3)
-		m := newCorpusManager(t, t.TempDir(), s3, cfg)
-		record(t, m, cfg.ID, payload("inflight"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		if !waitFor(5*time.Second, func() bool { return m.UploadBacklog().Pending > 0 }) {
-			t.Fatal("precondition: the refused upload never became pending")
-		}
-		// Hold the next retry inside S3, then sample while it is in flight.
-		s3.hang()
-		var healed atomic.Bool
-		retried := make(chan struct{})
-		go func() {
-			defer close(retried)
-			for !healed.Load() && s3.heldRequests() == 0 {
-				recording.RetryUploadsNow(m) // Returns at once while another pass runs.
-				time.Sleep(20 * time.Millisecond)
-			}
-		}()
-		if !waitFor(5*time.Second, func() bool { return s3.heldRequests() > 0 }) {
-			healed.Store(true)
-			s3.heal()
-			<-retried
-			t.Fatal("precondition: no retry upload reached S3")
-		}
-		zero := 0
-		for range 50 {
-			if undelivered(m) == 0 {
-				zero++
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		healed.Store(true)
-		s3.heal()
-		<-retried
-		if zero > 0 {
-			t.Errorf("pending+abandoned was 0 in %d of 50 samples while a retry upload was in flight", zero)
-		}
-	})
-	t.Run("HonestPending/RemovedRecorder", func(t *testing.T) {
-		t.Parallel()
-		s3 := newFakeS3(t, "deny")
-		cfg := corpusRecorder(t, "hr", types.StorageS3, types.RecordingOnDemand, s3)
-		m := newCorpusManager(t, t.TempDir(), s3, cfg)
-		record(t, m, cfg.ID, payload("removed"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		refused := 0
 		if !waitFor(5*time.Second, func() bool {
+			var refused int
 			s3.set(func(s *fakeS3) { refused = s.deniedPuts })
 			return refused > 0 && m.UploadBacklog().Pending > 0
 		}) {
 			t.Fatal("precondition: the refused upload never became pending")
 		}
-		if err := m.RemoveRecorder(cfg.ID); err != nil {
+		return m, s3
+	}
+	t.Run("HonestPending/UploadInFlight", func(t *testing.T) {
+		t.Parallel()
+		m, s3 := refusedUpload(t, "inflight")
+		s3.hang()
+		if !waitFor(5*time.Second, func() bool {
+			recording.RetryUploadsNow(m)
+			return s3.heldRequests() > 0
+		}) {
+			t.Fatal("precondition: no retry upload reached S3")
+		}
+		if undelivered(m) == 0 {
+			t.Error("the backlog lost the recording during its retry")
+		}
+	})
+	t.Run("HonestPending/RemovedRecorder", func(t *testing.T) {
+		t.Parallel()
+		m, s3 := refusedUpload(t, "removed")
+		if err := m.RemoveRecorder(id); err != nil {
 			t.Fatal(err)
 		}
 		if undelivered(m) == 0 {

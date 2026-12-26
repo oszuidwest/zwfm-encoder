@@ -232,6 +232,7 @@ func TestPCMRecordingHeldWriteIsWaitedForAndQuarantined(t *testing.T) {
 				go func() { r.Stop(); close(stopped) }()
 				select {
 				case <-stopped:
+					close(release)
 					t.Fatal("stop finalized the recording during a held write")
 				case <-time.After(time.Second):
 				}

@@ -289,6 +289,8 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 	t.Run("open that ignores cancellation, then returns a source", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
 			opener := &captureOpener{open: func(ctx context.Context, attempt int) (*fakeCapture, error) {
 				if attempt == 1 {
 					<-release
@@ -318,7 +320,7 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 				t.Fatalf("input_lost events = %d, want 1", got)
 			}
 
-			close(release)
+			unblock()
 			waitForCondition(t, 10*time.Second, "input ready on a new open", func() bool { return e.Status().Input == types.InputReady })
 			late := opener.opened()[0]
 			if !late.ended() || late.waits.Load() != 1 {

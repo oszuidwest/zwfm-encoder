@@ -45,6 +45,8 @@ func TestStopTimeoutPreventsOverlappingSourceLoops(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
 		e, opens := startDanteEncoder(t, heldTeardown(release))
 		if err := e.Stop(); err == nil || !strings.Contains(err.Error(), "shutdown timeout") {
 			t.Fatalf("Stop() error = %v, want shutdown timeout", err)
@@ -58,7 +60,7 @@ func TestStopTimeoutPreventsOverlappingSourceLoops(t *testing.T) {
 		if got := opens.Load(); got != 1 {
 			t.Fatalf("sources opened while stopping = %d, want 1", got)
 		}
-		close(release)
+		unblock()
 		synctest.Wait()
 		if err := e.Start(); err != nil {
 			t.Fatalf("Start after old loop finished: %v", err)
@@ -139,74 +141,48 @@ func TestDelayedStarterDoesNotStartManagersAfterQuickSourceExit(t *testing.T) {
 func TestStaleStarterDoesNotStartManagersForNewRun(t *testing.T) {
 	t.Parallel()
 	e := newSourceLifecycleTestEncoder(t)
-	pr, pw := io.Pipe()
-	t.Cleanup(func() {
-		_ = pr.Close()
-		_ = pw.Close()
-	})
-	e.mu.Lock()
-	e.state = types.StateRunning
-	e.stopChan = make(chan struct{})
-	e.sourceStdout = pr
-	e.sourceRunID = 2
-	e.mu.Unlock()
+	e.state, e.sourceRunID = types.StateRunning, 2
+	e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
 	e.startEnabledStreams(1)
 	assertManagersStopped(t, e, "stale run-1 starter ran while run 2 was active")
 }
+
 func TestDelayedStarterReturnsWhenStopChanClosed(t *testing.T) {
 	t.Parallel()
-	e := newSourceLifecycleTestEncoder(t)
-	pr, pw := io.Pipe()
-	t.Cleanup(func() {
-		_ = pr.Close()
-		_ = pw.Close()
-	})
-	closedStopChan := make(chan struct{})
-	close(closedStopChan)
-	e.mu.Lock()
-	e.state = types.StateRunning
-	e.stopChan = make(chan struct{})
-	e.sourceStdout = pr
-	e.sourceRunID = 1
-	e.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		e := newSourceLifecycleTestEncoder(t)
+		e.state, e.sourceRunID = types.StateRunning, 1
+		e.stopChan, e.sourceStdout = make(chan struct{}), strings.NewReader("")
+		closedStopChan := make(chan struct{})
+		close(closedStopChan)
+		started := time.Now()
 		e.startEnabledStreamsAfterDelay(1, closedStopChan, 500*time.Millisecond)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("delayed starter did not return after stopChan closed")
-	}
-	assertManagersStopped(t, e, "closed stopChan delayed starter ran")
+		if took := time.Since(started); took >= 100*time.Millisecond {
+			t.Fatalf("delayed starter took %s with stopChan closed", took)
+		}
+		assertManagersStopped(t, e, "closed stopChan delayed starter ran")
+	})
 }
+
 func TestNativeDanteSourceUsesEncoderLifecycle(t *testing.T) {
 	t.Parallel()
-	e := newSourceLifecycleTestEncoder(t)
-	e.config.Audio.Input = "dante://studio-tx/Left/Right"
-	e.openDanteSource = func(ctx context.Context, _ string) (source, error) {
-		return pipeDanteSource(ctx, ctx.Done()), nil
-	}
-
-	if err := e.Start(); err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
-	waitForCondition(t, time.Second, "native Dante source running", func() bool {
-		e.mu.RLock()
-		defer e.mu.RUnlock()
-		return e.state == types.StateRunning && e.sourceCancel != nil && e.sourceStdout != nil
+	synctest.Test(t, func(t *testing.T) {
+		e, _ := startDanteEncoder(t, slowTeardown(0))
+		if e.State() != types.StateRunning || e.sourceCancel == nil || e.sourceStdout == nil {
+			t.Fatal("native Dante source is not running")
+		}
+		if got := e.Status().Input; got != types.InputWaiting {
+			t.Fatalf("running input without PCM: Input = %q, want waiting", got)
+		}
+		if err := e.Stop(); err != nil {
+			t.Fatalf("Stop() error = %v", err)
+		}
+		if got := e.State(); got != types.StateStopped {
+			t.Fatalf("State() = %q, want %q", got, types.StateStopped)
+		}
 	})
-	if got := e.Status().Input; got != types.InputWaiting {
-		t.Fatalf("running input without PCM: Input = %q, want waiting", got)
-	}
-	if err := e.Stop(); err != nil {
-		t.Fatalf("Stop() error = %v", err)
-	}
-	if got := e.State(); got != types.StateStopped {
-		t.Fatalf("State() = %q, want %q", got, types.StateStopped)
-	}
 }
+
 func TestSourceKeepsRetryingAndReportsLossOnce(t *testing.T) {
 	t.Parallel()
 	e, logPath := newNativeCaptureTestEncoder(t, fakeOpen("exit"))

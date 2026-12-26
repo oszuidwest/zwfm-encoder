@@ -234,7 +234,7 @@ func TestOnIncidentStartKeepsRecoveredCapturesUntilPostWindow(t *testing.T) {
 	c.OnIncidentStart(TriggerSilence, 3)
 	c.OnIncidentRecover(TriggerSilence, 3, time.Second, 0)
 	c.OnIncidentStart(TriggerSilence, 4)
-	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 2}] == nil {
+	if first := c.captures[captureKey{trigger: TriggerSilence, incidentID: 2}]; first == nil || first.savedBefore == nil {
 		t.Fatal("oldest recovered capture was finalized before its post window")
 	}
 	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 3}] == nil {
@@ -250,6 +250,9 @@ func TestOnIncidentStartKeepsRecoveredCapturesUntilPostWindow(t *testing.T) {
 	}
 	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 3}] == nil {
 		t.Fatal("newer recovered capture finalized before its post window")
+	}
+	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 4}] == nil {
+		t.Fatal("active capture was removed")
 	}
 }
 

@@ -130,6 +130,19 @@ func TestReleaseReportsDisappearedOutput(t *testing.T) {
 	}
 }
 
+func TestFailedEncoderStartReleasesReservation(t *testing.T) {
+	cfg := localOnDemandRecorder(t, "failed-start")
+	t.Setenv(fakeEncoderFailStartEnv, "1")
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+	startSettled(t, r) // Returns after the failed-start cleanup.
+	if r.Status().State != types.ProcessError {
+		t.Fatalf("a failing encoder did not fail the start: %+v", r.Status())
+	}
+	if entries, err := os.ReadDir(cfg.LocalPath); err != nil || len(entries) != 0 {
+		t.Fatalf("failed startup left reserved files: %v, %v", entries, err)
+	}
+}
+
 func TestReservationRejectsTraversalAtFileOpen(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
