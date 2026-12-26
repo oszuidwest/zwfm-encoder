@@ -253,6 +253,17 @@ func TestNativeCaptureWithoutAudioIsReopened(t *testing.T) {
 	})
 }
 
+// stopInTime stops e and fails the test if that takes more than 5 s.
+func stopInTime(t *testing.T, e *Encoder) error {
+	t.Helper()
+	started := time.Now()
+	err := e.Stop()
+	if took := time.Since(started); took > 5*time.Second {
+		t.Errorf("Stop took %s, want at most 5s", took)
+	}
+	return err
+}
+
 func TestNativeCaptureOpenIsBounded(t *testing.T) {
 	t.Parallel()
 	t.Run("open that hangs until cancelled", func(t *testing.T) {
@@ -313,7 +324,7 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 			if !late.ended() || late.waits.Load() != 1 {
 				t.Fatalf("late source ended = %t, waits = %d; want ended and waited once", late.ended(), late.waits.Load())
 			}
-			if err := e.Stop(); err != nil {
+			if err := stopInTime(t, e); err != nil {
 				t.Fatalf("Stop() error = %v", err)
 			}
 		})
@@ -340,7 +351,7 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 				if got := opener.attempts.Load(); got != 1 {
 					t.Fatalf("opens = %d, want 1 in progress", got)
 				}
-				if err := e.Stop(); err != nil && honoursCtx {
+				if err := stopInTime(t, e); err != nil && honoursCtx {
 					t.Fatalf("Stop() error = %v", err)
 				}
 				if got := e.State(); got != types.StateStopped {

@@ -270,6 +270,19 @@ func TestInputOutageSpansStopAndStart(t *testing.T) {
 	}
 }
 
+func TestCloseIdempotent(t *testing.T) {
+	t.Parallel()
+	e, err := New(config.New(""), filepath.Join(t.TempDir(), "encoder.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if err := e.Close(); err != nil {
+			t.Fatalf("Close call %d: %v", i+1, err)
+		}
+	}
+}
+
 func TestApplySettingsEffectsKeepsOpenIncidents(t *testing.T) {
 	t.Parallel()
 

@@ -176,6 +176,7 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		s.deniedPuts++
 		writeS3Error(w, http.StatusForbidden, "SignatureDoesNotMatch")
 	case s.mode == "deny":
+		s.deniedPuts++
 		writeS3Error(w, http.StatusForbidden, "AccessDenied")
 	case s.conflictOnce:
 		s.conflictOnce = false
@@ -467,6 +468,9 @@ func TestInvariantBoundedStop(t *testing.T) {
 		}
 		feed(m, payload("hour-1"))
 		recording.FireTimers(m) // Rotation queues hour 1 while S3 hangs.
+		if !waitFor(5*time.Second, func() bool { return s3.heldRequests() > 0 }) {
+			t.Fatal("precondition: no upload reached S3")
+		}
 		feed(m, payload("hour-2"))
 		took, inTime, err := stopWithin(stopBound, m.Stop, s3.heal)
 		if !inTime {
@@ -547,7 +551,11 @@ func TestInvariantHonestPending(t *testing.T) {
 		if err := m.StopRecorder(cfg.ID); err != nil {
 			t.Fatal(err)
 		}
-		if !waitFor(5*time.Second, func() bool { return m.UploadBacklog().Pending > 0 }) {
+		refused := 0
+		if !waitFor(5*time.Second, func() bool {
+			s3.set(func(s *fakeS3) { refused = s.deniedPuts })
+			return refused > 0 && m.UploadBacklog().Pending > 0
+		}) {
 			t.Fatal("precondition: the refused upload never became pending")
 		}
 		if err := m.RemoveRecorder(cfg.ID); err != nil {

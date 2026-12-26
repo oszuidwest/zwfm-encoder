@@ -243,12 +243,11 @@ func TestOverlappingRotationsProtectEveryRetiringFile(t *testing.T) {
 		r := startHourlyTestRecorder(t, "overlap")
 		firstFile := r.currentFile()
 
-		var rotations sync.WaitGroup
-		defer rotations.Wait()
-		rotations.Go(func() { rotateTestRecorder(r) })
+		defer r.settle()
+		r.do(r.rotate)
 		secondFile := waitForHandOver(t, r, firstFile)
 		t.Setenv(fakeEncoderFinalizeEnv, "0s")
-		rotations.Go(func() { rotateTestRecorder(r) })
+		r.do(r.rotate)
 		waitForHandOver(t, r, secondFile)
 		if !r.outbox.hasPath(firstFile) || !r.outbox.hasPath(secondFile) {
 			t.Fatalf("finalizing files protected: first %t, second %t; want both",
