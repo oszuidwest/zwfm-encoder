@@ -387,6 +387,8 @@ func (m *Manager) keepFailedStart(streamID string, placeholder *Stream, err erro
 }
 
 func (m *Manager) startListenerFanout(ctx context.Context, stream *types.Stream, placeholder *Stream) (*Stream, error) {
+	// This looks up a host name, which can take many seconds. Never do that
+	// under m.mu: the audio of every stream and recorder waits for it.
 	fanout, err := srtfanout.NewServer(listenerFanoutConfig(stream))
 	if err != nil {
 		return m.keepFailedStart(stream.ID, placeholder, err)
@@ -967,8 +969,7 @@ func (m *Manager) MonitorAndRetry(streamID string, owned *Stream, ctx StreamCont
 
 		retryDelay := backoff.Current()
 		retryCount := m.RetryCount(streamID)
-		// Not for a listener: its rebind can resolve a host name under m.mu,
-		// which blocks the audio of every stream and recorder.
+		// Only for a caller: its receiver can come back at any moment.
 		if owned.mode != types.StreamModeListener && retryCount <= types.CallerFastRetries {
 			retryDelay = backoff.CurrentUpTo(types.CallerMaxRetryDelay)
 		}
