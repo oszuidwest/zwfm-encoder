@@ -94,7 +94,7 @@ func to8(v int16) byte {
 }
 
 // pendingGap is the number of 10 ms points since audio last arrived, once the
-// pause exceeds waveformMaxPause. A capture chunk (about 100 ms) holds audio
+// pause exceeds waveformMaxPause. A capture chunk (at most 100 ms) holds audio
 // from before it arrived, so a gap can run up to one chunk too long, more if
 // audio arrives in a burst.
 func (w *Waveform) pendingGap(now time.Time) int {

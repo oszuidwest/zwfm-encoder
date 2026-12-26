@@ -25,9 +25,8 @@ import (
 // errStoppedByUser indicates the stream was intentionally stopped.
 var errStoppedByUser = errors.New("stopped by user")
 
-// audioBufferSize is the number of audio chunks buffered per stream.
-// At ~100ms per chunk, 5 chunks provides ~500ms of buffer.
-const audioBufferSize = 5
+// audioBufferSize holds at least 500 ms of audio per stream in chunks of 10 ms or more.
+const audioBufferSize = 50
 
 // encoderStdoutBufferSize is three full SRT messages of whole TS packets, so
 // reads of the in-process encoder's packet-aligned io.Pipe writes never end
