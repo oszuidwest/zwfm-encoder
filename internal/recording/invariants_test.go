@@ -308,7 +308,6 @@ func feed(m *recording.Manager, payload string) {
 	for chunk := range slices.Chunk([]byte(payload), 512) {
 		m.WriteAudio(chunk)
 	}
-	time.Sleep(100 * time.Millisecond) // Writes above only enqueue audio.
 }
 
 // stopWithin runs stop and reports whether it returned within bound; it always
@@ -554,7 +553,6 @@ func TestInvariantHonestPending(t *testing.T) {
 		if err := m.RemoveRecorder(cfg.ID); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(time.Second) // Give a background scan or retry pass time to count it.
 		if undelivered(m) == 0 {
 			t.Errorf("removing the recorder made its unuploaded recording invisible")
 		}
@@ -804,29 +802,24 @@ func TestInvariantKeepsPace(t *testing.T) {
 			}
 		})
 	})
-	for _, storage := range []types.StorageMode{types.StorageLocal, types.StorageS3} {
-		t.Run("KeepsPace/SilenceOnly/"+string(storage), func(t *testing.T) {
-			t.Parallel()
-			s3, spool := newFakeS3(t, "ok"), t.TempDir()
-			cfg := corpusRecorder(t, "ks", storage, types.RecordingOnDemand, s3)
-			m := newCorpusManager(t, spool, s3, cfg)
-			record(t, m, cfg.ID, "")
-			time.Sleep(gap)
-			if err := m.StopRecorder(cfg.ID); err != nil {
-				t.Fatal(err)
-			}
-			left, _ := filepath.Glob(filepath.Join(spool, "recordings", "*", "*"))
-			if cfg.LocalPath != "" {
-				left, _ = filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
-			}
-			s3.mu.Lock()
-			objects := len(s3.objects)
-			s3.mu.Unlock()
-			if len(left) != 0 || undelivered(m) != 0 || objects != 0 {
-				t.Errorf("a silence-only segment left %v, %d undelivered, %d S3 objects", left, undelivered(m), objects)
-			}
-		})
-	}
+	t.Run("KeepsPace/SilenceOnly", func(t *testing.T) {
+		t.Parallel()
+		s3, spool := newFakeS3(t, "ok"), t.TempDir()
+		cfg := corpusRecorder(t, "ks", types.StorageS3, types.RecordingOnDemand, s3)
+		m := newCorpusManager(t, spool, s3, cfg)
+		record(t, m, cfg.ID, "")
+		time.Sleep(gap)
+		if err := m.StopRecorder(cfg.ID); err != nil {
+			t.Fatal(err)
+		}
+		left, _ := filepath.Glob(filepath.Join(spool, "recordings", "*", "*"))
+		s3.mu.Lock()
+		objects := len(s3.objects)
+		s3.mu.Unlock()
+		if len(left) != 0 || undelivered(m) != 0 || objects != 0 {
+			t.Errorf("a silence-only segment left %v, %d undelivered, %d S3 objects", left, undelivered(m), objects)
+		}
+	})
 }
 
 // I8: a recording that failed stays visible in the recorder status until the

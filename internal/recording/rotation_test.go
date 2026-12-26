@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
@@ -236,20 +237,24 @@ func TestFailedRotationKeepsRecording(t *testing.T) {
 // TestOverlappingRotationsProtectEveryRetiringFile rotates again while the
 // first rotation is still finalizing: both retiring files stay protected.
 func TestOverlappingRotationsProtectEveryRetiringFile(t *testing.T) {
-	neverRotate(t)
-	t.Setenv(fakeEncoderFinalizeEnv, "1s")
-	r := startHourlyTestRecorder(t, "overlap")
-	firstFile := r.currentFile()
+	synctest.Test(t, func(t *testing.T) {
+		neverRotate(t)
+		t.Setenv(fakeEncoderFinalizeEnv, "1s")
+		r := startHourlyTestRecorder(t, "overlap")
+		firstFile := r.currentFile()
 
-	go rotateTestRecorder(r)
-	secondFile := waitForHandOver(t, r, firstFile)
-	t.Setenv(fakeEncoderFinalizeEnv, "0s")
-	go rotateTestRecorder(r)
-	waitForHandOver(t, r, secondFile)
-	if !r.outbox.hasPath(firstFile) || !r.outbox.hasPath(secondFile) {
-		t.Fatalf("finalizing files protected: first %t, second %t; want both",
-			r.outbox.hasPath(firstFile), r.outbox.hasPath(secondFile))
-	}
+		var rotations sync.WaitGroup
+		defer rotations.Wait()
+		rotations.Go(func() { rotateTestRecorder(r) })
+		secondFile := waitForHandOver(t, r, firstFile)
+		t.Setenv(fakeEncoderFinalizeEnv, "0s")
+		rotations.Go(func() { rotateTestRecorder(r) })
+		waitForHandOver(t, r, secondFile)
+		if !r.outbox.hasPath(firstFile) || !r.outbox.hasPath(secondFile) {
+			t.Fatalf("finalizing files protected: first %t, second %t; want both",
+				r.outbox.hasPath(firstFile), r.outbox.hasPath(secondFile))
+		}
+	})
 }
 
 // waitForHandOver waits until a rotation has moved r off from and returns the

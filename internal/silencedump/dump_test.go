@@ -2,19 +2,12 @@ package silencedump
 
 import (
 	"bytes"
-	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+	"slices"
 	"testing"
 	"time"
-)
 
-func refCopyFromRing(buf, dst []byte, startPos int64) {
-	capacity := int64(len(buf))
-	bufferStart := startPos % capacity
-	for i := range dst {
-		pos := (bufferStart + int64(i)) % capacity
-		dst[i] = buf[pos]
-	}
-}
+	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+)
 
 func newPatternedCapturer() *Capturer {
 	c := &Capturer{buffer: make([]byte, bufferCapacity), enabled: true}
@@ -45,8 +38,9 @@ func writePattern(c *Capturer, total int64) {
 	}
 }
 
-func TestCopyFromRingMatchesReference(t *testing.T) {
+func TestCopyFromRingWrapsAround(t *testing.T) {
 	c := newPatternedCapturer()
+	unrolled := slices.Concat(c.buffer, c.buffer)
 	starts := []int64{
 		0, 1, 7,
 		bufferCapacity - 1, bufferCapacity, bufferCapacity + 1,
@@ -63,10 +57,8 @@ func TestCopyFromRingMatchesReference(t *testing.T) {
 	for _, start := range starts {
 		for _, l := range lens {
 			got := make([]byte, l)
-			want := make([]byte, l)
 			c.copyFromRing(got, start)
-			refCopyFromRing(c.buffer, want, start)
-			if !bytes.Equal(got, want) {
+			if !bytes.Equal(got, unrolled[start%bufferCapacity:][:l]) {
 				t.Fatalf("copyFromRing mismatch at start=%d len=%d", start, l)
 			}
 		}

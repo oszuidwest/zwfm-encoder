@@ -142,17 +142,11 @@ jobs:
           Add-Content $env:GITHUB_PATH C:\ffmpeg
           C:\ffmpeg\ffmpeg.exe -version
 
-      - name: Test Dante, WASAPI capture and recording files
+      - name: Test Dante, WASAPI capture, recordings and streams
         env:
           CGO_ENABLED: '1'
           REQUIRE_FFMPEG: '1'
-        run: go test -race -shuffle=on -count=1 -v ./internal/dante ./internal/audio/... ./internal/recording
-
-      - name: Test streaming with a real FFmpeg
-        env:
-          CGO_ENABLED: '1'
-          REQUIRE_FFMPEG: '1'
-        run: go test -race -count=1 -v -run 'FFmpeg|MPEGTS' ./internal/streaming
+        run: go test -race -shuffle=on -count=1 -v ./internal/dante ./internal/audio/... ./internal/recording ./internal/streaming
 
   frontend:
     name: Frontend
