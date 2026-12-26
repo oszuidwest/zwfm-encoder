@@ -123,7 +123,7 @@ confirmed remote output.
 
 - **Severity:** `error`
 - **UI Label:** Error
-- **Triggered:** When a caller's encoder fails or its SRT connection fails or closes, or when a local SRT listener cannot bind or stops with an error, or its encoder fails. When a running listener encoder exits, the listener stays bound and only the encoder is retried. Subscriber disconnects are not stream errors.
+- **Triggered:** When a caller's encoder fails or its SRT connection fails or closes, or when a local SRT listener cannot bind or stops with an error, or its encoder fails. When a running listener encoder exits, the listener stays bound and only the encoder is retried. Without clients a listener encodes only the first second of each run and one second a minute, so an encoder fault can take up to a minute to show. Subscriber disconnects are not stream errors.
 
 ```json
 {
@@ -144,7 +144,7 @@ confirmed remote output.
 
 - **Severity:** `warning`
 - **UI Label:** Retry
-- **Triggered:** When the reconnect of a caller, the rebind of a local SRT listener or the restart of its encoder is scheduled, before the backoff wait. There is no retry limit: the wait doubles up to 60 seconds, plus up to 50% jitter, and retrying continues until the stream is stopped, disabled or removed.
+- **Triggered:** When the reconnect of a caller, the rebind of a local SRT listener or the restart of its encoder is scheduled, before the backoff wait. There is no retry limit: the wait doubles from 3 seconds to at most 60, or at most 10 for the first 60 failed tries of a caller, plus up to 50% jitter. Retrying continues until the stream is stopped, disabled or removed.
 
 ```json
 {
@@ -660,7 +660,7 @@ Recorder events track the lifecycle of audio recording, file uploads, and cleanu
 
 - **Severity:** `warning`
 - **UI Label:** Retry
-- **Triggered:** When a failed upload is attempted again: a minute after the first failure, doubling up to an hour between attempts. Uploads are retried until they succeed; a stop or restart does not reset the count.
+- **Triggered:** When a failed upload is attempted again: a minute after the first failure, doubling up to an hour between attempts, or sooner once another upload from the same recorder to the same bucket succeeds. Uploads are retried until they succeed; a stop or restart does not reset the count.
 
 ```json
 {

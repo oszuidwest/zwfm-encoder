@@ -10,12 +10,13 @@ import (
 
 func TestWriteAudioNeverBlocksAndCountsDrops(t *testing.T) {
 	t.Parallel()
-	r := &GenericRecorder{id: "r1", audioCh: make(chan []byte, 2)}
+	const queued = 300 // 3 s in 10 ms chunks
+	r := &GenericRecorder{id: "r1", audioCh: make(chan []byte, recorderAudioBufferChunks)}
 	r.recording.Store(true)
 	r.status.Store(&types.ProcessStatus{})
 	done := make(chan struct{})
 	go func() {
-		for i := range 5 {
+		for i := range queued + 3 {
 			r.WriteAudio([]byte{byte(i)})
 		}
 		close(done)
@@ -28,14 +29,13 @@ func TestWriteAudioNeverBlocksAndCountsDrops(t *testing.T) {
 	if got := r.Status().AudioDrops; got != 3 {
 		t.Fatalf("audioDrops = %d, want 3", got)
 	}
-	if got := len(r.audioCh); got != 2 {
-		t.Fatalf("buffered chunks = %d, want 2", got)
+	if got := len(r.audioCh); got != queued {
+		t.Fatalf("buffered chunks = %d, want %d", got, queued)
 	}
-	if first := <-r.audioCh; first[0] != 0 {
-		t.Fatalf("first buffered chunk = %d, want 0", first[0])
-	}
-	if second := <-r.audioCh; second[0] != 1 {
-		t.Fatalf("second buffered chunk = %d, want 1", second[0])
+	for i := range queued {
+		if got := <-r.audioCh; got[0] != byte(i) {
+			t.Fatalf("buffered chunk %d = %d, want %d", i, got[0], byte(i))
+		}
 	}
 }
 

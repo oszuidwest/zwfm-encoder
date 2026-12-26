@@ -70,6 +70,12 @@ const (
 	// SourceMaxRetryDelay caps the base delay between attempts to reopen the
 	// audio input (jitter adds up to 50%), so audio resumes soon after the input returns.
 	SourceMaxRetryDelay = 10 * time.Second
+	// CallerMaxRetryDelay caps the base delay for a push stream's first
+	// CallerFastRetries failed tries (jitter adds up to 50%).
+	CallerMaxRetryDelay = 10 * time.Second
+	// CallerFastRetries is limited because each failed try logs events, which
+	// would crowd others off the Events page.
+	CallerFastRetries = 60
 	// SuccessThreshold is the duration after which retry count resets.
 	SuccessThreshold = 30 * time.Second
 	// StableThreshold is the duration after which a connection is considered stable.

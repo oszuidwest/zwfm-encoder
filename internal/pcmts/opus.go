@@ -18,6 +18,9 @@ const (
 	// opusPESFrames puts 100 ms in each PES, so the tables and the PCR that
 	// come with it repeat every 100 ms, as for PCM.
 	opusPESFrames = 10
+
+	// OpusPESBytes is the s16le input that fills one PES packet of an [OpusMuxer].
+	OpusPESBytes = opusPESFrames * BlockBytes
 )
 
 // OpusMuxer encodes s16le stereo PCM as 10 ms Opus frames with FFmpeg's

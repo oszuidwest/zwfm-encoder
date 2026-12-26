@@ -510,6 +510,22 @@ func (o *outbox) nextDue(now time.Time) (t ticket, due bool, wait time.Duration)
 	return t, due, wait
 }
 
+// makeDue ends the wait of the recordings for dest after an upload there
+// succeeded. They get now instead of zero, so new recordings and retries that
+// were due earlier keep their turn. Only the index changes: after a restart the
+// saved wait applies again.
+func (o *outbox) makeDue(dest string, now time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for id := range o.tickets {
+		c := o.tickets[id]
+		if c.State == ticketReady && c.Dest == dest && c.NextAttempt.After(now) {
+			c.NextAttempt = now
+			o.tickets[id] = c
+		}
+	}
+}
+
 func (o *outbox) destinationPath(id string) string {
 	return filepath.Join(o.destinationDir(), id+".json")
 }
