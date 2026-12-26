@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"sync"
@@ -53,8 +54,7 @@ type Config struct {
 
 // Server owns one GoSRT listener and distributes encoded bytes to subscribers.
 type Server struct {
-	cfg  Config
-	addr string // cfg.BindHost, resolved, with cfg.Port.
+	cfg Config
 
 	server *srt.Server
 
@@ -82,7 +82,7 @@ type subscriber struct {
 	drops     atomic.Int64
 }
 
-// NewServer validates cfg, applies defaults, and resolves cfg.BindHost.
+// NewServer validates cfg, applies defaults, and resolves a host name in cfg.BindHost.
 // [Server.Start] binds the port.
 //
 //nolint:gocritic // Keep the public constructor value-based so callers can pass short-lived configs safely.
@@ -106,14 +106,17 @@ func NewServer(cfg Config) (*Server, error) {
 		cfg.Logger = slog.Default()
 	}
 
-	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.BindHost, strconv.Itoa(cfg.Port)))
-	if err != nil {
-		return nil, fmt.Errorf("resolve srt fanout bind host: %w", err)
+	// GoSRT picks the address family from an IP address as it is written.
+	if _, err := netip.ParseAddr(cfg.BindHost); err != nil {
+		ip, err := net.ResolveIPAddr("ip", cfg.BindHost)
+		if err != nil {
+			return nil, fmt.Errorf("resolve srt fanout bind host: %w", err)
+		}
+		cfg.BindHost = ip.String()
 	}
 
 	return &Server{
 		cfg:         cfg,
-		addr:        addr.String(),
 		subscribers: make(map[*subscriber]struct{}),
 	}, nil
 }
@@ -132,7 +135,7 @@ func (s *Server) Start() error {
 	config.Latency = s.cfg.Latency
 
 	s.server = &srt.Server{
-		Addr:            s.addr,
+		Addr:            net.JoinHostPort(s.cfg.BindHost, strconv.Itoa(s.cfg.Port)),
 		Config:          &config,
 		HandleConnect:   s.handleConnect,
 		HandleSubscribe: s.handleSubscribe,

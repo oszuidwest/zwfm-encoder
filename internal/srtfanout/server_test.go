@@ -244,6 +244,16 @@ func TestStartUsesResolvedAddress(t *testing.T) {
 		t.Errorf("GoSRT got %q, want a loopback address on port %d", server.server.Addr, port)
 	}
 }
+func TestStartRefusesIPv4MappedWildcard(t *testing.T) {
+	server, err := NewServer(Config{BindHost: "::ffff:0.0.0.0", Port: testnet.FreeUDPPort(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(); err == nil {
+		server.Shutdown()
+		t.Error("an IPv6 address opened the listener on every IPv4 interface")
+	}
+}
 func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
 	port := testnet.FreeUDPPort(t)
 	server, err := NewServer(Config{
