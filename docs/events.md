@@ -753,7 +753,7 @@ observations older than three minutes, and keeps a low path not ready until it r
 Events can be retrieved via the REST API:
 
 ```
-GET /api/events?limit=50&offset=0&type=stream
+GET /api/events?limit=50&offset=0&type=recorder
 ```
 
 | Parameter | Type | Description |
@@ -808,7 +808,7 @@ described above.
     ],
     "routineCount": 1
   },
-  "has_more": true
+  "has_more": false
 }
 ```
 
