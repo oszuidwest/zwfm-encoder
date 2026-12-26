@@ -54,7 +54,7 @@ type Config struct {
 // Server owns one GoSRT listener and distributes encoded bytes to subscribers.
 type Server struct {
 	cfg  Config
-	addr string // The bind host and port, with a host name already looked up.
+	addr string // cfg.BindHost, resolved, with cfg.Port.
 
 	server *srt.Server
 
@@ -82,8 +82,8 @@ type subscriber struct {
 	drops     atomic.Int64
 }
 
-// NewServer validates cfg, applies defaults, looks up a host name in BindHost,
-// and returns a stopped fan-out server.
+// NewServer validates cfg, applies defaults, and resolves cfg.BindHost.
+// [Server.Start] binds the port.
 //
 //nolint:gocritic // Keep the public constructor value-based so callers can pass short-lived configs safely.
 func NewServer(cfg Config) (*Server, error) {
@@ -108,7 +108,7 @@ func NewServer(cfg Config) (*Server, error) {
 
 	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(cfg.BindHost, strconv.Itoa(cfg.Port)))
 	if err != nil {
-		return nil, fmt.Errorf("look up srt fanout address: %w", err)
+		return nil, fmt.Errorf("resolve srt fanout bind host: %w", err)
 	}
 
 	return &Server{

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -226,6 +227,19 @@ func TestAddSubscriberEnforcesMaxClients(t *testing.T) {
 		if got := server.addSubscriber(&subscriber{conn: &fakeConn{}}); got != want {
 			t.Fatalf("addSubscriber() #%d = %t, want %t", i+1, got, want)
 		}
+	}
+}
+func TestStartUsesResolvedAddress(t *testing.T) {
+	server, err := NewServer(Config{BindHost: "localhost", Port: testnet.FreeUDPPort(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { server.Shutdown(); _ = server.Wait() }()
+	if _, err := netip.ParseAddrPort(server.server.Addr); err != nil {
+		t.Errorf("GoSRT got %q, want a numeric address", server.server.Addr)
 	}
 }
 func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
