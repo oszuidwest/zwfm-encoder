@@ -789,7 +789,6 @@ func TestGroupEventsKeepsKeysUniqueWhenTheClockRepeats(t *testing.T) {
 	assertPartition(t, events, &groups)
 }
 
-// The page keeps a row open by its key.
 func TestGroupEventsKeepsKeysWhenEventsArrive(t *testing.T) {
 	t.Parallel()
 
@@ -803,7 +802,7 @@ func TestGroupEventsKeepsKeysWhenEventsArrive(t *testing.T) {
 		testEvent(base, 0, StreamError, nil),
 	)
 
-	before, after := GroupEvents(events[2:], nil), GroupEvents(events[:5], nil)
+	before, after := GroupEvents(events[3:], nil), GroupEvents(events[:5], nil)
 	if len(before.Attention) != 1 || len(after.Attention) != 1 || before.Attention[0].Key != after.Attention[0].Key {
 		t.Errorf("ongoing problem = %+v, then %+v, want one item with the same key", before.Attention, after.Attention)
 	}

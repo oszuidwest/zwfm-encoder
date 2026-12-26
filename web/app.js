@@ -1542,7 +1542,7 @@ document.addEventListener('alpine:init', () => {
                 this.eventHistoryGroups = normalizeEventGroups();
                 this.eventOpenRows = {};
             }
-            // The answer on its way will do; a second one could arrive first.
+            // A second request could finish first.
             if (this.eventsLoading) return;
             // Capture the counter before the request so events logged while it is
             // in flight still trigger one more refresh on the next tick rather
@@ -1614,8 +1614,9 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
+        // An open row keeps its button when only one event is left.
         eventItemHasTrail(item) {
-            return (item.events || []).length > 1;
+            return this.isEventRowOpen(item.key) || (item.events || []).length > 1;
         },
 
         eventTrailId(item) {

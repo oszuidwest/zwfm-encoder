@@ -37,34 +37,25 @@ test('the events page shows the 500 newest events and keeps opened rows when it 
     expect(app.eventsError).toContain('refused');
     expect(app.visibleEventTrail(app.eventHistoryGroups.attention[0])).toHaveLength(3);
 
-    app.navigate('dashboard');
-    app.navigate('events');
-    await settled();
-    expect(app.isEventRowOpen('a')).toBe(false);
-    expect(urls).toEqual(Array(4).fill('/api/events?limit=500'));
-});
-
-test('leaving the events page and coming back does not request the events twice', async () => {
-    const answers = [];
-    const { app } = loadApp({
-        console: { error() {} },
-        setTimeout() {},
-        clearTimeout() {},
-        fetch: () => new Promise((resolve) => answers.push(resolve)),
-    });
-    app.loadConfig = () => {};
-
-    app.navigate('events');
-    app.navigate('dashboard');
-    app.navigate('events');
-    app.handleStatus({ encoder: {}, event_seq: 1 });
-    expect(answers).toHaveLength(1);
-
-    answers[0](Response.json({ error: 'refused' }, { status: 500 }));
-    await new Promise((resolve) => setTimeout(resolve));
-    expect(app.eventsError).toContain('refused');
-
-    app.handleStatus({ encoder: {}, event_seq: 1 });
+    answer = page([{ type: 'stream_retry' }], true);
+    const retry = newEvent();
     expect(app.eventsError).toBe('');
-    expect(answers).toHaveLength(2);
+    await retry;
+    const item = app.eventHistoryGroups.attention[0];
+    expect(app.visibleEventTrail(item)).toHaveLength(1);
+    expect(app.eventItemHasTrail(item)).toBe(true);
+
+    // Leaving and coming back during a request does not start a second one.
+    const refresh = newEvent();
+    app.navigate('dashboard');
+    app.navigate('events');
+    const status = { encoder: {}, event_seq: app.eventSeq + 1 };
+    app.handleStatus(status);
+    await refresh;
+    expect(app.isEventRowOpen('a')).toBe(false);
+    expect(urls).toEqual(Array(5).fill('/api/events?limit=500'));
+
+    app.handleStatus(status);
+    await settled();
+    expect(urls).toHaveLength(6);
 });
