@@ -45,13 +45,11 @@ func TestWriteAudioConcurrentWithTeardownNoPanic(t *testing.T) {
 		r := &GenericRecorder{id: "r1", audioCh: make(chan []byte, 4)}
 		r.recording.Store(true)
 		ch := r.audioCh
-		drained := make(chan struct{})
-		go func() {
+		var wg sync.WaitGroup
+		wg.Go(func() {
 			for range ch {
 			}
-			close(drained)
-		}()
-		var wg sync.WaitGroup
+		})
 		for range 8 {
 			wg.Go(func() {
 				for range 200 {
@@ -61,7 +59,6 @@ func TestWriteAudioConcurrentWithTeardownNoPanic(t *testing.T) {
 		}
 		wg.Go(func() { r.setAudio(nil) })
 		wg.Wait()
-		<-drained
 	}
 }
 

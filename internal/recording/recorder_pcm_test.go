@@ -74,28 +74,30 @@ func TestPCMRecordingMuxesEachSegment(t *testing.T) {
 
 func TestPCMRecordingWritesEachBlockBeforeTheNext(t *testing.T) {
 	t.Parallel()
-	r := inProcessRecorder(t, "pcm-sync", types.CodecPCM, types.RecordingOnDemand)
-	file := startCaptureTestRecorder(t, r)
-	block := testPCM(pcmts.BlockFrames, 1)
-	want := muxed(block)
-	r.WriteAudio(block)
-	if !WaitFor(3*time.Second, func() bool {
-		info, err := os.Stat(file)
-		return err == nil && info.Size() == int64(len(want))
-	}) {
-		t.Fatal("a whole block did not reach the file while the recording ran")
-	}
-	var synced int64
-	err := errRecorderClosed
-	r.do(func() {
-		err = r.run.seg.output.sync()
-		synced = r.run.seg.output.ticket.SyncedBytes
+	synctest.Test(t, func(t *testing.T) {
+		r := inProcessRecorder(t, "pcm-sync", types.CodecPCM, types.RecordingOnDemand)
+		file := startCaptureTestRecorder(t, r)
+		block := testPCM(pcmts.BlockFrames, 1)
+		want := muxed(block)
+		r.WriteAudio(block)
+		if !WaitFor(3*time.Second, func() bool {
+			info, err := os.Stat(file)
+			return err == nil && info.Size() == int64(len(want))
+		}) {
+			t.Fatal("a whole block did not reach the file while the recording ran")
+		}
+		var synced int64
+		err := errRecorderClosed
+		r.do(func() {
+			err = r.run.seg.output.sync()
+			synced = r.run.seg.output.ticket.SyncedBytes
+		})
+		if err != nil || synced != int64(len(want)) {
+			t.Fatalf("sync() = %v with %d bytes synced, want %d", err, synced, len(want))
+		}
+		r.Stop()
+		assertRecordedCapture(t, file, want)
 	})
-	if err != nil || synced != int64(len(want)) {
-		t.Fatalf("sync() = %v with %d bytes synced, want %d", err, synced, len(want))
-	}
-	r.Stop()
-	assertRecordedCapture(t, file, want)
 }
 
 func TestInProcessRecordingWithoutInputAudioIsDiscarded(t *testing.T) {
@@ -348,7 +350,6 @@ func TestPCMRecordingReplacedDuringRecordingIsLeftAlone(t *testing.T) {
 }
 
 func TestPCMRecordingDecodesBitExactWithFFmpeg(t *testing.T) {
-	t.Parallel()
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil && os.Getenv("REQUIRE_FFMPEG") == "" { // Required in CI: run and fail.
 		t.Skip("ffmpeg not available")

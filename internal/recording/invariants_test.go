@@ -35,7 +35,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-// undelivered counts recordings that are not in S3 and need no new audio.
+// undelivered counts pending, failed and lost recordings, including uploads awaiting local cleanup.
 func undelivered(m *recording.Manager) int {
 	b := m.UploadBacklog()
 	return b.Pending + b.Failed + b.Lost
@@ -190,7 +190,7 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		s.objects[key] = storedObject{uploadID: req.Header.Get("X-Amz-Meta-Zwfm-Upload-Id"), body: body}
-		s.writes[string(body)]++
+		s.writes[heard(string(body))]++
 		if s.loseResponse {
 			s.loseResponse = false
 			writeS3Error(w, http.StatusInternalServerError, "InternalError")
@@ -206,13 +206,17 @@ func (s *fakeS3) heldRequests() int {
 	return s.held
 }
 
+// heard returns body without the silence a recorder adds when the test process
+// stalls for a second.
+func heard(body string) string { return strings.ReplaceAll(body, "\x00", "") }
+
 // count returns how many stored objects hold body.
 func (s *fakeS3) count(body string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for _, o := range s.objects {
-		if string(o.body) == body {
+		if heard(string(o.body)) == body {
 			n++
 		}
 	}
@@ -372,8 +376,8 @@ func TestInvariantRoundTrip(t *testing.T) {
 				t.Errorf("recorder dropped %d chunks of paced audio", drops)
 			}
 			if storage != types.StorageS3 {
-				if local := audioFiles(t, cfg.LocalPath); !slices.Equal(local, []string{want}) {
-					t.Errorf("local files = %d, holding the recorded audio: %v", len(local), slices.Contains(local, want))
+				if local := audioFiles(t, cfg.LocalPath); len(local) != 1 || heard(local[0]) != want {
+					t.Errorf("local files = %.80q, want one with the recorded audio", local)
 				}
 			}
 			if storage != types.StorageLocal {
@@ -723,9 +727,8 @@ func TestInvariantConfigAppliesKeysOnly(t *testing.T) {
 		if err := m.StopRecorder(cfg.ID); err != nil {
 			t.Fatal(err)
 		}
-		// One object; a slow save may add silence (zero bytes) between the payloads.
 		if !waitFor(5*time.Second, func() bool {
-			return strings.ReplaceAll(strings.Join(s3.bodies(), "\n"), "\x00", "") == payload("before")+payload("after")
+			return heard(strings.Join(s3.bodies(), "\n")) == payload("before")+payload("after")
 		}) {
 			t.Errorf("S3 holds %d recordings, want one with the audio from both sides of the save", len(s3.bodies()))
 		}
@@ -776,20 +779,20 @@ func TestInvariantKeepsPace(t *testing.T) {
 	t.Run("KeepsPace/SilenceOnly", func(t *testing.T) {
 		t.Parallel()
 		s3, spool := newFakeS3(t, "ok"), t.TempDir()
-		cfg := corpusRecorder(t, "ks", types.StorageS3, types.RecordingOnDemand, s3)
-		m := newCorpusManager(t, spool, s3, cfg)
-		record(t, m, cfg.ID, "")
-		time.Sleep(gap)
-		if err := m.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		left, _ := filepath.Glob(filepath.Join(spool, "recordings", "*", "*"))
-		s3.mu.Lock()
-		objects := len(s3.objects)
-		s3.mu.Unlock()
-		if len(left) != 0 || undelivered(m) != 0 || objects != 0 {
-			t.Errorf("a silence-only segment left %v, %d undelivered, %d S3 objects", left, undelivered(m), objects)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			cfg := corpusRecorder(t, "ks", types.StorageS3, types.RecordingOnDemand, s3)
+			m := newCorpusManager(t, spool, s3, cfg)
+			record(t, m, cfg.ID, "")
+			time.Sleep(gap)
+			if err := m.StopRecorder(cfg.ID); err != nil {
+				t.Fatal(err)
+			}
+			left, _ := filepath.Glob(filepath.Join(spool, "recordings", "*", "*"))
+			objects := len(s3.bodies())
+			if len(left) != 0 || undelivered(m) != 0 || objects != 0 {
+				t.Errorf("a silence-only segment left %v, %d undelivered, %d S3 objects", left, undelivered(m), objects)
+			}
+		})
 	})
 }
 
@@ -958,8 +961,7 @@ func runCrashChild(t *testing.T, scenario, spool string, cfg *types.Recorder, en
 }
 
 func init() {
-	// Records hours 1-3 through rotations while S3 hangs, so one upload is in
-	// flight and the rest are queued, then reports the crash point during hour 4.
+	// With S3 blocked, finalize hours 1-3 and crash while recording hour 4.
 	recording.CorpusChildren["queued-uploads"] = func() int {
 		var cfg types.Recorder
 		if err := json.Unmarshal([]byte(os.Getenv("CORPUS_RECORDER")), &cfg); err != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -16,25 +17,27 @@ import (
 
 func TestRecordersReserveDifferentFilesBeforeEncoding(t *testing.T) {
 	t.Parallel()
-	cfg := localOnDemandRecorder(t, "same-name")
-	second := *cfg
-	second.ID = "second"
-	a := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
-	b := newTestRecorder(t, GenericRecorderConfig{Recorder: &second})
-	files := make([]string, 2)
-	for i, r := range []*GenericRecorder{a, b} {
-		t.Cleanup(func() { r.Stop() })
-		files[i] = startCaptureTestRecorder(t, r)
-	}
-	if files[0] == files[1] {
-		t.Fatal("two live recorders claimed the same output file")
-	}
-	for i, r := range []*GenericRecorder{a, b} {
-		pcm := bytes.Repeat([]byte{byte(i + 1)}, 4096)
-		r.WriteAudio(pcm)
-		r.Stop()
-		assertRecordedCapture(t, files[i], pcm)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		cfg := localOnDemandRecorder(t, "same-name")
+		second := *cfg
+		second.ID = "second"
+		a := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
+		b := newTestRecorder(t, GenericRecorderConfig{Recorder: &second})
+		files := make([]string, 2)
+		for i, r := range []*GenericRecorder{a, b} {
+			t.Cleanup(func() { r.Stop() })
+			files[i] = startCaptureTestRecorder(t, r)
+		}
+		if files[0] == files[1] {
+			t.Fatal("two live recorders claimed the same output file")
+		}
+		for i, r := range []*GenericRecorder{a, b} {
+			pcm := bytes.Repeat([]byte{byte(i + 1)}, 4096)
+			r.WriteAudio(pcm)
+			r.Stop()
+			assertRecordedCapture(t, files[i], pcm)
+		}
+	})
 }
 
 func TestReservationCollisionKeepsConcurrentForeignFile(t *testing.T) {
@@ -135,8 +138,8 @@ func TestFailedEncoderStartReleasesReservation(t *testing.T) {
 	t.Setenv(fakeEncoderFailStartEnv, "1")
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	startSettled(t, r) // Returns after the failed-start cleanup.
-	if r.Status().State != types.ProcessError {
-		t.Fatalf("a failing encoder did not fail the start: %+v", r.Status())
+	if status := r.Status(); status.State != types.ProcessError || !strings.Contains(status.Error, errFakeStart.Error()) {
+		t.Fatalf("status = %+v, want encoder start failure", status)
 	}
 	if entries, err := os.ReadDir(cfg.LocalPath); err != nil || len(entries) != 0 {
 		t.Fatalf("failed startup left reserved files: %v, %v", entries, err)

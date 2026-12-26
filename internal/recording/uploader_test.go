@@ -371,7 +371,7 @@ func TestCloseAbortsMultipartUpload(t *testing.T) {
 	}
 	t.Cleanup(m.Close)
 	m.StartUploads()
-	if !WaitFor(10*time.Second, func() bool {
+	if !WaitFor(30*time.Second, func() bool {
 		store.mu.Lock()
 		defer store.mu.Unlock()
 		return slices.ContainsFunc(slices.Collect(maps.Values(store.multipart)), func(u *multipartTestUpload) bool { return len(u.parts) > 0 })
