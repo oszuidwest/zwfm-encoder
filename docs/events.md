@@ -123,7 +123,7 @@ confirmed remote output.
 
 - **Severity:** `error`
 - **UI Label:** Error
-- **Triggered:** When a caller's encoder fails or its SRT connection fails or closes, or when a local SRT listener cannot bind or stops with an error, or its encoder fails. When a running listener encoder exits, the listener stays bound and only the encoder is retried. Subscriber disconnects are not stream errors.
+- **Triggered:** When a caller's encoder fails or its SRT connection fails or closes, or when a local SRT listener cannot bind or stops with an error, or its encoder fails. When a running listener encoder exits, the listener stays bound and only the encoder is retried. Without clients a listener encodes only the first second of each run and one second a minute, so an encoder fault can take up to a minute to show. Subscriber disconnects are not stream errors.
 
 ```json
 {

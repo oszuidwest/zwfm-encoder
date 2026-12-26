@@ -271,7 +271,7 @@ func TestStopDuringListenerEventLogsStoppedLast(t *testing.T) {
 func TestFanOutSkipsListenerBetweenEncoderRuns(t *testing.T) {
 	m := NewManager()
 	m.streams["listener-1"] = &Stream{state: types.ProcessRunning, mode: types.StreamModeListener}
-	m.WriteAudioFanOutShared(func() []byte { t.Error("copied a chunk for a listener without an encoder run"); return nil })
+	m.WriteAudioFanOutShared(1, func() []byte { t.Error("copied a chunk for a listener without an encoder run"); return nil })
 }
 
 func TestClassifyStreamExit(t *testing.T) {
