@@ -40,17 +40,16 @@ func TestWriteAudioNeverBlocksAndCountsDrops(t *testing.T) {
 }
 
 func TestWriteAudioConcurrentWithTeardownNoPanic(t *testing.T) {
+	t.Parallel()
 	for range 50 {
 		r := &GenericRecorder{id: "r1", audioCh: make(chan []byte, 4)}
 		r.recording.Store(true)
 		ch := r.audioCh
-		drained := make(chan struct{})
-		go func() {
+		var wg sync.WaitGroup
+		wg.Go(func() {
 			for range ch {
 			}
-			close(drained)
-		}()
-		var wg sync.WaitGroup
+		})
 		for range 8 {
 			wg.Go(func() {
 				for range 200 {
@@ -58,17 +57,8 @@ func TestWriteAudioConcurrentWithTeardownNoPanic(t *testing.T) {
 				}
 			})
 		}
-		wg.Go(func() {
-			r.audioMu.Lock()
-			audioCh := r.audioCh
-			r.audioCh = nil
-			r.audioMu.Unlock()
-			if audioCh != nil {
-				close(audioCh)
-			}
-		})
+		wg.Go(func() { r.setAudio(nil) })
 		wg.Wait()
-		<-drained
 	}
 }
 

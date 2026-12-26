@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oszuidwest/zwfm-encoder/internal/audio"
 	"github.com/oszuidwest/zwfm-encoder/internal/pcmts"
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
@@ -56,6 +54,7 @@ func heldTeardown(release chan struct{}) func(context.Context) <-chan struct{} {
 }
 
 func TestRestartWaitsForActualSourceTeardown(t *testing.T) {
+	t.Parallel()
 	for _, delay := range []time.Duration{sourceShutdownTimeout - 50*time.Millisecond, sourceShutdownTimeout + 50*time.Millisecond} {
 		t.Run(delay.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -82,6 +81,7 @@ func waitNoError(t *testing.T, result <-chan error) {
 }
 
 func TestRestartWaitsForAnAlreadyRunningStop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(types.ShutdownTimeout+50*time.Millisecond))
 		stopped := make(chan error, 1)
@@ -99,6 +99,7 @@ func TestRestartWaitsForAnAlreadyRunningStop(t *testing.T) {
 }
 
 func TestRestartFailureIsPublishedToStatus(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newSourceLifecycleTestEncoder(t)
 		e.config.Audio.Input = ""
@@ -112,6 +113,7 @@ func TestRestartFailureIsPublishedToStatus(t *testing.T) {
 }
 
 func TestExplicitStopSupersedesRestartsWaitingForTeardown(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		e, opens := startDanteEncoder(t, heldTeardown(release))
@@ -139,6 +141,7 @@ func TestExplicitStopSupersedesRestartsWaitingForTeardown(t *testing.T) {
 }
 
 func TestRestartDeadlineDoesNotStartOverAnUnfinishedSource(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		e, _ := startDanteEncoder(t, heldTeardown(release))
@@ -159,6 +162,7 @@ func TestRestartDeadlineDoesNotStartOverAnUnfinishedSource(t *testing.T) {
 }
 
 func TestConcurrentRestartsBothSucceed(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(time.Second))
 		results := make(chan error, 2)
@@ -172,12 +176,23 @@ func TestConcurrentRestartsBothSucceed(t *testing.T) {
 	})
 }
 
+// holdRestartGate keeps background requests queued until the caller releases them.
+func holdRestartGate(e *Encoder) func() {
+	gate := make(chan struct{}, 1)
+	gate <- struct{}{}
+	e.restartGate = gate
+	return func() { <-gate }
+}
+
 func TestStopAfterBackgroundRestartRequestWins(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(0))
-		// The restart goroutine has not run yet when the operator stops.
+		release := holdRestartGate(e)
 		e.RestartInBackground()
-		if err := e.Stop(); err != nil {
+		err := e.Stop()
+		release()
+		if err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -202,45 +217,16 @@ func (h *countingLog) Handle(ctx context.Context, record slog.Record) error {
 	return h.Handler.Handle(ctx, record)
 }
 
-// silenceLog adds up the frames of the recorder's logged silence fills.
-type silenceLog struct {
-	slog.Handler
-	frames atomic.Int64
-}
-
-//nolint:gocritic // slog.Handler requires the record to be passed by value.
-func (h *silenceLog) Handle(ctx context.Context, record slog.Record) error {
-	if record.Message == "filled an input gap with silence" {
-		record.Attrs(func(a slog.Attr) bool {
-			if a.Key == "duration" {
-				h.frames.Add(int64(math.Round(a.Value.Duration().Seconds() * audio.SampleRate)))
-			}
-			return true
-		})
-	}
-	return h.Handler.Handle(ctx, record)
-}
-
 func TestBackgroundRestartRequestsCollapseIntoOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		release := make(chan struct{})
-		e, _ := startDanteEncoder(t, heldTeardown(release))
+		e, _ := startDanteEncoder(t, slowTeardown(0))
 		stops := &countingLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "source capture stopped gracefully"}
 		setLogHandler(t, stops)
-		// Hold the gate, so all requests arrive before the first restart stops it.
-		e.mu.Lock()
-		if e.restartGate == nil {
-			e.restartGate = make(chan struct{}, 1)
-		}
-		gate := e.restartGate
-		e.mu.Unlock()
-		gate <- struct{}{}
+		release := holdRestartGate(e)
 		for range 5 {
 			e.RestartInBackground()
 		}
-		<-gate
-		close(release)
-		time.Sleep(time.Minute) // Fake time: lets every background restart finish.
+		release()
 		synctest.Wait()
 		// The first restart and one more for the requests queued behind it.
 		if e.State() != types.StateRunning || stops.count.Load() != 2 {
@@ -263,7 +249,7 @@ func TestRestartOfDisabledStreamLogsNoFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.RestartStream(stream.ID)
-		time.Sleep(types.StreamRestartDelay)
+		time.Sleep(testStreamRestartDelay)
 		synctest.Wait()
 		if failures.count.Load() != 0 {
 			t.Fatalf("restart of a disabled stream logged %d failures", failures.count.Load())
@@ -272,6 +258,7 @@ func TestRestartOfDisabledStreamLogsNoFailure(t *testing.T) {
 }
 
 func TestSlowRestartIsReportedWhileItWaits(t *testing.T) {
+	t.Parallel()
 	for _, generation := range []uint64{0, 1} { // 1 as after an operator Stop and Start.
 		synctest.Test(t, func(t *testing.T) {
 			release := make(chan struct{})
@@ -297,6 +284,7 @@ func TestSlowRestartIsReportedWhileItWaits(t *testing.T) {
 
 // R1: restarts, also a failed one, leave recordings alone; Stop ends them.
 func TestRestartsKeepRecordingsRunning(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
 		probe := &types.Recorder{
@@ -337,86 +325,75 @@ func TestRestartsKeepRecordingsRunning(t *testing.T) {
 // TestRestartsKeepActiveRecordingInOneFile checks recording continuity across
 // successful and failed source restarts by comparing PCM output byte for byte.
 func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
-	// The writer logs each gap's duration before writing the first returning chunk.
-	fills := &silenceLog{Handler: slog.NewTextHandler(io.Discard, nil)}
-	setLogHandler(t, fills)
-	var before []int // silent frames ahead of each fed chunk
-	holds := func(data []byte, fed [][]byte) bool {
-		before = append(before, make([]int, len(fed)-len(before))...)
-		before[len(fed)-1] += int(fills.frames.Swap(0))
-		var pcm []byte
-		for i, chunk := range fed {
-			pcm = append(append(pcm, make([]byte, before[i]*audio.Channels*2)...), chunk...)
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newSourceLifecycleTestEncoder(t)
+		e.recordingManager.SetMaxDurationMinutes(0)
+		e.config.Audio.Input = "dante://tx/Left/Right"
+		sources := make(chan *fakeCapture, 1)
+		e.openDanteSource = func(ctx context.Context, _ string) (source, error) {
+			c := openFakeCapture(ctx)
+			sources <- c
+			return c, nil
 		}
-		return bytes.Equal(data, pcmts.NewMuxer().AppendBlock(nil, pcm[:len(pcm)-len(pcm)%pcmts.BlockBytes]))
-	}
-	e := newSourceLifecycleTestEncoder(t)
-	e.recordingManager.SetMaxDurationMinutes(0)
-	e.config.Audio.Input = "dante://tx/Left/Right"
-	sources := make(chan *io.PipeWriter, 1)
-	e.openDanteSource = func(ctx context.Context, _ string) (source, error) {
-		reader, writer := io.Pipe()
-		context.AfterFunc(ctx, func() { _ = writer.Close() })
-		sources <- writer
-		return fakeDanteSource{reader, ctx.Done()}, nil
-	}
-	if err := e.Start(); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &types.Recorder{
-		ID: "live", Name: "live", Enabled: true, Codec: types.CodecPCM,
-		RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
-	}
-	if err := e.recordingManager.AddRecorder(cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.recordingManager.StartRecorder(cfg.ID); err != nil {
-		t.Fatal(err)
-	}
-	waitForCondition(t, 5*time.Second, "the recording to run", func() bool {
-		return e.recordingManager.Statuses()[cfg.ID].State == types.ProcessRunning
+		if err := e.Start(); err != nil {
+			t.Fatal(err)
+		}
+		cfg := &types.Recorder{
+			ID: "live", Name: "live", Enabled: true, Codec: types.CodecPCM,
+			RecordingMode: types.RecordingOnDemand, StorageMode: types.StorageLocal, LocalPath: t.TempDir(),
+		}
+		if err := e.recordingManager.AddRecorder(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.recordingManager.StartRecorder(cfg.ID); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := e.recordingManager.Statuses()[cfg.ID].State; got != types.ProcessRunning {
+			t.Fatalf("recording state = %s, want running", got)
+		}
+		var fed []byte
+		feed := func(tag byte) {
+			t.Helper()
+			// Each restart carries a partial block. The third feed completes the fourth block.
+			pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, pcmts.BlockFrames+pcmts.BlockFrames/3)
+			select {
+			case c := <-sources:
+				c.Push(pcm)
+			case <-time.After(5 * time.Second):
+				t.Fatal("no source after restart")
+			}
+			synctest.Wait()
+			files, err := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
+			if err != nil || len(files) != 1 {
+				t.Fatalf("recordings after feed %d = %v, %v, want one", tag, files, err)
+			}
+			fed = append(fed, pcm...)
+			whole := fed[:len(fed)-len(fed)%pcmts.BlockBytes]
+			want := pcmts.NewMuxer().AppendBlock(nil, whole)
+			data, err := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
+			if err != nil || !bytes.Equal(data, want) {
+				t.Fatalf("recording after feed %d = %d bytes, %v, want %d matching bytes", tag, len(data), err, len(want))
+			}
+		}
+		feed(4)
+		if err := e.Restart(); err != nil {
+			t.Fatal(err)
+		}
+		feed(5)
+		e.config.Audio.Input = ""
+		if err := e.Restart(); !errors.Is(err, ErrNoAudioInput) {
+			t.Fatalf("Restart without input = %v, want ErrNoAudioInput", err)
+		}
+		e.config.Audio.Input = "dante://tx/New/Right"
+		e.RestartInBackground()
+		feed(6)
 	})
-	var fed [][]byte
-	feed := func(tag byte) {
-		t.Helper()
-		// A block and a part, so PCM carries a partial block across restarts.
-		pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, pcmts.BlockFrames+200)
-		select {
-		case writer := <-sources:
-			stuck := time.AfterFunc(5*time.Second, func() { _ = writer.Close() }) // A source that never reads.
-			_, err := writer.Write(pcm)
-			stuck.Stop()
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("no source after restart")
-		}
-		fed = append(fed, pcm)
-		waitForCondition(t, 5*time.Second, "the recording to hold all audio so far", func() bool {
-			files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
-			if len(files) != 1 {
-				return false
-			}
-			data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
-			return holds(data, fed)
-		})
-	}
-	feed(4)
-	if err := e.Restart(); err != nil {
-		t.Fatal(err)
-	}
-	feed(5)
-	e.config.Audio.Input = ""
-	if err := e.Restart(); !errors.Is(err, ErrNoAudioInput) {
-		t.Fatalf("Restart without input = %v, want ErrNoAudioInput", err)
-	}
-	e.config.Audio.Input = "dante://tx/New/Right"
-	e.RestartInBackground()
-	feed(6)
 }
 
 func TestInputChangeStartsEncoderLeftStoppedByAFailure(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, _ := startDanteEncoder(t, slowTeardown(0))
 		e.config.Audio.Input = ""
@@ -443,6 +420,7 @@ func TestInputChangeStartsEncoderLeftStoppedByAFailure(t *testing.T) {
 }
 
 func TestInputChangeRecoversAfterExplicitStopAndRestart(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(0))
 		if err := e.Stop(); err != nil {
@@ -470,6 +448,7 @@ func TestInputChangeRecoversAfterExplicitStopAndRestart(t *testing.T) {
 }
 
 func TestStaleRestartLeavesOperatorRunAlone(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(0))
 		e.mu.RLock()
@@ -493,6 +472,7 @@ func TestStaleRestartLeavesOperatorRunAlone(t *testing.T) {
 }
 
 func TestStallNoticeEndsWithTheRestart(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		e, opens := startDanteEncoder(t, heldTeardown(release))

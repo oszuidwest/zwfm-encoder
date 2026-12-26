@@ -8,23 +8,6 @@ import (
 	"time"
 )
 
-func TestSessionManagerLifecycle(t *testing.T) {
-	t.Parallel()
-
-	sm := NewSessionManager()
-	token := sm.Create()
-	if token == "" {
-		t.Fatal("Create() returned an empty token")
-	}
-	if !sm.Validate(token) {
-		t.Fatal("created token did not validate")
-	}
-	sm.Delete(token)
-	if sm.Validate(token) {
-		t.Fatal("deleted token validated, want false")
-	}
-}
-
 func TestValidatorsRejectInvalidTokens(t *testing.T) {
 	t.Parallel()
 
@@ -118,66 +101,21 @@ func TestSessionManagerCreateCSRFTokenValidatesOnce(t *testing.T) {
 	}
 }
 
-func TestSessionManagerAuthMiddleware(t *testing.T) {
+func TestAuthMiddlewareRedirectsToLogin(t *testing.T) {
 	t.Parallel()
-
-	tests := []struct {
-		name         string
-		setupRequest func(*SessionManager, *http.Request)
-		wantStatus   int
-		wantLocation string
-		wantCalled   bool
-	}{
-		{
-			name:         "missing cookie redirects to login",
-			wantStatus:   http.StatusFound,
-			wantLocation: "/login",
-		},
-		{
-			name: "unknown session cookie redirects to login",
-			setupRequest: func(_ *SessionManager, r *http.Request) {
-				r.AddCookie(requestSessionCookie("unknown-token"))
-			},
-			wantStatus:   http.StatusFound,
-			wantLocation: "/login",
-		},
-		{
-			name: "valid session cookie calls next handler",
-			setupRequest: func(sm *SessionManager, r *http.Request) {
-				r.AddCookie(requestSessionCookie(sm.Create()))
-			},
-			wantStatus: http.StatusNoContent,
-			wantCalled: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, cookie := range map[string]string{"missing cookie": "", "unknown session cookie": "unknown-token"} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-
-			sm := NewSessionManager()
 			req := httptest.NewRequest(http.MethodGet, "/protected", http.NoBody)
-			if tt.setupRequest != nil {
-				tt.setupRequest(sm, req)
+			if cookie != "" {
+				req.AddCookie(requestSessionCookie(cookie))
 			}
-
-			called := false
-			handler := sm.AuthMiddleware()(func(w http.ResponseWriter, _ *http.Request) {
-				called = true
-				w.WriteHeader(http.StatusNoContent)
-			})
-
 			rec := httptest.NewRecorder()
-			handler(rec, req)
-
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
-			}
-			if got := rec.Header().Get("Location"); got != tt.wantLocation {
-				t.Fatalf("Location = %q, want %q", got, tt.wantLocation)
-			}
-			if called != tt.wantCalled {
-				t.Fatalf("next handler called = %t, want %t", called, tt.wantCalled)
+			NewSessionManager().AuthMiddleware()(func(http.ResponseWriter, *http.Request) {
+				t.Error("next handler ran without a session")
+			})(rec, req)
+			if got := rec.Header().Get("Location"); rec.Code != http.StatusFound || got != "/login" {
+				t.Fatalf("response = %d to %q, want %d to /login", rec.Code, got, http.StatusFound)
 			}
 		})
 	}

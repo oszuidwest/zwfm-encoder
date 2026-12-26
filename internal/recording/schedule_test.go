@@ -29,7 +29,7 @@ func TestInvariantSchedule(t *testing.T) {
 	t.Logf("ZWFM_SCHEDULE_SEED=%s", seed)
 	t.Setenv("ZWFM_SCHEDULE_SEED", seed)
 	s3 := newFakeS3(t, "deny")
-	for key, value := range map[string]string{"CORPUS_BASE": t.TempDir(), "CORPUS_SPOOL": t.TempDir(), "CORPUS_S3": s3.url, "CORPUS_PROGRESS": filepath.Join(t.TempDir(), "progress")} {
+	for key, value := range map[string]string{"CORPUS_BASE": t.TempDir(), "CORPUS_SPOOL": t.TempDir(), "CORPUS_S3": s3.url, "CORPUS_BUCKET": s3.bucket, "CORPUS_PROGRESS": filepath.Join(t.TempDir(), "progress")} {
 		t.Setenv(key, value)
 	}
 	want := runSchedule(t, false)
@@ -99,7 +99,7 @@ func runSchedule(t *testing.T, execute bool) map[string]int {
 	from, _ := strconv.Atoi(os.Getenv("CORPUS_FROM"))
 	base, spool := os.Getenv("CORPUS_BASE"), os.Getenv("CORPUS_SPOOL")
 	cfg := types.Recorder{ID: "schedule", Name: "schedule", FilePrefix: "schedule", Enabled: true, Codec: types.CodecMP3, RecordingMode: types.RecordingHourly, StorageMode: types.StorageBoth, LocalPath: base,
-		S3Endpoint: os.Getenv("CORPUS_S3"), S3Bucket: "bucket", S3AccessKeyID: "access", S3SecretAccessKey: "secret"}
+		S3Endpoint: os.Getenv("CORPUS_S3"), S3Bucket: os.Getenv("CORPUS_BUCKET"), S3AccessKeyID: "access", S3SecretAccessKey: "secret"}
 	want := map[string]int{}
 	var m *recording.Manager
 	check := func(err error) {

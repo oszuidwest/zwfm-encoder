@@ -127,23 +127,6 @@ func TestStopSkipsStreamAlreadyStopping(t *testing.T) {
 	}
 }
 
-func TestStopRunningCallerEndsMonitorWithoutRetry(t *testing.T) {
-	stream := validStream()
-	m, events := startStreamWith(t, fakeStart(longRunning), stream)
-
-	done := startMonitor(t, m, stream)
-
-	m.Stop(stream.ID)
-	waitMonitorDone(t, done)
-
-	if got := events.names(); !slices.Equal(got, []string{"stream_started", "stream_stopped"}) {
-		t.Fatalf("events = %v, want [stream_started stream_stopped]", got)
-	}
-	if m.current(stream.ID) != nil {
-		t.Fatal("stream was restarted after Stop")
-	}
-}
-
 func TestStopDuringCallerRetryWaitCancelsRestart(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

@@ -124,6 +124,7 @@ func TestOpenCloseUnblocksAlreadyPendingRead(t *testing.T) {
 					t.Fatalf("Read returned before Close: %v", err)
 				default:
 				}
+				started := time.Now()
 				if cancelLifetime {
 					cancel()
 				} else if err := r.Close(); err != nil {
@@ -131,6 +132,9 @@ func TestOpenCloseUnblocksAlreadyPendingRead(t *testing.T) {
 				}
 				if err := r.Wait(); err != nil {
 					t.Fatal(err)
+				}
+				if elapsed := time.Since(started); elapsed > 2*time.Second {
+					t.Fatalf("receiver shutdown took %s, want at most 2s", elapsed)
 				}
 				if err := <-readDone; !errors.Is(err, io.EOF) {
 					t.Fatalf("Read after Close = %v, want EOF", err)

@@ -122,6 +122,7 @@ func TestWriterTimeoutReportsOneErrorAndQuarantinesPartialAudio(t *testing.T) {
 }
 
 func TestTicketReservesNameWithoutAnAudioFile(t *testing.T) {
+	t.Parallel()
 	cfg := localOnDemandRecorder(t, "ticket-collision")
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	for _, at := range []time.Time{time.Now(), time.Now().Add(time.Minute)} {
@@ -141,6 +142,7 @@ func TestTicketReservesNameWithoutAnAudioFile(t *testing.T) {
 }
 
 func TestTicketCreationFailureDoesNotStartEncoder(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not stop root or Windows")
 	}
@@ -186,6 +188,7 @@ func TestTicketWriteFailurePublishesFinalState(t *testing.T) {
 }
 
 func TestDiscardMarksAReplacedReservationAsFailed(t *testing.T) {
+	t.Parallel()
 	cfg := localOnDemandRecorder(t, "replaced")
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	path := filepath.Join(cfg.LocalPath, "reserved.ts")
@@ -243,6 +246,7 @@ func TestRecorderIDCannotBeReaddedWhileItsRemovalStops(t *testing.T) {
 
 // TestFailedWriteDrainDoesNotWaitForSync checks that the encoder can finish while a sync is pending.
 func TestFailedWriteDrainDoesNotWaitForSync(t *testing.T) {
+	t.Parallel()
 	cfg := localOnDemandRecorder(t, "failed-drain")
 	r := newTestRecorder(t, GenericRecorderConfig{Recorder: cfg})
 	seg, _, err := r.openSegment(&prepareJob{cfg: *cfg, at: time.Now(), dir: cfg.LocalPath, lock: new(sync.Mutex)})

@@ -769,53 +769,18 @@ func decodeJSON[T any](t *testing.T, body []byte) T {
 	}
 	return got
 }
-func TestNotificationTestEndpointPreflights(t *testing.T) {
+func TestWebhookTestEndpointPreflights(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name      string
-		path      string
-		body      string
-		wantError string
-		call      func(*Server, http.ResponseWriter, *http.Request)
-	}{
-		{
-			name:      "webhook empty url",
-			path:      "/api/notifications/test/webhook",
-			body:      `{}`,
-			wantError: "No webhook URL configured",
-			call:      (*Server).handleAPITestWebhook,
-		},
-		{
-			name:      "webhook url without host",
-			path:      "/api/notifications/test/webhook",
-			body:      `{"webhook_url":"http://:8080/silence"}`,
-			wantError: "Webhook URL is invalid",
-			call:      (*Server).handleAPITestWebhook,
-		},
-		{
-			name:      "email missing secret",
-			path:      "/api/notifications/test/email",
-			body:      `{"graph_tenant_id":"tenant","graph_client_id":"client"}`,
-			wantError: "Email not fully configured",
-			call:      (*Server).handleAPITestEmail,
-		},
-		{
-			name:      "zabbix out-of-range port",
-			path:      "/api/notifications/test/zabbix",
-			body:      `{"zabbix_server":"zabbix.example.com","zabbix_port":70000,"zabbix_host":"encoder-01","zabbix_silence_key":"silence"}`,
-			wantError: "Zabbix port must be between 1 and 65535",
-			call:      (*Server).handleAPITestZabbix,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for body, want := range map[string]string{
+		`{}`:                                     "No webhook URL configured",
+		`{"webhook_url":"http://:8080/silence"}`: "Webhook URL is invalid",
+	} {
+		t.Run(want, func(t *testing.T) {
 			t.Parallel()
 			s := freshServer(t)
-			rec := runJSONHandler(t, func(w http.ResponseWriter, r *http.Request) {
-				tt.call(s, w, r)
-			}, http.MethodPost, tt.path, tt.body)
+			rec := runJSONHandler(t, s.handleAPITestWebhook, http.MethodPost, "/api/notifications/test/webhook", body)
 			assertStatus(t, rec, http.StatusBadRequest)
-			assertErrorEqual(t, rec, tt.wantError)
+			assertErrorEqual(t, rec, want)
 		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
@@ -56,28 +57,28 @@ func TestRestartedRunIsReadyAfterEarlierRunEnded(t *testing.T) {
 
 func TestInputStateFollowsPCMFromCurrentRun(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		name       string
-		state      types.EncoderState
-		last, lost time.Time
-		audioRun   uint64
-		want       types.InputState
-	}{
-		{name: "opened but no PCM", state: types.StateRunning, audioRun: 1, want: types.InputWaiting},
-		{name: "recent PCM", state: types.StateRunning, audioRun: 1, last: time.Now(), want: types.InputReady},
-		{name: "stalled PCM", state: types.StateRunning, audioRun: 1, last: time.Now().Add(-3 * time.Second), want: types.InputLost},
-		{name: "old run", state: types.StateRunning, audioRun: 2, last: time.Now(), want: types.InputWaiting},
-		{name: "outage awaiting confirmation", state: types.StateRunning, audioRun: 1, last: time.Now(), lost: time.Now().Add(-time.Minute), want: types.InputWaiting},
-		{name: "outage before PCM", state: types.StateRunning, audioRun: 1, lost: time.Now(), want: types.InputLost},
-		{name: "outage while the input opens", state: types.StateStarting, lost: time.Now(), want: types.InputLost},
-		{name: "stopped", state: types.StateStopped, audioRun: 1, last: time.Now(), want: types.InputOff},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	synctest.Test(t, func(t *testing.T) { // The clock stands still, so a slow run cannot age the PCM.
+		now := time.Now()
+		for _, tt := range []struct {
+			name       string
+			state      types.EncoderState
+			last, lost time.Time
+			audioRun   uint64
+			want       types.InputState
+		}{
+			{name: "opened but no PCM", state: types.StateRunning, audioRun: 1, want: types.InputWaiting},
+			{name: "recent PCM", state: types.StateRunning, audioRun: 1, last: now, want: types.InputReady},
+			{name: "stalled PCM", state: types.StateRunning, audioRun: 1, last: now.Add(-3 * time.Second), want: types.InputLost},
+			{name: "old run", state: types.StateRunning, audioRun: 2, last: now, want: types.InputWaiting},
+			{name: "outage awaiting confirmation", state: types.StateRunning, audioRun: 1, last: now, lost: now.Add(-time.Minute), want: types.InputWaiting},
+			{name: "outage before PCM", state: types.StateRunning, audioRun: 1, lost: now, want: types.InputLost},
+			{name: "outage while the input opens", state: types.StateStarting, lost: now, want: types.InputLost},
+			{name: "stopped", state: types.StateStopped, audioRun: 1, last: now, want: types.InputOff},
+		} {
 			e := &Encoder{state: tt.state, sourceRunID: 1, audioRunID: tt.audioRun, lastAudioAt: tt.last, inputLostAt: tt.lost}
 			if got := e.Status().Input; got != tt.want {
-				t.Fatalf("Input = %q, want %q", got, tt.want)
+				t.Errorf("%s: Input = %q, want %q", tt.name, got, tt.want)
 			}
-		})
-	}
+		}
+	})
 }

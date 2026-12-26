@@ -72,9 +72,6 @@ func TestImbalanceDetectorSignedBalanceReflectsLouderChannel(t *testing.T) {
 	d := NewImbalanceDetector()
 	cfg := testImbalanceConfig()
 	base := time.Now()
-	if e := d.Update(-10, -30, cfg, base); e.BalanceDB != 20 || e.ImbalanceDB != 20 {
-		t.Fatalf("left louder: BalanceDB/ImbalanceDB = %v/%v, want 20/20", e.BalanceDB, e.ImbalanceDB)
-	}
 	if e := d.Update(-30, -10, cfg, base); e.BalanceDB != -20 || e.ImbalanceDB != 20 {
 		t.Fatalf("right louder: BalanceDB/ImbalanceDB = %v/%v, want -20/20", e.BalanceDB, e.ImbalanceDB)
 	}

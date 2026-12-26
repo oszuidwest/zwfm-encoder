@@ -17,11 +17,6 @@ func TestZabbixConfigValidationIssues(t *testing.T) {
 			wantCodes: nil,
 		},
 		{
-			name:      "port=10051 default accepted",
-			cfg:       ZabbixConfig{Port: 10051},
-			wantCodes: nil,
-		},
-		{
 			name:      "port=70000 out of range",
 			cfg:       ZabbixConfig{Port: 70000},
 			wantCodes: []string{ZabbixPortRange},

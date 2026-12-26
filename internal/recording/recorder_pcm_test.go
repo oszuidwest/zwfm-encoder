@@ -73,49 +73,51 @@ func TestPCMRecordingMuxesEachSegment(t *testing.T) {
 }
 
 func TestPCMRecordingWritesEachBlockBeforeTheNext(t *testing.T) {
-	r := inProcessRecorder(t, "pcm-sync", types.CodecPCM, types.RecordingOnDemand)
-	file := startCaptureTestRecorder(t, r)
-	block := testPCM(pcmts.BlockFrames, 1)
-	want := muxed(block)
-	r.WriteAudio(block)
-	if !WaitFor(3*time.Second, func() bool {
-		info, err := os.Stat(file)
-		return err == nil && info.Size() == int64(len(want))
-	}) {
-		t.Fatal("a whole block did not reach the file while the recording ran")
-	}
-	var synced int64
-	err := errRecorderClosed
-	r.do(func() {
-		err = r.run.seg.output.sync()
-		synced = r.run.seg.output.ticket.SyncedBytes
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := inProcessRecorder(t, "pcm-sync", types.CodecPCM, types.RecordingOnDemand)
+		file := startCaptureTestRecorder(t, r)
+		block := testPCM(pcmts.BlockFrames, 1)
+		want := muxed(block)
+		r.WriteAudio(block)
+		synctest.Wait()
+		assertRecordedCapture(t, file, want)
+		var synced int64
+		err := errRecorderClosed
+		r.do(func() {
+			err = r.run.seg.output.sync()
+			synced = r.run.seg.output.ticket.SyncedBytes
+		})
+		if err != nil || synced != int64(len(want)) {
+			t.Fatalf("sync() = %v with %d bytes synced, want %d", err, synced, len(want))
+		}
+		r.Stop()
+		assertRecordedCapture(t, file, want)
 	})
-	if err != nil || synced != int64(len(want)) {
-		t.Fatalf("sync() = %v with %d bytes synced, want %d", err, synced, len(want))
-	}
-	r.Stop()
-	assertRecordedCapture(t, file, want)
 }
 
 func TestInProcessRecordingWithoutInputAudioIsDiscarded(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		codec         types.Codec
 		silenceFilled bool
 	}{{types.CodecPCM, false}, {types.CodecPCM, true}, {types.CodecOpus, false}, {types.CodecOpus, true}} {
 		t.Run(string(tc.codec)+"/silenceFilled="+strconv.FormatBool(tc.silenceFilled), func(t *testing.T) {
-			r := inProcessRecorder(t, "empty", tc.codec, types.RecordingOnDemand)
-			file := startCaptureTestRecorder(t, r)
-			if tc.silenceFilled && !WaitFor(5*time.Second, func() bool {
-				info, err := os.Stat(file)
-				return err == nil && info.Size() > 0
-			}) {
-				t.Fatal("the recorder did not fill the outage with silence")
-			}
-			r.Stop()
-			assertNoRecording(t, file)
-			if _, ok := ticketFor(r.outbox, file); ok {
-				t.Fatal("ticket left for a discarded recording")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				r := inProcessRecorder(t, "empty", tc.codec, types.RecordingOnDemand)
+				file := startCaptureTestRecorder(t, r)
+				if tc.silenceFilled && !WaitFor(5*time.Second, func() bool {
+					info, err := os.Stat(file)
+					return err == nil && info.Size() > 0
+				}) {
+					t.Fatal("the recorder did not fill the outage with silence")
+				}
+				r.Stop()
+				assertNoRecording(t, file)
+				if _, ok := ticketFor(r.outbox, file); ok {
+					t.Fatal("ticket left for a discarded recording")
+				}
+			})
 		})
 	}
 }
@@ -210,30 +212,33 @@ func TestPCMRecordingHeldWriteIsWaitedForAndQuarantined(t *testing.T) {
 		{"tail write past the escalation", 7, false, pcmts.ErrKilled.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			entered, release := make(chan struct{}), make(chan struct{})
-			replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
-			cfg := localOnDemandRecorder(t, "pcm-held")
-			cfg.Codec = types.CodecPCM
-			r, events := errorTestRecorder(t, cfg)
-			file := startCaptureTestRecorder(t, r)
-			r.WriteAudio(testPCM(tc.frames, 1))
-			if tc.frames >= pcmts.BlockFrames {
-				<-entered // A block write is held before the stop starts.
-			}
-			if tc.stuck {
-				r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2))
-			}
-			stopped := make(chan struct{})
-			go func() { r.Stop(); close(stopped) }()
-			select {
-			case <-stopped:
-				t.Fatal("stop finalized the recording during a held write")
-			case <-time.After(time.Second):
-			}
-			close(release)
-			<-stopped
-			assertRecordingQuarantined(t, r, file)
-			assertRecorderErrorEvent(t, events, filepath.Base(file), tc.wantErr)
+			synctest.Test(t, func(t *testing.T) {
+				entered, release := make(chan struct{}), make(chan struct{})
+				replaceSink(t, func(f *os.File) io.Writer { return &heldWriter{w: f, entered: entered, release: release} })
+				cfg := localOnDemandRecorder(t, "pcm-held")
+				cfg.Codec = types.CodecPCM
+				r, events := errorTestRecorder(t, cfg)
+				file := startCaptureTestRecorder(t, r)
+				r.WriteAudio(testPCM(tc.frames, 1))
+				if tc.frames >= pcmts.BlockFrames {
+					<-entered // A block write is held before the stop starts.
+				}
+				if tc.stuck {
+					r.WriteAudio(testPCM(10*pcmts.BlockFrames, 2))
+				}
+				stopped := make(chan struct{})
+				go func() { r.Stop(); close(stopped) }()
+				select {
+				case <-stopped:
+					close(release)
+					t.Fatal("stop finalized the recording during a held write")
+				case <-time.After(time.Second):
+				}
+				close(release)
+				<-stopped
+				assertRecordingQuarantined(t, r, file)
+				assertRecorderErrorEvent(t, events, filepath.Base(file), tc.wantErr)
+			})
 		})
 	}
 }
@@ -306,6 +311,7 @@ func TestManagerStartDoesNotWaitForHeldFinalization(t *testing.T) {
 }
 
 func TestPCMRecordingReplacedDuringRecordingIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	endpoint, uploads := conditionalPutServer(t, "", func(http.ResponseWriter, string) bool { return false })
 	cfg := testS3Recorder()
 	cfg.Codec, cfg.RecordingMode, cfg.StorageMode = types.CodecPCM, types.RecordingOnDemand, types.StorageBoth
@@ -463,6 +469,7 @@ func TestStopAfterRemovalKeepsItsOwnDeadline(t *testing.T) {
 
 // One deadline covers all channels: a later one does not get a fresh budget.
 func TestAwaitStoppedSharesOneDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		first, never := make(chan struct{}), make(chan struct{})
 		time.AfterFunc(recorderCloseTimeout/2, func() { close(first) })

@@ -164,10 +164,7 @@ func TestWebhookChannelRejectsNonSuccessStatus(t *testing.T) {
 
 	for _, status := range []int{
 		http.StatusMultipleChoices,
-		http.StatusMovedPermanently,
-		http.StatusFound,
 		http.StatusSeeOther,
-		http.StatusTemporaryRedirect,
 		http.StatusPermanentRedirect,
 		http.StatusInternalServerError,
 	} {

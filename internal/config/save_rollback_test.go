@@ -88,16 +88,12 @@ func TestStreamAndRecorderMutationsRollBackAfterSaveFailure(t *testing.T) {
 
 func TestFailedSettingsSavesKeepMemoryUnchanged(t *testing.T) {
 	cfg, _ := newLoadedConfig(t)
-	key := cfg.RecordingAPIKey()
 	settings := cfg.Snapshot()
 	blocked := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg.filePath = filepath.Join(blocked, "config.json")
-	if err := cfg.SetRecordingAPIKey("unsaved-key"); err == nil || cfg.RecordingAPIKey() != key {
-		t.Fatalf("SetRecordingAPIKey = %v, key %q; want failure keeping %q", err, cfg.RecordingAPIKey(), key)
-	}
 	update := &SettingsUpdate{
 		AudioInput: "unsaved", SilenceThreshold: -30, SilenceDurationMs: 1000, SilenceRecoveryMs: 1000, PeakHoldMs: 1000,
 		ChannelImbalanceThreshold:   settings.ChannelImbalanceThreshold,

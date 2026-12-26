@@ -10,6 +10,7 @@ import (
 )
 
 func TestAudioLevelsNilReadsSilence(t *testing.T) {
+	t.Parallel()
 	e := &Encoder{}
 	// A nil pointer must read as -60 dB silence, not 0 dBFS.
 	want := audio.AudioLevels{Left: -60, Right: -60, PeakLeft: -60, PeakRight: -60}
@@ -19,6 +20,7 @@ func TestAudioLevelsNilReadsSilence(t *testing.T) {
 }
 
 func TestRunDistributorPublishesSilenceOnExit(t *testing.T) {
+	t.Parallel()
 	e := &Encoder{
 		state:        types.StateRunning,
 		stopChan:     make(chan struct{}),
@@ -35,6 +37,7 @@ func TestRunDistributorPublishesSilenceOnExit(t *testing.T) {
 // The distributor passes whole frames only, so a read that ends inside a frame
 // cannot swap the channels for its consumers.
 func TestRunDistributorKeepsFramesWhole(t *testing.T) {
+	t.Parallel()
 	e := newSourceLifecycleTestEncoder(t)
 	e.state, e.sourceRunID, e.stopChan = types.StateRunning, 1, make(chan struct{})
 	pcm := make([]byte, LevelUpdateSamples*4)

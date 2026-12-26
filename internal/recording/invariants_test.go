@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -33,7 +35,7 @@ import (
 	"github.com/oszuidwest/zwfm-encoder/internal/types"
 )
 
-// undelivered counts recordings that are not in S3 and need no new audio.
+// undelivered counts pending, failed and lost recordings, including uploads awaiting local cleanup.
 func undelivered(m *recording.Manager) int {
 	b := m.UploadBacklog()
 	return b.Pending + b.Failed + b.Lost
@@ -46,7 +48,8 @@ const stopBound = 5 * time.Second
 // key is taken. It counts committed writes per body, so a replaced or
 // duplicated recording is visible.
 type fakeS3 struct {
-	url string
+	url    string
+	bucket string // Unique, so an upload meant for a closed store on a reused port is refused.
 
 	mu           sync.Mutex
 	mode         string           // "ok", "deny" or "hang"
@@ -90,7 +93,7 @@ func signedWith(req *http.Request, creds *aws.Credentials) bool {
 func newFakeS3(t *testing.T, mode string) *fakeS3 {
 	t.Helper()
 	s := &fakeS3{
-		mode: mode, release: make(chan struct{}),
+		bucket: "bucket-" + strings.ToLower(rand.Text()), mode: mode, release: make(chan struct{}),
 		objects: make(map[string]storedObject), writes: make(map[string]int),
 	}
 	server := httptest.NewServer(s)
@@ -128,7 +131,11 @@ func writeS3Error(w http.ResponseWriter, status int, code string) {
 }
 
 func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	key, _ := strings.CutPrefix(req.URL.Path, "/bucket/")
+	key, ours := strings.CutPrefix(req.URL.Path, "/"+s.bucket+"/")
+	if !ours {
+		writeS3Error(w, http.StatusNotFound, "NoSuchBucket")
+		return
+	}
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		return
@@ -169,6 +176,7 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		s.deniedPuts++
 		writeS3Error(w, http.StatusForbidden, "SignatureDoesNotMatch")
 	case s.mode == "deny":
+		s.deniedPuts++
 		writeS3Error(w, http.StatusForbidden, "AccessDenied")
 	case s.conflictOnce:
 		s.conflictOnce = false
@@ -182,7 +190,7 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		s.objects[key] = storedObject{uploadID: req.Header.Get("X-Amz-Meta-Zwfm-Upload-Id"), body: body}
-		s.writes[string(body)]++
+		s.writes[heard(string(body))]++
 		if s.loseResponse {
 			s.loseResponse = false
 			writeS3Error(w, http.StatusInternalServerError, "InternalError")
@@ -198,13 +206,17 @@ func (s *fakeS3) heldRequests() int {
 	return s.held
 }
 
+// heard returns body without the silence a recorder adds when the test process
+// stalls for a second.
+func heard(body string) string { return strings.ReplaceAll(body, "\x00", "") }
+
 // count returns how many stored objects hold body.
 func (s *fakeS3) count(body string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for _, o := range s.objects {
-		if string(o.body) == body {
+		if heard(string(o.body)) == body {
 			n++
 		}
 	}
@@ -245,7 +257,7 @@ func corpusRecorder(t *testing.T, id string, storage types.StorageMode, mode typ
 		cfg.LocalPath = t.TempDir()
 	}
 	if storage != types.StorageLocal {
-		cfg.S3Endpoint, cfg.S3Bucket, cfg.S3AccessKeyID, cfg.S3SecretAccessKey = s3.url, "bucket", "access", "secret"
+		cfg.S3Endpoint, cfg.S3Bucket, cfg.S3AccessKeyID, cfg.S3SecretAccessKey = s3.url, s3.bucket, "access", "secret"
 	}
 	return cfg
 }
@@ -258,6 +270,12 @@ func newCorpusManager(t *testing.T, spool string, s3 *fakeS3, recorders ...*type
 	if err != nil {
 		t.Fatal(err)
 	}
+	startCorpusManager(t, m, s3, recorders...)
+	return m
+}
+
+func startCorpusManager(t *testing.T, m *recording.Manager, s3 *fakeS3, recorders ...*types.Recorder) {
+	t.Helper()
 	for _, cfg := range recorders {
 		if err := m.AddRecorder(cfg); err != nil {
 			t.Fatal(err)
@@ -274,7 +292,6 @@ func newCorpusManager(t *testing.T, spool string, s3 *fakeS3, recorders ...*type
 		_ = m.Stop()
 		m.Close()
 	})
-	return m
 }
 
 var waitFor = recording.WaitFor
@@ -283,8 +300,7 @@ func state(m *recording.Manager, id string) types.ProcessState {
 	return m.Statuses()[id].State
 }
 
-// record starts an on-demand recorder, feeds payload and returns once the
-// recorder holds it; the caller stops it.
+// record starts an on-demand recorder and queues payload. The caller stops it.
 func record(t *testing.T, m *recording.Manager, id, payload string) {
 	t.Helper()
 	if err := m.StartRecorder(id); err != nil {
@@ -301,7 +317,6 @@ func feed(m *recording.Manager, payload string) {
 	for chunk := range slices.Chunk([]byte(payload), 512) {
 		m.WriteAudio(chunk)
 	}
-	time.Sleep(100 * time.Millisecond) // Writes above only enqueue audio.
 }
 
 // stopWithin runs stop and reports whether it returned within bound; it always
@@ -347,11 +362,12 @@ func audioFiles(t *testing.T, dir string) []string {
 
 func payload(tag string) string { return strings.Repeat(tag+"|", 200) }
 
-// I2, I4: every recorded byte reaches each configured destination unchanged
-// and exactly once, and S3-only mode leaves no audio behind in the spool.
+// I2, I4: each destination gets the input payload exactly once, ignoring
+// gap silence. S3-only mode leaves no audio behind in the spool.
 func TestInvariantRoundTrip(t *testing.T) {
 	for _, storage := range []types.StorageMode{types.StorageLocal, types.StorageS3, types.StorageBoth} {
 		t.Run("RoundTrip/"+string(storage), func(t *testing.T) {
+			t.Parallel()
 			s3 := newFakeS3(t, "ok")
 			spool := t.TempDir()
 			cfg := corpusRecorder(t, "rt", storage, types.RecordingOnDemand, s3)
@@ -362,11 +378,11 @@ func TestInvariantRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			if drops := m.Statuses()[cfg.ID].AudioDrops; drops != 0 {
-				t.Errorf("recorder dropped %d chunks of paced audio", drops)
+				t.Errorf("recorder dropped %d chunks of audio", drops)
 			}
 			if storage != types.StorageS3 {
-				if local := audioFiles(t, cfg.LocalPath); !slices.Equal(local, []string{want}) {
-					t.Errorf("local files = %d, holding the recorded audio: %v", len(local), slices.Contains(local, want))
+				if local := audioFiles(t, cfg.LocalPath); len(local) != 1 || heard(local[0]) != want {
+					t.Errorf("local files = %.80q, want one with the recorded audio", local)
 				}
 			}
 			if storage != types.StorageLocal {
@@ -392,7 +408,9 @@ func TestInvariantRoundTrip(t *testing.T) {
 // I4: an upload never replaces an object it did not write, and a commit whose
 // response is lost is not written twice.
 func TestInvariantExactlyOnce(t *testing.T) {
+	t.Parallel()
 	t.Run("ExactlyOnce/ForeignObject", func(t *testing.T) {
+		t.Parallel()
 		s3 := newFakeS3(t, "ok")
 		s3.set(func(s *fakeS3) { s.conflictOnce = true })
 		cfg := corpusRecorder(t, "eo", types.StorageS3, types.RecordingOnDemand, s3)
@@ -410,6 +428,7 @@ func TestInvariantExactlyOnce(t *testing.T) {
 		}
 	})
 	t.Run("ExactlyOnce/LostResponse", func(t *testing.T) {
+		t.Parallel()
 		s3 := newFakeS3(t, "ok")
 		s3.set(func(s *fakeS3) { s.loseResponse = true })
 		cfg := corpusRecorder(t, "lr", types.StorageS3, types.RecordingOnDemand, s3)
@@ -419,12 +438,12 @@ func TestInvariantExactlyOnce(t *testing.T) {
 		if err := m.StopRecorder(cfg.ID); err != nil {
 			t.Fatal(err)
 		}
-		// Retry passes run at stop and on the hourly tick; run them until the
-		// upload settles.
-		waitFor(5*time.Second, func() bool {
+		if !waitFor(5*time.Second, func() bool {
 			recording.RetryUploadsNow(m)
-			return m.UploadBacklog().Pending == 0 && s3.count(want) > 0
-		})
+			return undelivered(m) == 0 && s3.count(want) > 0
+		}) {
+			t.Errorf("upload did not settle after a lost response: %+v", m.UploadBacklog())
+		}
 		if n, w := s3.count(want), s3.committed(want); n != 1 || w != 1 {
 			t.Errorf("after a lost response S3 holds the recording %d times from %d writes, want 1 and 1", n, w)
 		}
@@ -457,6 +476,9 @@ func TestInvariantBoundedStop(t *testing.T) {
 		}
 		feed(m, payload("hour-1"))
 		recording.FireTimers(m) // Rotation queues hour 1 while S3 hangs.
+		if !waitFor(5*time.Second, func() bool { return s3.heldRequests() > 0 }) {
+			t.Fatal("precondition: no upload reached S3")
+		}
 		feed(m, payload("hour-2"))
 		took, inTime, err := stopWithin(stopBound, m.Stop, s3.heal)
 		if !inTime {
@@ -468,78 +490,54 @@ func TestInvariantBoundedStop(t *testing.T) {
 	})
 }
 
-// I6: a recording that is not yet in S3 is always counted as pending or
-// abandoned, including while it uploads and after its recorder is removed.
+func recordRefusedUpload(t *testing.T, m *recording.Manager, s3 *fakeS3, id, tag string) {
+	t.Helper()
+	record(t, m, id, payload(tag))
+	if err := m.StopRecorder(id); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, func() bool {
+		var refused int
+		s3.set(func(s *fakeS3) { refused = s.deniedPuts })
+		return refused > 0 && m.UploadBacklog().Pending == 1
+	}) {
+		t.Fatal("precondition: the refused upload never became pending")
+	}
+}
+
+// I6: undelivered recordings count toward the backlog, including during
+// a retry and after the recorder is removed.
 func TestInvariantHonestPending(t *testing.T) {
-	t.Run("HonestPending/UploadFailed", func(t *testing.T) {
+	t.Parallel()
+	const id = "hp"
+	refusedUpload := func(t *testing.T, tag string) (*recording.Manager, *fakeS3) {
+		t.Helper()
 		s3 := newFakeS3(t, "deny")
-		cfg := corpusRecorder(t, "hp", types.StorageS3, types.RecordingOnDemand, s3)
+		cfg := corpusRecorder(t, id, types.StorageS3, types.RecordingOnDemand, s3)
 		m := newCorpusManager(t, t.TempDir(), s3, cfg)
-		record(t, m, cfg.ID, payload("denied"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		if !waitFor(5*time.Second, func() bool { return undelivered(m) > 0 }) {
-			t.Errorf("a refused upload is counted nowhere")
-		}
-	})
+		recordRefusedUpload(t, m, s3, id, tag)
+		return m, s3
+	}
 	t.Run("HonestPending/UploadInFlight", func(t *testing.T) {
-		s3 := newFakeS3(t, "deny")
-		cfg := corpusRecorder(t, "hi", types.StorageS3, types.RecordingOnDemand, s3)
-		m := newCorpusManager(t, t.TempDir(), s3, cfg)
-		record(t, m, cfg.ID, payload("inflight"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		if !waitFor(5*time.Second, func() bool { return m.UploadBacklog().Pending > 0 }) {
-			t.Fatal("precondition: the refused upload never became pending")
-		}
-		// Hold the next retry inside S3, then sample while it is in flight.
+		t.Parallel()
+		m, s3 := refusedUpload(t, "inflight")
 		s3.hang()
-		var healed atomic.Bool
-		retried := make(chan struct{})
-		go func() {
-			defer close(retried)
-			for !healed.Load() && s3.heldRequests() == 0 {
-				recording.RetryUploadsNow(m) // Returns at once while another pass runs.
-				time.Sleep(20 * time.Millisecond)
-			}
-		}()
-		if !waitFor(5*time.Second, func() bool { return s3.heldRequests() > 0 }) {
-			healed.Store(true)
-			s3.heal()
-			<-retried
+		if !waitFor(5*time.Second, func() bool {
+			recording.RetryUploadsNow(m)
+			return s3.heldRequests() > 0
+		}) {
 			t.Fatal("precondition: no retry upload reached S3")
 		}
-		zero := 0
-		for range 50 {
-			if undelivered(m) == 0 {
-				zero++
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		healed.Store(true)
-		s3.heal()
-		<-retried
-		if zero > 0 {
-			t.Errorf("pending+abandoned was 0 in %d of 50 samples while a retry upload was in flight", zero)
+		if undelivered(m) == 0 {
+			t.Error("the backlog lost the recording during its retry")
 		}
 	})
 	t.Run("HonestPending/RemovedRecorder", func(t *testing.T) {
-		s3 := newFakeS3(t, "deny")
-		cfg := corpusRecorder(t, "hr", types.StorageS3, types.RecordingOnDemand, s3)
-		m := newCorpusManager(t, t.TempDir(), s3, cfg)
-		record(t, m, cfg.ID, payload("removed"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
+		t.Parallel()
+		m, s3 := refusedUpload(t, "removed")
+		if err := m.RemoveRecorder(id); err != nil {
 			t.Fatal(err)
 		}
-		if !waitFor(5*time.Second, func() bool { return m.UploadBacklog().Pending > 0 }) {
-			t.Fatal("precondition: the refused upload never became pending")
-		}
-		if err := m.RemoveRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(time.Second) // Give a background scan or retry pass time to count it.
 		if undelivered(m) == 0 {
 			t.Errorf("removing the recorder made its unuploaded recording invisible")
 		}
@@ -554,9 +552,10 @@ func TestInvariantHonestPending(t *testing.T) {
 	})
 }
 
-// I10: an upload that keeps failing is retried until it is delivered; after
-// two hours it is alerted as overdue, and the alert clears on delivery.
+// I10: a refused upload is still pending and raises an overdue alert after
+// 30 hours. Delivery clears the alert.
 func TestInvariantOverdue(t *testing.T) {
+	t.Parallel()
 	t.Run("Overdue/AlertedAndCleared", func(t *testing.T) {
 		s3 := newFakeS3(t, "deny")
 		cfg := corpusRecorder(t, "ov", types.StorageS3, types.RecordingOnDemand, s3)
@@ -573,32 +572,16 @@ func TestInvariantOverdue(t *testing.T) {
 		})
 		var offset atomic.Int64
 		recording.SetUploadClock(m, func() time.Time { return time.Now().Add(time.Duration(offset.Load())) })
-		if err := m.AddRecorder(cfg); err != nil {
-			t.Fatal(err)
-		}
-		m.StartUploads()
-		if err := m.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			s3.heal()
-			_ = m.Stop()
-			m.Close()
-		})
+		startCorpusManager(t, m, s3, cfg)
 		alerted := func() []recording.UploadsOverdue {
 			mu.Lock()
 			defer mu.Unlock()
 			return slices.Clone(alerts)
 		}
-		record(t, m, cfg.ID, payload("overdue"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(5*time.Second, func() bool { return m.UploadBacklog().Pending == 1 })
+		recordRefusedUpload(t, m, s3, cfg.ID, "overdue")
 		if len(alerted()) != 0 || m.UploadBacklog().Overdue != 0 {
 			t.Errorf("a fresh failed upload is already overdue")
 		}
-		// Thirty hours later, past the old 24-hour abandonment as well.
 		offset.Store(int64(30 * time.Hour))
 		recording.RetryUploadsNow(m)
 		if !waitFor(10*time.Second, func() bool { a := alerted(); return len(a) == 1 && a[0].Count == 1 }) {
@@ -616,22 +599,6 @@ func TestInvariantOverdue(t *testing.T) {
 		}
 		if !waitFor(10*time.Second, func() bool { a := alerted(); return len(a) == 2 && a[1].Count == 0 }) {
 			t.Errorf("alerts after delivery = %+v, want the overdue alert cleared once", alerted())
-		}
-	})
-}
-
-// I7: once the manager has stopped, no recorder runs until it starts again.
-func TestInvariantClosedLifecycle(t *testing.T) {
-	t.Run("ClosedLifecycle/StartAfterStop", func(t *testing.T) {
-		cfg := corpusRecorder(t, "cl", types.StorageLocal, types.RecordingOnDemand, nil)
-		m := newCorpusManager(t, t.TempDir(), nil, cfg)
-		if err := m.Stop(); err != nil {
-			t.Fatal(err)
-		}
-		_ = m.StartRecorder(cfg.ID)
-		time.Sleep(time.Second)
-		if s := state(m, cfg.ID); s == types.ProcessRunning || s == types.ProcessStarting {
-			t.Errorf("recorder is %s after Manager.Stop", s)
 		}
 	})
 }
@@ -735,6 +702,7 @@ func TestInvariantConfigApplies(t *testing.T) {
 
 // I7 for a key-only change: new keys alone keep the file, and its upload signs with them.
 func TestInvariantConfigAppliesKeysOnly(t *testing.T) {
+	t.Parallel()
 	t.Run("ConfigApplies/KeysOnly", func(t *testing.T) {
 		s3 := newFakeS3(t, "ok")
 		cfg := corpusRecorder(t, "ck", types.StorageS3, types.RecordingOnDemand, s3)
@@ -753,9 +721,8 @@ func TestInvariantConfigAppliesKeysOnly(t *testing.T) {
 		if err := m.StopRecorder(cfg.ID); err != nil {
 			t.Fatal(err)
 		}
-		// One object; a slow save may add silence (zero bytes) between the payloads.
 		if !waitFor(5*time.Second, func() bool {
-			return strings.ReplaceAll(strings.Join(s3.bodies(), "\n"), "\x00", "") == payload("before")+payload("after")
+			return heard(strings.Join(s3.bodies(), "\n")) == payload("before")+payload("after")
 		}) {
 			t.Errorf("S3 holds %d recordings, want one with the audio from both sides of the save", len(s3.bodies()))
 		}
@@ -771,38 +738,42 @@ func TestInvariantConfigAppliesKeysOnly(t *testing.T) {
 // I12: through an input outage the file keeps pace with the clock (silence),
 // and a segment that only got silence leaves nothing behind (D1).
 func TestInvariantKeepsPace(t *testing.T) {
+	t.Parallel()
 	const gap = 1300 * time.Millisecond
 	t.Run("KeepsPace/Gaps", func(t *testing.T) {
-		cfg := corpusRecorder(t, "kp", types.StorageLocal, types.RecordingOnDemand, nil)
-		m := newCorpusManager(t, t.TempDir(), nil, cfg)
-		record(t, m, cfg.ID, "")
-		time.Sleep(gap)
-		feed(m, payload("a"))
-		time.Sleep(gap)
-		feed(m, payload("b"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
-		if len(files) != 1 {
-			t.Fatalf("recordings = %v, want one", files)
-		}
-		data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
-		a, b := bytes.Index(data, []byte(payload("a"))), bytes.Index(data, []byte(payload("b")))
-		if a < 0 || b < a || b+len(payload("b")) != len(data) {
-			t.Fatalf("recording does not hold both payloads in order: %d bytes", len(data))
-		}
-		for name, filler := range map[string][]byte{"leading": data[:a], "interior": data[a+len(payload("a")) : b]} {
-			seconds := float64(len(filler)) / audio.BytesPerSecond
-			if bytes.ContainsFunc(filler, func(r rune) bool { return r != 0 }) || seconds < gap.Seconds()-0.2 || seconds > gap.Seconds()+0.4 {
-				t.Errorf("%s outage of about %s holds %.2f s, not all silence", name, gap, seconds)
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			cfg := corpusRecorder(t, "kp", types.StorageLocal, types.RecordingOnDemand, nil)
+			m := newCorpusManager(t, t.TempDir(), nil, cfg)
+			if err := m.StartRecorder(cfg.ID); err != nil {
+				t.Fatal(err)
 			}
-		}
+			for _, tag := range []string{"a", "b"} {
+				time.Sleep(gap)
+				synctest.Wait() // Let the silence fill at 1.3 s finish before PCM returns.
+				feed(m, payload(tag))
+			}
+			time.Sleep(999 * time.Millisecond) // A gap under one second must leave no trailing silence.
+			if err := m.StopRecorder(cfg.ID); err != nil {
+				t.Fatal(err)
+			}
+			files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
+			if len(files) != 1 {
+				t.Fatalf("recordings = %v, want one", files)
+			}
+			silence := strings.Repeat("\x00", int(gap*audio.BytesPerSecond/time.Second))
+			want := silence + payload("a") + silence + payload("b")
+			data, err := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
+			if err != nil || string(data) != want {
+				t.Fatalf("recording = %d bytes, %v, want %d bytes with leading and interior silence only", len(data), err, len(want))
+			}
+		})
 	})
-	for _, storage := range []types.StorageMode{types.StorageLocal, types.StorageS3} {
-		t.Run("KeepsPace/SilenceOnly/"+string(storage), func(t *testing.T) {
-			s3, spool := newFakeS3(t, "ok"), t.TempDir()
-			cfg := corpusRecorder(t, "ks", storage, types.RecordingOnDemand, s3)
+	t.Run("KeepsPace/SilenceOnly", func(t *testing.T) {
+		t.Parallel()
+		s3, spool := newFakeS3(t, "ok"), t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			cfg := corpusRecorder(t, "ks", types.StorageS3, types.RecordingOnDemand, s3)
 			m := newCorpusManager(t, spool, s3, cfg)
 			record(t, m, cfg.ID, "")
 			time.Sleep(gap)
@@ -810,17 +781,12 @@ func TestInvariantKeepsPace(t *testing.T) {
 				t.Fatal(err)
 			}
 			left, _ := filepath.Glob(filepath.Join(spool, "recordings", "*", "*"))
-			if cfg.LocalPath != "" {
-				left, _ = filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
-			}
-			s3.mu.Lock()
-			objects := len(s3.objects)
-			s3.mu.Unlock()
+			objects := len(s3.bodies())
 			if len(left) != 0 || undelivered(m) != 0 || objects != 0 {
 				t.Errorf("a silence-only segment left %v, %d undelivered, %d S3 objects", left, undelivered(m), objects)
 			}
 		})
-	}
+	})
 }
 
 // I8: a recording that failed stays visible in the recorder status until the
@@ -842,6 +808,7 @@ func TestInvariantErrorStaysVisible(t *testing.T) {
 
 // TestInvariantDurable checks exactly-once recovery of finalized and interrupted recordings (I3).
 func TestInvariantDurable(t *testing.T) {
+	t.Parallel()
 	if !crashTests {
 		t.Skip("crash scenarios run on Unix only")
 	}
@@ -881,6 +848,7 @@ func TestInvariantDurable(t *testing.T) {
 // TestInvariantCrashPoints checks recovery across sync boundaries (I3 and I4).
 // The power-cut cases restore the last synced file and directory contents.
 func TestInvariantCrashPoints(t *testing.T) {
+	t.Parallel()
 	if !crashTests {
 		t.Skip("crash scenarios run on Unix only")
 	}
@@ -941,7 +909,7 @@ func crashAt(t *testing.T, storage types.StorageMode, k int, powerCut bool) int 
 		t.Errorf("after restart: backlog %+v, tickets %v", m.UploadBacklog(), tickets)
 	}
 	if storage != types.StorageLocal && !slices.Equal(s3.bodies(), want) {
-		t.Errorf("S3 holds %d recordings, want %d", len(s3.bodies()), len(want))
+		t.Errorf("S3 holds %.80q, want %.80q", s3.bodies(), want)
 	}
 	if got := withAudio(cfg.LocalPath); !slices.Equal(got, local) || storage == types.StorageS3 && len(withAudio(spool)) > 0 {
 		t.Errorf("local audio %d files, was %d; spool keeps %d", len(got), len(local), len(withAudio(spool)))
@@ -964,6 +932,9 @@ func runCrashChild(t *testing.T, scenario, spool string, cfg *types.Recorder, en
 	cmd.Env = append(cmd.Env, env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	if _, err := cmd.StdinPipe(); err != nil { // The child ends when this pipe closes.
+		t.Fatal(err)
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -983,8 +954,7 @@ func runCrashChild(t *testing.T, scenario, spool string, cfg *types.Recorder, en
 }
 
 func init() {
-	// Records hours 1-3 through rotations while S3 hangs, so one upload is in
-	// flight and the rest are queued, then reports the crash point during hour 4.
+	// With S3 blocked, finalize hours 1-3 and crash while recording hour 4.
 	recording.CorpusChildren["queued-uploads"] = func() int {
 		var cfg types.Recorder
 		if err := json.Unmarshal([]byte(os.Getenv("CORPUS_RECORDER")), &cfg); err != nil {

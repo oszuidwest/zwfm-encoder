@@ -15,10 +15,7 @@ import (
 
 func TestReceiverCloseSemantics(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	receiver, stopReceived, cleanup := newTestReceiver(t, ctx, cancel)
-	defer cleanup()
+	receiver, stopReceived := newTestReceiver(t)
 
 	var waitGroup sync.WaitGroup
 	for range 8 {
@@ -53,30 +50,7 @@ func TestReceiverCloseSemantics(t *testing.T) {
 	}
 }
 
-func TestReceiverContextCancellation(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	receiver, stopReceived, cleanup := newTestReceiver(t, ctx, cancel)
-	defer cleanup()
-	cancel()
-	if err := waitForReceiver(t, receiver); err != nil {
-		t.Fatalf("Wait: %v", err)
-	}
-	if _, err := receiver.Read(make([]byte, 4)); !errors.Is(err, io.EOF) {
-		t.Fatalf("Read error = %v, want EOF", err)
-	}
-	select {
-	case <-stopReceived:
-	case <-time.After(time.Second):
-		t.Fatal("stop-flow request was not received")
-	}
-}
-
-func newTestReceiver(
-	t *testing.T,
-	ctx context.Context,
-	cancel context.CancelFunc,
-) (receiver *Receiver, stopReceived <-chan struct{}, cleanup func()) {
+func newTestReceiver(t *testing.T) (receiver *Receiver, stopReceived <-chan struct{}) {
 	t.Helper()
 	mediaConn := listenLoopbackUDP(t)
 	controlServer := listenLoopbackUDP(t)
@@ -104,6 +78,7 @@ func newTestReceiver(
 		_, _ = controlServer.WriteToUDP(controlResponse(sequence, opcode, 1, nil), peer)
 	}()
 
+	ctx, cancel := context.WithCancel(context.Background())
 	receiver = &Receiver{
 		queue:       capture.NewQueue(),
 		mediaConn:   mediaConn,
@@ -114,7 +89,7 @@ func newTestReceiver(
 		bits:        16,
 	}
 	go receiver.run(ctx)
-	cleanup = func() {
+	t.Cleanup(func() {
 		_ = receiver.Close()
 		select {
 		case <-receiver.done:
@@ -122,8 +97,8 @@ func newTestReceiver(
 		}
 		_ = controlServer.Close()
 		<-serverDone
-	}
-	return receiver, stopChannel, cleanup
+	})
+	return receiver, stopChannel
 }
 
 func waitForReceiver(t *testing.T, receiver *Receiver) error {

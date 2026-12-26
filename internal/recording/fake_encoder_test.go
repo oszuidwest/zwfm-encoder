@@ -28,7 +28,7 @@ const (
 	// fakeEncoderStreamEnv enables streaming so crash tests can recover an unfinished file.
 	fakeEncoderStreamEnv = "ZWFM_RECORDING_FAKE_ENCODER_STREAM"
 
-	fakeEncoderFinalize = 100 * time.Millisecond
+	fakeEncoderFinalize = 10 * time.Millisecond
 )
 
 var (
@@ -53,6 +53,10 @@ func TestMain(m *testing.M) {
 			_, _ = fmt.Fprintf(os.Stderr, "unknown corpus child scenario %q\n", name)
 			os.Exit(2)
 		}
+		go func() { // A child that outlives its parent could upload to a later test's store.
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			os.Exit(2)
+		}()
 		os.Exit(child())
 	}
 	os.Exit(m.Run())

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oszuidwest/zwfm-encoder/internal/audio"
@@ -40,9 +41,10 @@ func TestRotationDiscardsReplacedTimer(t *testing.T) {
 }
 
 func TestRecorderRejectsStartDuringStop(t *testing.T) {
-	neverRotate(t)
-	t.Setenv(fakeEncoderFinalizeEnv, "500ms")
-	r := startHourlyTestRecorder(t, "stop-start")
+	t.Parallel()
+	r := newTestRecorder(t, GenericRecorderConfig{Recorder: localOnDemandRecorder(t, "stop-start")})
+	startCaptureTestRecorder(t, r)
+	release := holdTeardown(t, r)
 	done := make(chan struct{})
 	go func() { r.Stop(); close(done) }()
 	waitForRecorderState(t, r, types.ProcessStopping)
@@ -53,6 +55,7 @@ func TestRecorderRejectsStartDuringStop(t *testing.T) {
 	if err != nil && r.Status().State != types.ProcessStopping {
 		t.Error("rejected Start changed the stopping state")
 	}
+	release()
 	<-done
 }
 
@@ -139,6 +142,7 @@ func TestHourlyRotationLosesNoAudio(t *testing.T) {
 }
 
 func TestScheduleRotationTargetsNextHour(t *testing.T) {
+	t.Parallel()
 	want := time.Date(2026, time.September, 28, 15, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name string
@@ -233,34 +237,27 @@ func TestFailedRotationKeepsRecording(t *testing.T) {
 // TestOverlappingRotationsProtectEveryRetiringFile rotates again while the
 // first rotation is still finalizing: both retiring files stay protected.
 func TestOverlappingRotationsProtectEveryRetiringFile(t *testing.T) {
-	neverRotate(t)
-	t.Setenv(fakeEncoderFinalizeEnv, "1s")
-	r := startHourlyTestRecorder(t, "overlap")
-	firstFile := r.currentFile()
-
-	go rotateTestRecorder(r)
-	secondFile := waitForHandOver(t, r, firstFile)
-	t.Setenv(fakeEncoderFinalizeEnv, "0s")
-	go rotateTestRecorder(r)
-	waitForHandOver(t, r, secondFile)
-	if !r.outbox.hasPath(firstFile) || !r.outbox.hasPath(secondFile) {
-		t.Fatalf("finalizing files protected: first %t, second %t; want both",
-			r.outbox.hasPath(firstFile), r.outbox.hasPath(secondFile))
-	}
-}
-
-// waitForHandOver waits until a rotation has moved r off from and returns the
-// new current file.
-func waitForHandOver(t *testing.T, r *GenericRecorder, from string) string {
-	t.Helper()
-	var current string
-	if !WaitFor(5*time.Second, func() bool {
-		current = r.currentFile()
-		return current != "" && current != from
-	}) {
-		t.Fatal("rotation did not hand over to the next file")
-	}
-	return current
+	synctest.Test(t, func(t *testing.T) {
+		r := startHourlyTestRecorder(t, "overlap")
+		defer r.settle()
+		rotate := func(from string) string {
+			t.Helper()
+			r.do(r.rotate)
+			synctest.Wait() // The next file runs; finalizing the old one still needs time to pass.
+			current := r.currentFile()
+			if current == "" || current == from {
+				t.Fatal("rotation did not hand over to the next file")
+			}
+			return current
+		}
+		firstFile := r.currentFile()
+		secondFile := rotate(firstFile)
+		rotate(secondFile)
+		if !r.outbox.hasPath(firstFile) || !r.outbox.hasPath(secondFile) {
+			t.Fatalf("finalizing files protected: first %t, second %t; want both",
+				r.outbox.hasPath(firstFile), r.outbox.hasPath(secondFile))
+		}
+	})
 }
 
 func waitForRecorderState(t *testing.T, r *GenericRecorder, want types.ProcessState) {

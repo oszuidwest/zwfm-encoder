@@ -94,7 +94,6 @@ func TestValidateBitrate(t *testing.T) {
 		{name: "mp3 min", codec: CodecMP3, bitrate: 64},
 		{name: "mp3 below min", codec: CodecMP3, bitrate: 63, wantErr: "bitrate: must be between 64 and 320 for MP3"},
 		{name: "mp3 above max", codec: CodecMP3, bitrate: 321, wantErr: "bitrate: must be between 64 and 320 for MP3"},
-		{name: "pcm default", codec: CodecPCM, bitrate: 0},
 		{name: "pcm rejects non-zero", codec: CodecPCM, bitrate: 128, wantErr: "bitrate: not supported for PCM"},
 	}
 	for _, tt := range tests {

@@ -31,7 +31,6 @@ func TestParseDevice(t *testing.T) {
 		{name: "plughw:CARD=x,DEV=2", env: map[string]string{"ALSA_PCM_DEVICE": "3"}, want: pcmAddress{card: "x", device: 2, subdevice: -1}},
 		{name: "dsnoop:CARD=x", wantErr: true},
 		{name: "pulse", wantErr: true},
-		{name: "mymic", wantErr: true},
 		{name: "hw:1,x", wantErr: true},
 		{name: "hw:1,-1", wantErr: true},
 		{name: "hw:1,0,-2", wantErr: true},

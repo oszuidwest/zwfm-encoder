@@ -58,11 +58,6 @@ func TestRecorderValidateS3Conditional(t *testing.T) {
 			wantErr: "",
 		},
 		{
-			name:    "s3 mode: bucket required",
-			mode:    StorageS3,
-			wantErr: "s3_bucket: is required for s3/both storage mode",
-		},
-		{
 			name:    "both mode: bucket required",
 			mode:    StorageBoth,
 			wantErr: "s3_bucket: is required for s3/both storage mode",

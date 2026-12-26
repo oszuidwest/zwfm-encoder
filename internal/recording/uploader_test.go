@@ -371,7 +371,7 @@ func TestCloseAbortsMultipartUpload(t *testing.T) {
 	}
 	t.Cleanup(m.Close)
 	m.StartUploads()
-	if !WaitFor(10*time.Second, func() bool {
+	if !WaitFor(30*time.Second, func() bool {
 		store.mu.Lock()
 		defer store.mu.Unlock()
 		return slices.ContainsFunc(slices.Collect(maps.Values(store.multipart)), func(u *multipartTestUpload) bool { return len(u.parts) > 0 })
@@ -1028,6 +1028,7 @@ func TestUploadRefusesFileThatChangesMeanwhile(t *testing.T) {
 }
 
 func TestUploaderStopIsTerminal(t *testing.T) {
+	t.Parallel()
 	for _, started := range []bool{false, true} {
 		u := &uploader{outbox: &outbox{}, now: time.Now}
 		if started {

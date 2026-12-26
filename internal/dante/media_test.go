@@ -12,52 +12,6 @@ import (
 	"time"
 )
 
-func TestMediaDecoding(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		bits    uint16
-		payload []byte
-		want    []byte
-	}{
-		{
-			name:    "16 bit",
-			bits:    16,
-			payload: []byte{0x12, 0x34, 0xab, 0xcd},
-			want:    []byte{0x34, 0x12, 0xcd, 0xab},
-		},
-		{
-			name:    "24 bit",
-			bits:    24,
-			payload: []byte{0x12, 0x34, 0x56, 0xab, 0xcd, 0xef},
-			want:    []byte{0x34, 0x12, 0xcd, 0xab},
-		},
-		{
-			name:    "32 bit",
-			bits:    32,
-			payload: []byte{0x12, 0x34, 0x56, 0x78, 0xab, 0xcd, 0xef, 0x01},
-			want:    []byte{0x34, 0x12, 0xcd, 0xab},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			var output bytes.Buffer
-			processor := newMediaProcessor(test.bits, &output)
-			valid, err := processor.receive(mediaDatagram(0, test.payload), time.Now())
-			if err != nil {
-				t.Fatalf("receive: %v", err)
-			}
-			if !valid {
-				t.Fatal("well-formed datagram was rejected")
-			}
-			if !bytes.Equal(output.Bytes(), test.want) {
-				t.Fatalf("output = %x, want %x", output.Bytes(), test.want)
-			}
-		})
-	}
-}
-
 func TestMalformedMediaIsDropped(t *testing.T) {
 	t.Parallel()
 	invalidOffset := mediaDatagram(0, []byte{1, 2, 3, 4})

@@ -149,7 +149,7 @@ func TestGroupEventsStreamStoppedClosesIncidentAsStopped(t *testing.T) {
 			if got := item.Events[len(item.Events)-1].Type; got != StreamStopped {
 				t.Fatalf("last event = %q, want %q", got, StreamStopped)
 			}
-			if !containsString(item.Chips, "2.0s") {
+			if !slices.Contains(item.Chips, "2.0s") {
 				t.Fatalf("chips = %v, want duration chip 2.0s", item.Chips)
 			}
 			if want := base.Add(3 * time.Second).UnixMilli(); item.SortTs != want {
@@ -216,7 +216,7 @@ func TestGroupEventsCleanExitKeepsRetryingIncidentOpen(t *testing.T) {
 	if len(groups.Attention) != 1 || groups.Attention[0].StatusText != "Ongoing" {
 		t.Fatalf("attention = %+v, want one ongoing incident", groups.Attention)
 	}
-	if !containsString(groups.Attention[0].Chips, "2 tries") {
+	if !slices.Contains(groups.Attention[0].Chips, "2 tries") {
 		t.Fatalf("chips = %v, want both retries in one incident", groups.Attention[0].Chips)
 	}
 	assertPartition(t, events, &groups)
@@ -572,26 +572,6 @@ func TestGroupEventsDoesNotMergeAudioIncidentLeftOpenByRestart(t *testing.T) {
 	assertPartition(t, events, &groups)
 }
 
-func TestGroupEventsKeepsLaterRunsDumpOffEarlierIncidents(t *testing.T) {
-	t.Parallel()
-
-	// Both runs had a silence with incident ID 1. The second run's
-	// silence_end was dropped but its dump was logged.
-	base := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
-	events := decorateNewestFirst(
-		runEvent("b", base, 600, AudioDumpReady, map[string]any{"trigger": "silence", "incident_id": 1, "duration_ms": 60000}),
-		runEvent("b", base, 540, SilenceStart, map[string]any{"incident_id": 1}),
-		runEvent("a", base, 10, SilenceEnd, map[string]any{"incident_id": 1, "duration_ms": 10000}),
-		runEvent("a", base, 0, SilenceStart, map[string]any{"incident_id": 1}),
-	)
-
-	groups := GroupEvents(events, nil)
-	if len(groups.Resolved) != 1 || slices.Contains(groups.Resolved[0].Chips, "audio dump") {
-		t.Fatalf("resolved = %+v, want the first run's incident without the later dump", groups.Resolved)
-	}
-	assertPartition(t, events, &groups)
-}
-
 func TestGroupEventsKeepsRunsApart(t *testing.T) {
 	t.Parallel()
 
@@ -866,10 +846,6 @@ func itemsByStreamID(items []EventGroupItem) map[string]EventGroupItem {
 		}
 	}
 	return bySource
-}
-
-func containsString(values []string, target string) bool {
-	return slices.Contains(values, target)
 }
 
 func eventTestKey(event *EventView) string {

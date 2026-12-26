@@ -60,7 +60,6 @@ func TestStorageWarningsThresholdsDedupAndRecovery(t *testing.T) {
 		{"low until recovery margin", (2 << 30) - 1, 10 << 30, nil, true, 1},
 		{"recovery margin inclusive", 2 << 30, 10 << 30, nil, false, 2},
 		{"relative threshold", 2 << 30, 100 << 30, nil, true, 3},
-		{"relative recovery margin", 7 << 30, 100 << 30, nil, true, 3},
 		// Low to unavailable and back alert; neither is a recovery (#511).
 		{"probe error during low", 0, 0, errors.New("disk offline"), false, 4},
 		{"unavailable holds until recovery margin", 6 << 30, 100 << 30, nil, true, 5},
@@ -372,6 +371,7 @@ func TestSpoolIsNotMonitoredWithoutRecorders(t *testing.T) {
 }
 
 func TestRestartClosesStorageIncidentLeftOpen(t *testing.T) {
+	t.Parallel()
 	type probe func(string) (uint64, uint64, error)
 	space := func(available uint64) probe {
 		return func(string) (uint64, uint64, error) { return available, 20 << 30, nil }

@@ -2,19 +2,12 @@ package silencedump
 
 import (
 	"bytes"
-	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+	"slices"
 	"testing"
 	"time"
-)
 
-func refCopyFromRing(buf, dst []byte, startPos int64) {
-	capacity := int64(len(buf))
-	bufferStart := startPos % capacity
-	for i := range dst {
-		pos := (bufferStart + int64(i)) % capacity
-		dst[i] = buf[pos]
-	}
-}
+	"github.com/oszuidwest/zwfm-encoder/internal/audio"
+)
 
 func newPatternedCapturer() *Capturer {
 	c := &Capturer{buffer: make([]byte, bufferCapacity), enabled: true}
@@ -45,8 +38,9 @@ func writePattern(c *Capturer, total int64) {
 	}
 }
 
-func TestCopyFromRingMatchesReference(t *testing.T) {
+func TestCopyFromRingWrapsAround(t *testing.T) {
 	c := newPatternedCapturer()
+	unrolled := slices.Concat(c.buffer, c.buffer)
 	starts := []int64{
 		0, 1, 7,
 		bufferCapacity - 1, bufferCapacity, bufferCapacity + 1,
@@ -63,10 +57,8 @@ func TestCopyFromRingMatchesReference(t *testing.T) {
 	for _, start := range starts {
 		for _, l := range lens {
 			got := make([]byte, l)
-			want := make([]byte, l)
 			c.copyFromRing(got, start)
-			refCopyFromRing(c.buffer, want, start)
-			if !bytes.Equal(got, want) {
+			if !bytes.Equal(got, unrolled[start%bufferCapacity:][:l]) {
 				t.Fatalf("copyFromRing mismatch at start=%d len=%d", start, l)
 			}
 		}
@@ -223,33 +215,6 @@ func TestCapturerTracksSilenceAndImbalanceIndependently(t *testing.T) {
 	}
 }
 
-func TestSameTriggerReentryKeepsRecoveredCaptureUntilPostWindow(t *testing.T) {
-	t.Parallel()
-	c := &Capturer{buffer: make([]byte, bufferCapacity), enabled: true}
-	writePattern(c, int64(audio.BytesPerSecond))
-
-	c.OnIncidentStart(TriggerSilence, 1)
-	first := c.captures[captureKey{trigger: TriggerSilence, incidentID: 1}]
-	c.OnIncidentRecover(TriggerSilence, 1, time.Second, 0)
-	writePattern(c, int64(audio.BytesPerSecond))
-	c.OnIncidentStart(TriggerSilence, 2)
-
-	if first.savedBefore == nil {
-		t.Fatal("first capture finalized before its post-recovery window was available")
-	}
-	if len(c.captures) != 2 {
-		t.Fatalf("captures = %d, want both same-trigger incidents", len(c.captures))
-	}
-
-	writePattern(c, int64((afterSeconds-1)*audio.BytesPerSecond))
-	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 1}] != nil {
-		t.Fatal("first capture still active after its full post-recovery window")
-	}
-	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 2}] == nil {
-		t.Fatal("second capture was removed while still active")
-	}
-}
-
 func TestOnIncidentStartKeepsRecoveredCapturesUntilPostWindow(t *testing.T) {
 	t.Parallel()
 	c := &Capturer{buffer: make([]byte, bufferCapacity), enabled: true}
@@ -269,7 +234,7 @@ func TestOnIncidentStartKeepsRecoveredCapturesUntilPostWindow(t *testing.T) {
 	c.OnIncidentStart(TriggerSilence, 3)
 	c.OnIncidentRecover(TriggerSilence, 3, time.Second, 0)
 	c.OnIncidentStart(TriggerSilence, 4)
-	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 2}] == nil {
+	if first := c.captures[captureKey{trigger: TriggerSilence, incidentID: 2}]; first == nil || first.savedBefore == nil {
 		t.Fatal("oldest recovered capture was finalized before its post window")
 	}
 	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 3}] == nil {
@@ -285,6 +250,9 @@ func TestOnIncidentStartKeepsRecoveredCapturesUntilPostWindow(t *testing.T) {
 	}
 	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 3}] == nil {
 		t.Fatal("newer recovered capture finalized before its post window")
+	}
+	if c.captures[captureKey{trigger: TriggerSilence, incidentID: 4}] == nil {
+		t.Fatal("active capture was removed")
 	}
 }
 

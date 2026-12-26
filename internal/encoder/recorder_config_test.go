@@ -82,6 +82,7 @@ func editDuringManagerCall(t *testing.T, message string, unsaved func() bool, fi
 }
 
 func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
+	t.Parallel()
 	e, recorder, path, spool := newRecorderConfigTest(t, "Before")
 	recorder.StorageMode = types.StorageS3
 	recorder.S3Bucket, recorder.S3AccessKeyID, recorder.S3SecretAccessKey = "bucket", "key", "secret"
@@ -112,47 +113,29 @@ func TestRecorderRuntimeFailureReportsPersistedChange(t *testing.T) {
 	}
 }
 
-func TestRecorderEditOfAMissingRuntimeRecorder(t *testing.T) {
-	for _, operation := range []string{"update", "remove"} {
-		t.Run(operation, func(t *testing.T) {
-			e, recorder, path, _ := newRecorderConfigTest(t, "Before")
-			// Config has the recorder, the runtime does not.
-			if err := e.config.AddRecorder(recorder); err != nil {
-				t.Fatal(err)
-			}
-			var err error
-			if operation == "update" {
-				recorder.Name = "After"
-				err = e.UpdateRecorder(recorder, false)
-			} else {
-				err = e.RemoveRecorder(recorder.ID)
-			}
-			switch {
-			case operation == "remove" && err != nil:
-				// A recorder the runtime never had is already in the wanted state.
-				t.Fatalf("removing a recorder missing from the runtime = %v, want success", err)
-			case operation == "update" && !errors.Is(err, config.ErrSaveCommitted):
-				t.Fatalf("runtime failure = %v, want it reported as a saved change", err)
-			}
-			reloaded := config.New(path)
-			if err := reloaded.Load(); err != nil {
-				t.Fatal(err)
-			}
-			for _, cfg := range []*config.Config{e.config, reloaded} {
-				got := cfg.Recorder(recorder.ID)
-				if operation == "remove" {
-					if got != nil {
-						t.Fatal("removal was not persisted")
-					}
-				} else if got == nil || got.Name != recorder.Name {
-					t.Fatalf("reported saved state differs from config: %+v", got)
-				}
-			}
-		})
+func TestRemovingARecorderMissingFromTheRuntimeSucceeds(t *testing.T) {
+	t.Parallel()
+	e, recorder, path, _ := newRecorderConfigTest(t, "Before")
+	// Config has the recorder, the runtime does not.
+	if err := e.config.AddRecorder(recorder); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RemoveRecorder(recorder.ID); err != nil {
+		t.Fatalf("removing a recorder missing from the runtime = %v, want success", err)
+	}
+	reloaded := config.New(path)
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, cfg := range []*config.Config{e.config, reloaded} {
+		if cfg.Recorder(recorder.ID) != nil {
+			t.Fatal("removal was not persisted")
+		}
 	}
 }
 
 func TestRemovedRecorderLeavesTheRuntime(t *testing.T) {
+	t.Parallel()
 	e, recorder, _, _ := newRecorderConfigTest(t, "Gone")
 	if err := e.AddRecorder(recorder); err != nil {
 		t.Fatal(err)
@@ -166,6 +149,7 @@ func TestRemovedRecorderLeavesTheRuntime(t *testing.T) {
 }
 
 func TestNoLockStaysForAMissingRecorder(t *testing.T) {
+	t.Parallel()
 	e, recorder, _, _ := newRecorderConfigTest(t, "Rec")
 	if err := e.AddRecorder(recorder); err != nil {
 		t.Fatal(err)
@@ -193,6 +177,7 @@ func TestNoLockStaysForAMissingRecorder(t *testing.T) {
 }
 
 func TestRecorderSaveFailureDoesNotRemoveRuntimeRecorder(t *testing.T) {
+	t.Parallel()
 	e, recorder, path, _ := newRecorderConfigTest(t, "Keep")
 	if err := e.AddRecorder(recorder); err != nil {
 		t.Fatal(err)
@@ -215,6 +200,7 @@ func TestRecorderSaveFailureDoesNotRemoveRuntimeRecorder(t *testing.T) {
 }
 
 func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs POSIX directory permissions as a regular user")
 	}
@@ -258,6 +244,7 @@ func TestCommittedRecorderChangeReachesRuntimeWhenSyncFails(t *testing.T) {
 }
 
 func TestRecorderEditWaitsOnlyForItsOwnRecorder(t *testing.T) {
+	t.Parallel()
 	e, busy, _, _ := newRecorderConfigTest(t, "Busy")
 	other := testRecorder(t, "Other")
 	for _, recorder := range []*types.Recorder{busy, other} {
