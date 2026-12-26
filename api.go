@@ -1225,9 +1225,17 @@ func (s *Server) handleAPIEventsFromPath(w http.ResponseWriter, r *http.Request,
 
 	views := eventlog.DecorateEvents(eventList)
 	streamExists := func(streamID string) bool { return s.config.Stream(streamID) != nil }
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	// Keep secrets out of this answer: it is compressed and also holds error
+	// texts from remote servers (BREACH).
+	body, err := json.Marshal(map[string]any{
 		"events":   views,
 		"groups":   eventlog.GroupEvents(views, streamExists),
 		"has_more": hasMore,
 	})
+	if err != nil {
+		slog.Error("failed to encode events", "error", err)
+		s.writeError(w, http.StatusInternalServerError, "Could not read event history")
+		return
+	}
+	writeCompressible(w, r, "application/json", body)
 }
