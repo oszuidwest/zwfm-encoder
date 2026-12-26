@@ -144,7 +144,7 @@ confirmed remote output.
 
 - **Severity:** `warning`
 - **UI Label:** Retry
-- **Triggered:** When the reconnect of a caller, the rebind of a local SRT listener or the restart of its encoder is scheduled, before the backoff wait. There is no retry limit: the wait doubles up to 60 seconds, plus up to 50% jitter, and retrying continues until the stream is stopped, disabled or removed.
+- **Triggered:** When the reconnect of a caller, the rebind of a local SRT listener or the restart of its encoder is scheduled, before the backoff wait. There is no retry limit: the wait doubles from 3 seconds to at most 60, or at most 10 for the first 60 failed tries of a caller, plus up to 50% jitter. Retrying continues until the stream is stopped, disabled or removed.
 
 ```json
 {
