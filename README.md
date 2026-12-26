@@ -98,7 +98,7 @@ This receive-only implementation is experimental and unofficial: it is not Dante
 ## Streaming
 
 - **Push to server** (`mode: "caller"`): the encoder connects to a remote SRT listener and sends the stream itself, for every codec.
-- **Local pull listener** (`mode: "listener"`): the encoder opens a local SRT port that clients pull from, for example `srt://<encoder-ip>:9000?mode=caller`. Each stream uses its own port and accepts up to 16 clients.
+- **Local pull listener** (`mode: "listener"`): the encoder opens a local SRT port that clients pull from, for example `srt://<encoder-ip>:9000?mode=caller`. Each stream uses its own port and accepts up to 16 clients. While none are connected it encodes only one second of audio a minute, to check the encoder.
 
 SRT encryption is optional: leave the password empty, or use 10-64 characters. Listener streams listen on all interfaces by default, so set a password or firewall their ports on untrusted networks.
 
@@ -213,7 +213,7 @@ Both endpoints are public (no login) and return JSON.
 |-----------|---------|
 | `process` | Encoder running |
 | `input` | Audio from the current input run within the last 2 seconds, no open input outage |
-| `streams` | Every enabled stream up: a push stream stable, a listener stream encoding (clients are not needed) |
+| `streams` | Every enabled stream up: a push stream stable, a listener stream with a running encoder (clients are not needed, but without one a fault can take up to a minute to show) |
 | `silence` | No silence alarm |
 | `channel_imbalance` | No imbalance alarm |
 | `recorders` | Recording spool opened at startup, and every enabled recorder running without an error, or on-demand and stopped between recordings |

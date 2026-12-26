@@ -1193,7 +1193,7 @@ func (e *Encoder) runDistributor(runID uint64) {
 			}
 			return shared
 		}
-		e.streamManager.WriteAudioFanOutShared(copyChunk)
+		e.streamManager.WriteAudioFanOutShared(len(chunk), copyChunk)
 
 		// Recording fan-out stays non-blocking; recorders own their queues.
 		if e.recordingManager != nil {
