@@ -230,7 +230,8 @@ func TestAddSubscriberEnforcesMaxClients(t *testing.T) {
 	}
 }
 func TestStartUsesResolvedAddress(t *testing.T) {
-	server, err := NewServer(Config{BindHost: "localhost", Port: testnet.FreeUDPPort(t)})
+	port := testnet.FreeUDPPort(t)
+	server, err := NewServer(Config{BindHost: "localhost", Port: port})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,8 +239,9 @@ func TestStartUsesResolvedAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { server.Shutdown(); _ = server.Wait() }()
-	if _, err := netip.ParseAddrPort(server.server.Addr); err != nil {
-		t.Errorf("GoSRT got %q, want a numeric address", server.server.Addr)
+	addr, err := netip.ParseAddrPort(server.server.Addr)
+	if err != nil || !addr.Addr().IsLoopback() || int(addr.Port()) != port {
+		t.Errorf("GoSRT got %q, want a loopback address on port %d", server.server.Addr, port)
 	}
 }
 func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
