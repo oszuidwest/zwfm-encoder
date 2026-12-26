@@ -20,7 +20,7 @@ const (
 	mediaChannels   = capture.Channels
 	mediaHeaderSize = 9
 	outputFrameSize = capture.Channels * 2 // s16le
-	// 10 ms: the smallest chunk with which capture.Queue holds a second.
+	// 10 ms: the smallest chunk the capture, stream and recorder queues are sized for.
 	outputBatchSize    = capture.SampleRate / 100 * outputFrameSize
 	gapWait            = 4 * time.Millisecond
 	mediaTimeout       = 5 * time.Second
