@@ -15,8 +15,7 @@ import (
 type Manager struct {
 	mu sync.RWMutex
 
-	capturer  *Capturer
-	outputDir string
+	capturer Capturer
 
 	// Cleanup configuration
 	retentionDays int
@@ -27,19 +26,11 @@ type Manager struct {
 }
 
 // NewManager creates a new audio incident dump manager.
-func NewManager(canEncode bool, port int, enabled bool, retentionDays int, onDumpReady DumpCallback) *Manager {
-	outputDir := outputDirForPort(port)
-
-	m := &Manager{
-		outputDir:     outputDir,
+func NewManager(port int, enabled bool, retentionDays int, onDumpReady DumpCallback) *Manager {
+	return &Manager{
+		capturer:      Capturer{outputDir: outputDirForPort(port), enabled: enabled, onDumpReady: onDumpReady},
 		retentionDays: retentionDays,
 	}
-
-	if canEncode {
-		m.capturer = &Capturer{outputDir: outputDir, enabled: enabled, onDumpReady: onDumpReady}
-	}
-
-	return m
 }
 
 // Start begins automatic cleanup of old dump files.
@@ -68,7 +59,7 @@ func (m *Manager) StartIfActive(active func() bool) {
 
 // Enabled reports whether dump capture is active.
 func (m *Manager) Enabled() bool {
-	return m.capturer != nil && m.capturer.Enabled()
+	return m.capturer.Enabled()
 }
 
 // IsRunning reports whether automatic cleanup is active.
@@ -94,18 +85,14 @@ func (m *Manager) Stop() {
 	m.mu.Unlock()
 
 	// Reset capturer outside lock
-	if m.capturer != nil {
-		m.capturer.Reset()
-	}
+	m.capturer.Reset()
 
 	slog.Info("audio incident dump manager stopped")
 }
 
 // WriteAudio buffers PCM audio data for potential dump capture.
 func (m *Manager) WriteAudio(pcm []byte) {
-	if m.capturer != nil {
-		m.capturer.WriteAudio(pcm)
-	}
+	m.capturer.WriteAudio(pcm)
 }
 
 // HandleSilenceEvent processes silence detection events.
@@ -123,10 +110,6 @@ func (m *Manager) HandleChannelImbalanceEvent(event *audio.ImbalanceEvent) {
 func (m *Manager) handleIncident(
 	trigger Trigger, incidentID audio.IncidentID, justEntered, justRecovered bool, totalMs, recoveryMs int64,
 ) {
-	if m.capturer == nil {
-		return
-	}
-
 	if justEntered {
 		m.capturer.OnIncidentStart(trigger, incidentID)
 	}
@@ -141,9 +124,7 @@ func (m *Manager) handleIncident(
 
 // SetEnabled sets whether dump capture is active.
 func (m *Manager) SetEnabled(enabled bool) {
-	if m.capturer != nil {
-		m.capturer.SetEnabled(enabled)
-	}
+	m.capturer.SetEnabled(enabled)
 }
 
 // SetRetentionDays sets the cleanup retention period.
@@ -163,13 +144,13 @@ func (m *Manager) startCleanupScheduler(stopCh <-chan struct{}) {
 func (m *Manager) runCleanup() {
 	m.mu.RLock()
 	retentionDays := m.retentionDays
-	dir := m.outputDir
 	m.mu.RUnlock()
 
 	// Skip if retention is 0 (keep forever)
 	if retentionDays == 0 {
 		return
 	}
+	dir := m.capturer.outputDir
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		// Directory might not exist yet, which is fine

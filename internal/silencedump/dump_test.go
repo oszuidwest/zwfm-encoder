@@ -306,11 +306,11 @@ func TestLongIncidentPreservesCappedIncidentPCM(t *testing.T) {
 
 func TestManagerHandlesChannelImbalanceEvents(t *testing.T) {
 	t.Parallel()
-	capturer := &Capturer{buffer: make([]byte, bufferCapacity), enabled: true}
-	manager := &Manager{capturer: capturer}
+	manager := NewManager(0, false, 0, nil)
+	manager.SetEnabled(true)
 	manager.HandleChannelImbalanceEvent(&audio.ImbalanceEvent{JustEntered: true})
 	key := testCaptureKey(TriggerChannelImbalance)
-	if capturer.captures[key] == nil {
+	if manager.capturer.captures[key] == nil {
 		t.Fatal("imbalance start did not create capture state")
 	}
 
@@ -319,7 +319,7 @@ func TestManagerHandlesChannelImbalanceEvents(t *testing.T) {
 		TotalDurationMs:    10000,
 		RecoveryDurationMs: 5000,
 	})
-	if !capturer.captures[key].recovered {
+	if !manager.capturer.captures[key].recovered {
 		t.Fatal("imbalance recovery did not update capture state")
 	}
 }

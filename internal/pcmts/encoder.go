@@ -18,7 +18,6 @@ import (
 var ErrKilled = errors.New("encoder killed")
 
 // muxer accepts whole PCM blocks except on the final call, which may be short.
-// The encoder closes muxers that implement [io.Closer].
 type muxer interface {
 	AppendPCM(dst, pcm []byte, end bool) ([]byte, error)
 }
@@ -81,9 +80,6 @@ func start(ctx context.Context, out io.Writer, mux muxer) *Encoder {
 	stop := context.AfterFunc(ctx, func() { end(context.Cause(ctx)) })
 	go func() {
 		e.err = e.encode(mux, out)
-		if c, ok := mux.(io.Closer); ok {
-			_ = c.Close()
-		}
 		stop()
 		end(e.err) // reject later writes
 		close(e.done)

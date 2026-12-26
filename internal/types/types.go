@@ -484,7 +484,6 @@ type ReadyComponent struct {
 // WSRuntimeStatus contains runtime status sent to clients periodically.
 type WSRuntimeStatus struct {
 	Type               string                   `json:"type"` // Always "status"
-	MP3Available       bool                     `json:"mp3_available"`
 	RecordingAvailable bool                     `json:"recording_available"`
 	Encoder            EncoderStatus            `json:"encoder"`
 	StreamStatus       map[string]ProcessStatus `json:"stream_status"`

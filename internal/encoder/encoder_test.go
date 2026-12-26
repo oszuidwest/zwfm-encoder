@@ -36,7 +36,7 @@ const testStreamRestartDelay = 200 * time.Millisecond
 
 func failingStreams() *streaming.Manager {
 	return streaming.NewManagerWith(func(context.Context, *types.Stream) (proc.Process, error) {
-		return nil, errors.New("start mp3 encoder: libmp3lame not found")
+		return nil, errors.New("start mp3 encoder: initialization failed")
 	})
 }
 
@@ -418,7 +418,7 @@ func newTestEncoderAt(t *testing.T, configPath, spool string) *Encoder {
 		inputStallTimeout:   inputStallTimeout,
 		streamManager:       streaming.NewManager(),
 		recordingManager:    recordingManager,
-		silenceDumpManager:  silencedump.NewManager(false, 0, false, 0, nil),
+		silenceDumpManager:  silencedump.NewManager(0, false, 0, nil),
 		state:               types.StateStopped,
 		backoff:             util.NewBackoff(types.InitialRetryDelay, types.SourceMaxRetryDelay),
 		silenceDetect:       audio.NewSilenceDetector(),
