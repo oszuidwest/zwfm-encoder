@@ -270,7 +270,7 @@ func TestRestartOfDisabledStreamLogsNoFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.RestartStream(stream.ID)
-		time.Sleep(types.StreamRestartDelay)
+		time.Sleep(testStreamRestartDelay)
 		synctest.Wait()
 		if failures.count.Load() != 0 {
 			t.Fatalf("restart of a disabled stream logged %d failures", failures.count.Load())

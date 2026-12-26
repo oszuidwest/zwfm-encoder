@@ -145,7 +145,7 @@ func TestGroupEventsStreamStoppedClosesIncidentAsStopped(t *testing.T) {
 	if got := item.Events[len(item.Events)-1].Type; got != StreamStopped {
 		t.Fatalf("last event = %q, want %q", got, StreamStopped)
 	}
-	if !containsString(item.Chips, "2.0s") {
+	if !slices.Contains(item.Chips, "2.0s") {
 		t.Fatalf("chips = %v, want duration chip 2.0s", item.Chips)
 	}
 	if want := base.Add(3 * time.Second).UnixMilli(); item.SortTs != want {
@@ -210,7 +210,7 @@ func TestGroupEventsCleanExitKeepsRetryingIncidentOpen(t *testing.T) {
 	if len(groups.Attention) != 1 || groups.Attention[0].StatusText != "Ongoing" {
 		t.Fatalf("attention = %+v, want one ongoing incident", groups.Attention)
 	}
-	if !containsString(groups.Attention[0].Chips, "2 tries") {
+	if !slices.Contains(groups.Attention[0].Chips, "2 tries") {
 		t.Fatalf("chips = %v, want both retries in one incident", groups.Attention[0].Chips)
 	}
 	assertPartition(t, events, &groups)
@@ -840,10 +840,6 @@ func itemsByStreamID(items []EventGroupItem) map[string]EventGroupItem {
 		}
 	}
 	return bySource
-}
-
-func containsString(values []string, target string) bool {
-	return slices.Contains(values, target)
 }
 
 func eventTestKey(event *EventView) string {

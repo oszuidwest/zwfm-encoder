@@ -101,57 +101,21 @@ func TestSessionManagerCreateCSRFTokenValidatesOnce(t *testing.T) {
 	}
 }
 
-func TestSessionManagerAuthMiddleware(t *testing.T) {
+func TestAuthMiddlewareRedirectsToLogin(t *testing.T) {
 	t.Parallel()
-
-	tests := []struct {
-		name         string
-		setupRequest func(*http.Request)
-		wantStatus   int
-		wantLocation string
-	}{
-		{
-			name:         "missing cookie redirects to login",
-			wantStatus:   http.StatusFound,
-			wantLocation: "/login",
-		},
-		{
-			name: "unknown session cookie redirects to login",
-			setupRequest: func(r *http.Request) {
-				r.AddCookie(requestSessionCookie("unknown-token"))
-			},
-			wantStatus:   http.StatusFound,
-			wantLocation: "/login",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, cookie := range map[string]string{"missing cookie": "", "unknown session cookie": "unknown-token"} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-
-			sm := NewSessionManager()
 			req := httptest.NewRequest(http.MethodGet, "/protected", http.NoBody)
-			if tt.setupRequest != nil {
-				tt.setupRequest(req)
+			if cookie != "" {
+				req.AddCookie(requestSessionCookie(cookie))
 			}
-
-			called := false
-			handler := sm.AuthMiddleware()(func(w http.ResponseWriter, _ *http.Request) {
-				called = true
-				w.WriteHeader(http.StatusNoContent)
-			})
-
 			rec := httptest.NewRecorder()
-			handler(rec, req)
-
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
-			}
-			if got := rec.Header().Get("Location"); got != tt.wantLocation {
-				t.Fatalf("Location = %q, want %q", got, tt.wantLocation)
-			}
-			if called {
-				t.Fatal("next handler ran without a session")
+			NewSessionManager().AuthMiddleware()(func(http.ResponseWriter, *http.Request) {
+				t.Error("next handler ran without a session")
+			})(rec, req)
+			if got := rec.Header().Get("Location"); rec.Code != http.StatusFound || got != "/login" {
+				t.Fatalf("response = %d to %q, want %d to /login", rec.Code, got, http.StatusFound)
 			}
 		})
 	}

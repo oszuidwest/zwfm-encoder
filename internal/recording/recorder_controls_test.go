@@ -123,7 +123,6 @@ func TestFilenamePreparationRevalidatesConfigAndRun(t *testing.T) {
 					if err := r.Start(); err != nil {
 						t.Fatal(err)
 					}
-					waitForRecorderState(t, r, types.ProcessRunning)
 				}
 				waitForRecorderState(t, r, types.ProcessRunning)
 				newSegment := r.currentSegment()

@@ -973,6 +973,9 @@ func runCrashChild(t *testing.T, scenario, spool string, cfg *types.Recorder, en
 	cmd.Env = append(cmd.Env, env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	if _, err := cmd.StdinPipe(); err != nil { // The child ends when this pipe closes.
+		t.Fatal(err)
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

@@ -53,6 +53,10 @@ func TestMain(m *testing.M) {
 			_, _ = fmt.Fprintf(os.Stderr, "unknown corpus child scenario %q\n", name)
 			os.Exit(2)
 		}
+		go func() { // A child that outlives its parent could upload to a later test's store.
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			os.Exit(2)
+		}()
 		os.Exit(child())
 	}
 	os.Exit(m.Run())

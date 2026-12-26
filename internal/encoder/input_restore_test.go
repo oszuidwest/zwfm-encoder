@@ -42,13 +42,10 @@ func TestInputOutageRestoredFromPreparedLog(t *testing.T) {
 				if err := e.Start(); err != nil {
 					t.Fatal(err)
 				}
-				waitForCondition(t, 5*time.Second, "input confirmed after restart", func() bool {
-					e.mu.RLock()
-					id := e.sourceRunID
-					e.mu.RUnlock()
-					since, last := e.audioTimes(id)
-					return !last.IsZero() && last.Sub(since) > time.Second
-				})
+				time.Sleep(2 * time.Second) // Past inputStableDelay, so the input is confirmed.
+				if got := e.Status().Input; got != types.InputReady {
+					t.Fatalf("Input = %q after 2 s of audio, want ready", got)
+				}
 				if err := e.Stop(); err != nil {
 					t.Fatal(err)
 				}

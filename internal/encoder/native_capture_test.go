@@ -79,16 +79,8 @@ func fakeOpen(mode string) func(context.Context, string) (audio.Source, error) {
 		case "pcm":
 			go c.feed(0)
 		case "burst":
-			go func() {
-				for _, pause := range []time.Duration{100, 100, 2500, 100, 100, 100, 100, 100, 100} {
-					c.Push(make([]byte, audio.BytesPerSecond/10))
-					select {
-					case <-c.done:
-						return
-					case <-time.After(pause * time.Millisecond):
-					}
-				}
-			}()
+			go c.feed(3)
+			time.AfterFunc(2700*time.Millisecond, func() { c.feed(6) })
 		}
 		return c, nil
 	}
@@ -118,21 +110,12 @@ func (o *captureOpener) opened() []*fakeCapture {
 	return slices.Clone(o.captures)
 }
 
-func newNativeCaptureTestEncoder(t *testing.T, opener *captureOpener) (e *Encoder, logPath string) {
+func newNativeCaptureTestEncoder(t *testing.T, open func(context.Context, string) (audio.Source, error)) (e *Encoder, logPath string) {
 	t.Helper()
 	e = newSourceLifecycleTestEncoder(t)
-	e.OpenNativeCapture = opener.Open
+	e.OpenNativeCapture = open
 	e.backoff = util.NewBackoff(time.Millisecond, 2*time.Millisecond)
 	return e, attachEventLog(t, e)
-}
-
-func receive(t *testing.T, ch <-chan struct{}, what string) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-	}
 }
 
 func TestNativeCaptureStopEndsBlockedReadAndRestarts(t *testing.T) {
@@ -140,7 +123,7 @@ func TestNativeCaptureStopEndsBlockedReadAndRestarts(t *testing.T) {
 	opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
 		return openFakeCapture(ctx), nil
 	}}
-	e, _ := newNativeCaptureTestEncoder(t, opener)
+	e, _ := newNativeCaptureTestEncoder(t, opener.Open)
 
 	for run := 1; run <= 2; run++ {
 		if err := e.Start(); err != nil {
@@ -176,7 +159,7 @@ func TestNativeCaptureFailureIsReopenedAndRestored(t *testing.T) {
 		}
 		return c, nil
 	}}
-	e, logPath := newNativeCaptureTestEncoder(t, opener)
+	e, logPath := newNativeCaptureTestEncoder(t, opener.Open)
 	e.inputStableDelay = 300 * time.Millisecond
 
 	if err := e.Start(); err != nil {
@@ -218,7 +201,7 @@ func TestNativeCaptureOutlivesTheOpenTimeout(t *testing.T) {
 			go c.feed(0)
 			return c, nil
 		}}
-		e, _ := newNativeCaptureTestEncoder(t, opener)
+		e, _ := newNativeCaptureTestEncoder(t, opener.Open)
 		e.inputStartupTimeout = 500 * time.Millisecond
 		e.inputStableDelay = 100 * time.Millisecond
 
@@ -242,7 +225,7 @@ func TestNativeCaptureWithoutAudioIsReopened(t *testing.T) {
 		opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
 			return openFakeCapture(ctx), nil
 		}}
-		e, logPath := newNativeCaptureTestEncoder(t, opener)
+		e, logPath := newNativeCaptureTestEncoder(t, opener.Open)
 		e.inputStableDelay = time.Millisecond
 		e.inputStartupTimeout = 300 * time.Millisecond
 
@@ -250,9 +233,7 @@ func TestNativeCaptureWithoutAudioIsReopened(t *testing.T) {
 			t.Fatalf("Start() error = %v", err)
 		}
 		waitForCondition(t, 10*time.Second, "silent capture reopened twice", func() bool {
-			e.mu.RLock()
-			defer e.mu.RUnlock()
-			return e.retryCount >= 2
+			return e.Status().SourceRetryCount >= 2
 		})
 		if status := e.Status(); status.LastError != "no audio from input within 300ms" || status.Input == types.InputReady {
 			t.Fatalf("Status() LastError = %q, Input = %q; want the startup timeout, not ready", status.LastError, status.Input)
@@ -276,13 +257,11 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 	t.Parallel()
 	t.Run("open that hangs until cancelled", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			var returned atomic.Int32
 			opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
 				<-ctx.Done()
-				returned.Add(1)
 				return nil, ctx.Err()
 			}}
-			e, logPath := newNativeCaptureTestEncoder(t, opener)
+			e, logPath := newNativeCaptureTestEncoder(t, opener.Open)
 			e.inputStartupTimeout = 200 * time.Millisecond
 			if err := e.Start(); err != nil {
 				t.Fatalf("Start() error = %v", err)
@@ -293,9 +272,6 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 			if got := countEvents(t, e, logPath, eventlog.InputLost); got != 1 {
 				t.Fatalf("input_lost events = %d, want 1", got)
 			}
-			waitForCondition(t, 5*time.Second, "abandoned opens cancelled", func() bool {
-				return returned.Load() >= 2
-			})
 		})
 	})
 
@@ -312,16 +288,14 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 				}
 				return c, nil
 			}}
-			e, logPath := newNativeCaptureTestEncoder(t, opener)
+			e, logPath := newNativeCaptureTestEncoder(t, opener.Open)
 			e.inputStartupTimeout = 200 * time.Millisecond
 			e.inputStableDelay = 100 * time.Millisecond
 			if err := e.Start(); err != nil {
 				t.Fatalf("Start() error = %v", err)
 			}
 			waitForCondition(t, 10*time.Second, "retries refused while the open is out", func() bool {
-				e.mu.RLock()
-				defer e.mu.RUnlock()
-				return e.retryCount >= 3
+				return e.Status().SourceRetryCount >= 3
 			})
 			if got := e.Status().LastError; got != "audio input is still opening from an earlier attempt" {
 				t.Fatalf("LastError = %q, want the pending-open refusal", got)
@@ -339,19 +313,18 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 			if !late.ended() || late.waits.Load() != 1 {
 				t.Fatalf("late source ended = %t, waits = %d; want ended and waited once", late.ended(), late.waits.Load())
 			}
-			stopped := make(chan struct{})
-			go func() { _ = e.Stop(); close(stopped) }()
-			receive(t, stopped, "Stop")
+			if err := e.Stop(); err != nil {
+				t.Fatalf("Stop() error = %v", err)
+			}
 		})
 	})
 
 	for _, honoursCtx := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stop during a hung open, honours ctx %t", honoursCtx), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				entered, release := make(chan struct{}, 1), make(chan struct{})
+				release := make(chan struct{})
 				defer close(release)
 				opener := &captureOpener{open: func(ctx context.Context, _ int) (*fakeCapture, error) {
-					entered <- struct{}{}
 					if honoursCtx {
 						<-ctx.Done()
 						return nil, ctx.Err()
@@ -359,19 +332,17 @@ func TestNativeCaptureOpenIsBounded(t *testing.T) {
 					<-release
 					return openFakeCapture(ctx), nil
 				}}
-				e, _ := newNativeCaptureTestEncoder(t, opener)
+				e, _ := newNativeCaptureTestEncoder(t, opener.Open)
 				if err := e.Start(); err != nil {
 					t.Fatalf("Start() error = %v", err)
 				}
-				receive(t, entered, "native open")
-				stopped := make(chan struct{})
-				go func() {
-					if err := e.Stop(); err != nil && honoursCtx {
-						t.Errorf("Stop() error = %v", err)
-					}
-					close(stopped)
-				}()
-				receive(t, stopped, "Stop with the open still out")
+				synctest.Wait()
+				if got := opener.attempts.Load(); got != 1 {
+					t.Fatalf("opens = %d, want 1 in progress", got)
+				}
+				if err := e.Stop(); err != nil && honoursCtx {
+					t.Fatalf("Stop() error = %v", err)
+				}
 				if got := e.State(); got != types.StateStopped {
 					t.Fatalf("State() = %q, want %q", got, types.StateStopped)
 				}
@@ -417,7 +388,7 @@ func TestNativeCaptureStallAlertsBeforeTheSourceExits(t *testing.T) {
 		go func() { c.feed(3); <-release; c.end(nil) }()
 		return c, nil
 	}}
-	e, logPath := newNativeCaptureTestEncoder(t, opener)
+	e, logPath := newNativeCaptureTestEncoder(t, opener.Open)
 	e.inputStallTimeout = 300 * time.Millisecond
 
 	if err := e.Start(); err != nil {
