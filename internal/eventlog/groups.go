@@ -381,7 +381,11 @@ func incidentItem(incident *historicalIncident, status string) EventGroupItem {
 	if ended {
 		sortTs = incident.endTs
 	}
-	key := fmt.Sprintf("incident:%s:%s:%d", status, incident.key.source, incident.startTs)
+	key := fmt.Sprintf("incident:%s:%s", status, incident.key.source)
+	if ended {
+		// Not for an open incident: its start moves when its first event leaves the window.
+		key += fmt.Sprintf(":%d", incident.startTs)
+	}
 	if incident.key.incidentID != 0 {
 		key += fmt.Sprintf(":%d", incident.key.incidentID)
 	}
@@ -459,7 +463,7 @@ func routineEventItem(events []groupedEvent) EventGroupItem {
 	first := events[0]
 
 	return EventGroupItem{
-		Key:        fmt.Sprintf("routine:%d:%s", len(events), first.view.Timestamp.Format(time.RFC3339Nano)),
+		Key:        "routine",
 		Category:   CategoryRecorder,
 		Severity:   SeveritySuccess,
 		Title:      "Hourly recording",

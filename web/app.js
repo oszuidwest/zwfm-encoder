@@ -794,7 +794,7 @@ document.addEventListener('alpine:init', () => {
 
             // Refresh visible history only when event_seq signals a new logged event.
             this.eventSeq = msg.event_seq ?? 0;
-            if (this.view === 'events' && this.eventSeq !== this.lastEventSeq && !this.eventsLoading) {
+            if (this.view === 'events' && this.eventSeq !== this.lastEventSeq) {
                 void this.loadEvents(false);
             }
 
@@ -1542,6 +1542,8 @@ document.addEventListener('alpine:init', () => {
                 this.eventHistoryGroups = normalizeEventGroups();
                 this.eventOpenRows = {};
             }
+            // The answer on its way will do; a second one could arrive first.
+            if (this.eventsLoading) return;
             // Capture the counter before the request so events logged while it is
             // in flight still trigger one more refresh on the next tick rather
             // than being marked as already seen.

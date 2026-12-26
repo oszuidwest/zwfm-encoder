@@ -43,3 +43,28 @@ test('the events page shows the 500 newest events and keeps opened rows when it 
     expect(app.isEventRowOpen('a')).toBe(false);
     expect(urls).toEqual(Array(4).fill('/api/events?limit=500'));
 });
+
+test('leaving the events page and coming back does not request the events twice', async () => {
+    const answers = [];
+    const { app } = loadApp({
+        console: { error() {} },
+        setTimeout() {},
+        clearTimeout() {},
+        fetch: () => new Promise((resolve) => answers.push(resolve)),
+    });
+    app.loadConfig = () => {};
+
+    app.navigate('events');
+    app.navigate('dashboard');
+    app.navigate('events');
+    app.handleStatus({ encoder: {}, event_seq: 1 });
+    expect(answers).toHaveLength(1);
+
+    answers[0](Response.json({ error: 'refused' }, { status: 500 }));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(app.eventsError).toContain('refused');
+
+    app.handleStatus({ encoder: {}, event_seq: 1 });
+    expect(app.eventsError).toBe('');
+    expect(answers).toHaveLength(2);
+});
