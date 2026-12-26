@@ -176,13 +176,23 @@ func TestConcurrentRestartsBothSucceed(t *testing.T) {
 	})
 }
 
+// holdRestartGate keeps background requests queued until the caller releases them.
+func holdRestartGate(e *Encoder) func() {
+	gate := make(chan struct{}, 1)
+	gate <- struct{}{}
+	e.restartGate = gate
+	return func() { <-gate }
+}
+
 func TestStopAfterBackgroundRestartRequestWins(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, opens := startDanteEncoder(t, slowTeardown(0))
-		// The restart goroutine has not run yet when the operator stops.
+		release := holdRestartGate(e)
 		e.RestartInBackground()
-		if err := e.Stop(); err != nil {
+		err := e.Stop()
+		release()
+		if err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -209,24 +219,14 @@ func (h *countingLog) Handle(ctx context.Context, record slog.Record) error {
 
 func TestBackgroundRestartRequestsCollapseIntoOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		release := make(chan struct{})
-		e, _ := startDanteEncoder(t, heldTeardown(release))
+		e, _ := startDanteEncoder(t, slowTeardown(0))
 		stops := &countingLog{Handler: slog.NewTextHandler(io.Discard, nil), message: "source capture stopped gracefully"}
 		setLogHandler(t, stops)
-		// Hold the gate, so all requests arrive before the first restart stops it.
-		e.mu.Lock()
-		if e.restartGate == nil {
-			e.restartGate = make(chan struct{}, 1)
-		}
-		gate := e.restartGate
-		e.mu.Unlock()
-		gate <- struct{}{}
+		release := holdRestartGate(e)
 		for range 5 {
 			e.RestartInBackground()
 		}
-		<-gate
-		close(release)
-		time.Sleep(time.Minute) // Fake time: lets every background restart finish.
+		release()
 		synctest.Wait()
 		// The first restart and one more for the requests queued behind it.
 		if e.State() != types.StateRunning || stops.count.Load() != 2 {
@@ -330,12 +330,11 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 		e := newSourceLifecycleTestEncoder(t)
 		e.recordingManager.SetMaxDurationMinutes(0)
 		e.config.Audio.Input = "dante://tx/Left/Right"
-		sources := make(chan *io.PipeWriter, 1)
+		sources := make(chan *fakeCapture, 1)
 		e.openDanteSource = func(ctx context.Context, _ string) (source, error) {
-			reader, writer := io.Pipe()
-			context.AfterFunc(ctx, func() { _ = writer.Close() })
-			sources <- writer
-			return fakeDanteSource{reader, ctx.Done()}, nil
+			c := openFakeCapture(ctx)
+			sources <- c
+			return c, nil
 		}
 		if err := e.Start(); err != nil {
 			t.Fatal(err)
@@ -350,36 +349,33 @@ func TestRestartsKeepActiveRecordingInOneFile(t *testing.T) {
 		if err := e.recordingManager.StartRecorder(cfg.ID); err != nil {
 			t.Fatal(err)
 		}
-		waitForCondition(t, 5*time.Second, "the recording to run", func() bool {
-			return e.recordingManager.Statuses()[cfg.ID].State == types.ProcessRunning
-		})
+		synctest.Wait()
+		if got := e.recordingManager.Statuses()[cfg.ID].State; got != types.ProcessRunning {
+			t.Fatalf("recording state = %s, want running", got)
+		}
 		var fed []byte
 		feed := func(tag byte) {
 			t.Helper()
-			// A block and a part, so PCM carries a partial block across restarts.
-			pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, pcmts.BlockFrames+200)
+			// Each restart carries a partial block. The third feed completes the fourth block.
+			pcm := bytes.Repeat([]byte{tag, 1, 2, 3}, pcmts.BlockFrames+pcmts.BlockFrames/3)
 			select {
-			case writer := <-sources:
-				stuck := time.AfterFunc(5*time.Second, func() { _ = writer.Close() }) // A source that never reads.
-				_, err := writer.Write(pcm)
-				stuck.Stop()
-				if err != nil {
-					t.Fatal(err)
-				}
+			case c := <-sources:
+				c.Push(pcm)
 			case <-time.After(5 * time.Second):
 				t.Fatal("no source after restart")
+			}
+			synctest.Wait()
+			files, err := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
+			if err != nil || len(files) != 1 {
+				t.Fatalf("recordings after feed %d = %v, %v, want one", tag, files, err)
 			}
 			fed = append(fed, pcm...)
 			whole := fed[:len(fed)-len(fed)%pcmts.BlockBytes]
 			want := pcmts.NewMuxer().AppendBlock(nil, whole)
-			waitForCondition(t, 5*time.Second, "the recording to hold all audio so far", func() bool {
-				files, _ := filepath.Glob(filepath.Join(cfg.LocalPath, "*"))
-				if len(files) != 1 {
-					return false
-				}
-				data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
-				return bytes.Equal(data, want)
-			})
+			data, err := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
+			if err != nil || !bytes.Equal(data, want) {
+				t.Fatalf("recording after feed %d = %d bytes, %v, want %d matching bytes", tag, len(data), err, len(want))
+			}
 		}
 		feed(4)
 		if err := e.Restart(); err != nil {

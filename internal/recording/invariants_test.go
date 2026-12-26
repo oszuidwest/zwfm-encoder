@@ -270,6 +270,12 @@ func newCorpusManager(t *testing.T, spool string, s3 *fakeS3, recorders ...*type
 	if err != nil {
 		t.Fatal(err)
 	}
+	startCorpusManager(t, m, s3, recorders...)
+	return m
+}
+
+func startCorpusManager(t *testing.T, m *recording.Manager, s3 *fakeS3, recorders ...*types.Recorder) {
+	t.Helper()
 	for _, cfg := range recorders {
 		if err := m.AddRecorder(cfg); err != nil {
 			t.Fatal(err)
@@ -286,7 +292,6 @@ func newCorpusManager(t *testing.T, spool string, s3 *fakeS3, recorders ...*type
 		_ = m.Stop()
 		m.Close()
 	})
-	return m
 }
 
 var waitFor = recording.WaitFor
@@ -485,6 +490,21 @@ func TestInvariantBoundedStop(t *testing.T) {
 	})
 }
 
+func recordRefusedUpload(t *testing.T, m *recording.Manager, s3 *fakeS3, id, tag string) {
+	t.Helper()
+	record(t, m, id, payload(tag))
+	if err := m.StopRecorder(id); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, func() bool {
+		var refused int
+		s3.set(func(s *fakeS3) { refused = s.deniedPuts })
+		return refused > 0 && m.UploadBacklog().Pending == 1
+	}) {
+		t.Fatal("precondition: the refused upload never became pending")
+	}
+}
+
 // I6: undelivered recordings count toward the backlog, including during
 // a retry and after the recorder is removed.
 func TestInvariantHonestPending(t *testing.T) {
@@ -495,17 +515,7 @@ func TestInvariantHonestPending(t *testing.T) {
 		s3 := newFakeS3(t, "deny")
 		cfg := corpusRecorder(t, id, types.StorageS3, types.RecordingOnDemand, s3)
 		m := newCorpusManager(t, t.TempDir(), s3, cfg)
-		record(t, m, id, payload(tag))
-		if err := m.StopRecorder(id); err != nil {
-			t.Fatal(err)
-		}
-		if !waitFor(5*time.Second, func() bool {
-			var refused int
-			s3.set(func(s *fakeS3) { refused = s.deniedPuts })
-			return refused > 0 && m.UploadBacklog().Pending > 0
-		}) {
-			t.Fatal("precondition: the refused upload never became pending")
-		}
+		recordRefusedUpload(t, m, s3, id, tag)
 		return m, s3
 	}
 	t.Run("HonestPending/UploadInFlight", func(t *testing.T) {
@@ -542,8 +552,8 @@ func TestInvariantHonestPending(t *testing.T) {
 	})
 }
 
-// I10: an upload that keeps failing is retried until it is delivered; after
-// two hours it is alerted as overdue, and the alert clears on delivery.
+// I10: a refused upload is still pending and raises an overdue alert after
+// 30 hours. Delivery clears the alert.
 func TestInvariantOverdue(t *testing.T) {
 	t.Parallel()
 	t.Run("Overdue/AlertedAndCleared", func(t *testing.T) {
@@ -562,32 +572,16 @@ func TestInvariantOverdue(t *testing.T) {
 		})
 		var offset atomic.Int64
 		recording.SetUploadClock(m, func() time.Time { return time.Now().Add(time.Duration(offset.Load())) })
-		if err := m.AddRecorder(cfg); err != nil {
-			t.Fatal(err)
-		}
-		m.StartUploads()
-		if err := m.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			s3.heal()
-			_ = m.Stop()
-			m.Close()
-		})
+		startCorpusManager(t, m, s3, cfg)
 		alerted := func() []recording.UploadsOverdue {
 			mu.Lock()
 			defer mu.Unlock()
 			return slices.Clone(alerts)
 		}
-		record(t, m, cfg.ID, payload("overdue"))
-		if err := m.StopRecorder(cfg.ID); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(5*time.Second, func() bool { return m.UploadBacklog().Pending == 1 })
+		recordRefusedUpload(t, m, s3, cfg.ID, "overdue")
 		if len(alerted()) != 0 || m.UploadBacklog().Overdue != 0 {
 			t.Errorf("a fresh failed upload is already overdue")
 		}
-		// Thirty hours later, past the old 24-hour abandonment as well.
 		offset.Store(int64(30 * time.Hour))
 		recording.RetryUploadsNow(m)
 		if !waitFor(10*time.Second, func() bool { a := alerted(); return len(a) == 1 && a[0].Count == 1 }) {
@@ -751,11 +745,14 @@ func TestInvariantKeepsPace(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			cfg := corpusRecorder(t, "kp", types.StorageLocal, types.RecordingOnDemand, nil)
 			m := newCorpusManager(t, t.TempDir(), nil, cfg)
-			record(t, m, cfg.ID, "")
-			time.Sleep(gap)
-			feed(m, payload("a"))
-			time.Sleep(gap)
-			feed(m, payload("b"))
+			if err := m.StartRecorder(cfg.ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, tag := range []string{"a", "b"} {
+				time.Sleep(gap)
+				synctest.Wait() // Let the silence fill at 1.3 s finish before PCM returns.
+				feed(m, payload(tag))
+			}
 			time.Sleep(999 * time.Millisecond) // A gap under one second must leave no trailing silence.
 			if err := m.StopRecorder(cfg.ID); err != nil {
 				t.Fatal(err)
@@ -764,16 +761,11 @@ func TestInvariantKeepsPace(t *testing.T) {
 			if len(files) != 1 {
 				t.Fatalf("recordings = %v, want one", files)
 			}
-			data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
-			a, b := bytes.Index(data, []byte(payload("a"))), bytes.Index(data, []byte(payload("b")))
-			if a < 0 || b < a || b+len(payload("b")) != len(data) {
-				t.Fatalf("want both payloads in order and no trailing silence: %d bytes", len(data))
-			}
-			for name, filler := range map[string][]byte{"leading": data[:a], "interior": data[a+len(payload("a")) : b]} {
-				seconds := float64(len(filler)) / audio.BytesPerSecond
-				if bytes.ContainsFunc(filler, func(r rune) bool { return r != 0 }) || seconds < gap.Seconds()-0.2 || seconds > gap.Seconds()+0.4 {
-					t.Errorf("%s outage of about %s holds %.2f s, not all silence", name, gap, seconds)
-				}
+			silence := strings.Repeat("\x00", int(gap*audio.BytesPerSecond/time.Second))
+			want := silence + payload("a") + silence + payload("b")
+			data, err := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
+			if err != nil || string(data) != want {
+				t.Fatalf("recording = %d bytes, %v, want %d bytes with leading and interior silence only", len(data), err, len(want))
 			}
 		})
 	})
