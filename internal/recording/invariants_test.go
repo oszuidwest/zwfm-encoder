@@ -357,8 +357,8 @@ func audioFiles(t *testing.T, dir string) []string {
 
 func payload(tag string) string { return strings.Repeat(tag+"|", 200) }
 
-// I2, I4: every recorded byte reaches each configured destination unchanged
-// and exactly once, and S3-only mode leaves no audio behind in the spool.
+// I2, I4: each destination gets the input payload exactly once, ignoring
+// gap silence. S3-only mode leaves no audio behind in the spool.
 func TestInvariantRoundTrip(t *testing.T) {
 	for _, storage := range []types.StorageMode{types.StorageLocal, types.StorageS3, types.StorageBoth} {
 		t.Run("RoundTrip/"+string(storage), func(t *testing.T) {
@@ -373,7 +373,7 @@ func TestInvariantRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			if drops := m.Statuses()[cfg.ID].AudioDrops; drops != 0 {
-				t.Errorf("recorder dropped %d chunks of paced audio", drops)
+				t.Errorf("recorder dropped %d chunks of audio", drops)
 			}
 			if storage != types.StorageS3 {
 				if local := audioFiles(t, cfg.LocalPath); len(local) != 1 || heard(local[0]) != want {
@@ -433,12 +433,12 @@ func TestInvariantExactlyOnce(t *testing.T) {
 		if err := m.StopRecorder(cfg.ID); err != nil {
 			t.Fatal(err)
 		}
-		// Retry passes run at stop and on the hourly tick; run them until the
-		// upload settles.
-		waitFor(5*time.Second, func() bool {
+		if !waitFor(5*time.Second, func() bool {
 			recording.RetryUploadsNow(m)
-			return m.UploadBacklog().Pending == 0 && s3.count(want) > 0
-		})
+			return undelivered(m) == 0 && s3.count(want) > 0
+		}) {
+			t.Errorf("upload did not settle after a lost response: %+v", m.UploadBacklog())
+		}
 		if n, w := s3.count(want), s3.committed(want); n != 1 || w != 1 {
 			t.Errorf("after a lost response S3 holds the recording %d times from %d writes, want 1 and 1", n, w)
 		}
@@ -756,6 +756,7 @@ func TestInvariantKeepsPace(t *testing.T) {
 			feed(m, payload("a"))
 			time.Sleep(gap)
 			feed(m, payload("b"))
+			time.Sleep(999 * time.Millisecond) // A gap under one second must leave no trailing silence.
 			if err := m.StopRecorder(cfg.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -766,7 +767,7 @@ func TestInvariantKeepsPace(t *testing.T) {
 			data, _ := os.ReadFile(files[0]) //nolint:gosec // Test temp dir.
 			a, b := bytes.Index(data, []byte(payload("a"))), bytes.Index(data, []byte(payload("b")))
 			if a < 0 || b < a || b+len(payload("b")) != len(data) {
-				t.Fatalf("recording does not hold both payloads in order: %d bytes", len(data))
+				t.Fatalf("want both payloads in order and no trailing silence: %d bytes", len(data))
 			}
 			for name, filler := range map[string][]byte{"leading": data[:a], "interior": data[a+len(payload("a")) : b]} {
 				seconds := float64(len(filler)) / audio.BytesPerSecond

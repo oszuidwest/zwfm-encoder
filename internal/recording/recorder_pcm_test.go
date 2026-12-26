@@ -80,12 +80,8 @@ func TestPCMRecordingWritesEachBlockBeforeTheNext(t *testing.T) {
 		block := testPCM(pcmts.BlockFrames, 1)
 		want := muxed(block)
 		r.WriteAudio(block)
-		if !WaitFor(3*time.Second, func() bool {
-			info, err := os.Stat(file)
-			return err == nil && info.Size() == int64(len(want))
-		}) {
-			t.Fatal("a whole block did not reach the file while the recording ran")
-		}
+		synctest.Wait()
+		assertRecordedCapture(t, file, want)
 		var synced int64
 		err := errRecorderClosed
 		r.do(func() {
