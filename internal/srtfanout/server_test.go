@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -226,6 +227,31 @@ func TestAddSubscriberEnforcesMaxClients(t *testing.T) {
 		if got := server.addSubscriber(&subscriber{conn: &fakeConn{}}); got != want {
 			t.Fatalf("addSubscriber() #%d = %t, want %t", i+1, got, want)
 		}
+	}
+}
+func TestStartUsesResolvedAddress(t *testing.T) {
+	port := testnet.FreeUDPPort(t)
+	server, err := NewServer(Config{BindHost: "localhost", Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { server.Shutdown(); _ = server.Wait() }()
+	addr, err := netip.ParseAddrPort(server.server.Addr)
+	if err != nil || !addr.Addr().IsLoopback() || int(addr.Port()) != port {
+		t.Errorf("GoSRT got %q, want a loopback address on port %d", server.server.Addr, port)
+	}
+}
+func TestStartRefusesIPv4MappedWildcard(t *testing.T) {
+	server, err := NewServer(Config{BindHost: "::ffff:0.0.0.0", Port: testnet.FreeUDPPort(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(); err == nil {
+		server.Shutdown()
+		t.Error("an IPv6 address opened the listener on every IPv4 interface")
 	}
 }
 func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {

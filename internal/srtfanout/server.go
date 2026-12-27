@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"sync"
@@ -81,7 +82,8 @@ type subscriber struct {
 	drops     atomic.Int64
 }
 
-// NewServer validates cfg, applies defaults, and returns a stopped fan-out server.
+// NewServer validates cfg, applies defaults, and resolves a host name in cfg.BindHost.
+// [Server.Start] binds the port.
 //
 //nolint:gocritic // Keep the public constructor value-based so callers can pass short-lived configs safely.
 func NewServer(cfg Config) (*Server, error) {
@@ -102,6 +104,15 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+
+	// GoSRT picks the address family from an IP address as it is written.
+	if _, err := netip.ParseAddr(cfg.BindHost); err != nil {
+		ip, err := net.ResolveIPAddr("ip", cfg.BindHost)
+		if err != nil {
+			return nil, fmt.Errorf("resolve srt fanout bind host: %w", err)
+		}
+		cfg.BindHost = ip.String()
 	}
 
 	return &Server{
