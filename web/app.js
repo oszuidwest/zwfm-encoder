@@ -13,6 +13,7 @@ const WS_RECONNECT_MS = 1000;
 const STATUS_STALE_MS = 10000;
 const CONFIG_LOAD_FAILED = 'Failed to load configuration';
 const SESSION_CHECK_TIMEOUT_MS = 5000;
+const READ_TIMEOUT_MS = 15000; // Same as the server's WriteTimeout.
 const TEST_FEEDBACK_MS = 2000;
 const TOAST_DURATION_SUCCESS = 3000;
 const TOAST_DURATION_ERROR = 5000;
@@ -66,10 +67,11 @@ let statusStaleTimer;
 
 /**
  * Performs an API request with an optional JSON body. Returns the parsed
- * response body, or null when there is none (e.g. 204 No Content). Throws
+ * response body, or null when a change has none (e.g. 204 No Content). Throws
  * an Error with the server-supplied message on HTTP errors; the status is
  * exposed on err.status and validation error lists on err.errors. Mutations
- * must be same-origin and need the page's CSRF token.
+ * must be same-origin and need the page's CSRF token. They have no time
+ * limit: after one, the page cannot know whether the change was applied.
  */
 const requestJSON = async (url, { method = 'GET', body } = {}) => {
     method = method.toUpperCase();
@@ -81,6 +83,8 @@ const requestJSON = async (url, { method = 'GET', body } = {}) => {
         const token = document.querySelector('meta[name="csrf-token"]')?.content;
         if (!token) throw new Error('Reload this page before making changes');
         options.headers = { 'X-CSRF-Token': token };
+    } else {
+        options.signal = AbortSignal.timeout(READ_TIMEOUT_MS);
     }
     if (body !== undefined) {
         options.headers = { ...options.headers, 'Content-Type': 'application/json' };
@@ -95,6 +99,7 @@ const requestJSON = async (url, { method = 'GET', body } = {}) => {
         error.errors = result?.errors;
         throw error;
     }
+    if (method === 'GET' && !result) throw new Error('The answer was cut off');
     return result;
 };
 
@@ -515,7 +520,6 @@ document.addEventListener('alpine:init', () => {
             const request = ++this.configRequests;
             try {
                 const data = await requestJSON(API.CONFIG);
-                if (!data) throw new Error('The answer was cut off');
                 // Loads can finish out of order; an older answer never replaces a newer one.
                 if (request < this.configApplied) return true;
                 this.configApplied = request;

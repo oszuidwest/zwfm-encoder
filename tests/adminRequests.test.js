@@ -28,6 +28,7 @@ test('every mutating request sends the session CSRF header, even without JSON', 
     expect(calls).toHaveLength(8);
     for (const { options } of calls) {
         expect(options.headers['X-CSRF-Token']).toBe('session-bound-token');
+        expect(options.signal).toBeUndefined(); // A connection test can take longer than a read may.
         if (options.body) {
             expect(options.headers['Content-Type']).toBe('application/json');
             expect(JSON.parse(options.body)).toEqual({ name: 'station' });

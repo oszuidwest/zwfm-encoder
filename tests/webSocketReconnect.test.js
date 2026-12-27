@@ -65,6 +65,17 @@ test('the session check is one small request with a time limit', async () => {
     expect(page.checks).toEqual([{ url: '/api/streams', method: 'HEAD', signal: '5000 ms' }]);
 });
 
+test('the first configuration load has a time limit, and the socket opens after a failed one', async () => {
+    const page = dashboard();
+    page.respond = away;
+    page.app.$watch = () => {};
+    const start = page.app.init();
+    expect(page.sockets).toHaveLength(1); // From dashboard(). Before the load, the page would say that there are no streams.
+    await start;
+    expect(page.checks).toEqual([{ url: '/api/config', method: 'GET', signal: '15000 ms' }]);
+    expect(page.sockets).toHaveLength(2);
+});
+
 test('a slow session check holds back the next one', async () => {
     const page = dashboard();
     const { promise, resolve } = Promise.withResolvers();

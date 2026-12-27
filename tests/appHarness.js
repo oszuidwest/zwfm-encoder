@@ -11,6 +11,7 @@ export function loadApp({ window, document, ...context } = {}) {
     let factory;
     const page = {
         URL,
+        AbortSignal,
         getComputedStyle: () => ({ getPropertyValue: () => '' }),
         ...context,
         window: { location: { href: 'https://encoder.example/', origin: 'https://encoder.example' }, ...window },
