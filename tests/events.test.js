@@ -58,4 +58,19 @@ test('the events page shows the 500 newest events and keeps opened rows when it 
     app.handleStatus(status);
     await settled();
     expect(urls).toHaveLength(6);
+
+    // Reopening clears the list, so a failed load is retried without a new event.
+    answer = () => Response.json({ error: 'refused' }, { status: 500 });
+    app.navigate('dashboard');
+    app.navigate('events');
+    await settled();
+    expect(app.eventsError).toContain('refused');
+    expect(app.eventHistoryGroups.attention).toHaveLength(0);
+
+    answer = page([{ type: 'stream_retry' }], false);
+    app.handleStatus(status);
+    await settled();
+    expect(app.eventHistoryGroups.attention).toHaveLength(1);
+    app.handleStatus(status);
+    expect(urls).toHaveLength(8);
 });

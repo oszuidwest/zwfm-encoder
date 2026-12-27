@@ -792,7 +792,7 @@ document.addEventListener('alpine:init', () => {
 
             this.recorderStatuses = msg.recorder_statuses || {};
 
-            // Refresh visible history only when event_seq signals a new logged event.
+            // Refresh visible history after a new event or a failed load.
             this.eventSeq = msg.event_seq ?? 0;
             if (this.view === 'events' && this.eventSeq !== this.lastEventSeq) {
                 void this.loadEvents(false);
@@ -1541,6 +1541,7 @@ document.addEventListener('alpine:init', () => {
             if (reset) {
                 this.eventHistoryGroups = normalizeEventGroups();
                 this.eventOpenRows = {};
+                this.lastEventSeq = null; // Retry if the load fails.
             }
             // A second request could finish first.
             if (this.eventsLoading) return;
