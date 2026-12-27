@@ -8,8 +8,6 @@ test('the events page shows the 500 newest events and keeps opened rows when it 
     let answer = page([{ type: 'stream_error' }, { type: 'stream_retry' }], true);
     const { app } = loadApp({
         console: { error() {} },
-        setTimeout() {},
-        clearTimeout() {},
         fetch: async (url) => {
             urls.push(url);
             return answer();

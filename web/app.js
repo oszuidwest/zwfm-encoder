@@ -10,7 +10,7 @@ const MS_PER_MINUTE = 60 * MS_PER_SECOND;
 const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
 const CLIP_TIMEOUT_MS = 1500;
 const WS_RECONNECT_MS = 1000;
-const STATUS_STALE_MS = 10000;
+const WS_SILENCE_MS = 10000;
 const CONFIG_LOAD_FAILED = 'Failed to load configuration';
 const SESSION_CHECK_TIMEOUT_MS = 5000;
 const READ_TIMEOUT_MS = 15000; // Same as the server's WriteTimeout.
@@ -63,7 +63,6 @@ const EVENT_HELPERS = window.eventUIHelpers;
 const WAVEFORM = window.liveWaveform;
 // Outside Alpine's reactive state: every wave.data read in draw() would go through a proxy.
 let liveWave = null;
-let statusStaleTimer;
 
 /**
  * Performs an API request with an optional JSON body. Returns the parsed
@@ -610,6 +609,8 @@ document.addEventListener('alpine:init', () => {
             this.ws = new WebSocket(`${protocol}//${location.host}/ws`);
 
             this.ws.onmessage = (e) => {
+                clearTimeout(silenceTimer);
+                silenceTimer = setTimeout(this.ws.onclose, WS_SILENCE_MS);
                 let msg;
                 try {
                     msg = JSON.parse(e.data);
@@ -636,6 +637,9 @@ document.addEventListener('alpine:init', () => {
             };
 
             this.ws.onclose = () => {
+                clearTimeout(silenceTimer);
+                this.ws.onclose = null; // A dead socket can close much later. After close() its messages are dropped.
+                this.ws.close();
                 this.encoder.state = 'connecting';
                 this.ready = null;
                 this.resetVuMeter();
@@ -648,6 +652,8 @@ document.addEventListener('alpine:init', () => {
 
             // onclose owns reconnection, including after errors.
             this.ws.onerror = () => {};
+            // A socket can die without closing, also while connecting: without a message for 10 s it counts as closed.
+            let silenceTimer = setTimeout(this.ws.onclose, WS_SILENCE_MS);
         },
 
         // A refused handshake hides its status, so ask the API first whether the session is gone.
@@ -761,11 +767,6 @@ document.addEventListener('alpine:init', () => {
         // Runtime updates arrive here; loadConfig() owns saved configuration.
         handleStatus(msg) {
             this.ready = msg.ready ?? null;
-            // A socket can stay open while statuses stop, so an old verdict turns neutral.
-            clearTimeout(statusStaleTimer);
-            statusStaleTimer = setTimeout(() => {
-                if (this.ready) this.ready = { level: 'pending', label: 'Status unknown', components: [] };
-            }, STATUS_STALE_MS);
             this.recordingAvailable = msg.recording_available ?? true;
 
             this.encoder.state = msg.encoder.state;
