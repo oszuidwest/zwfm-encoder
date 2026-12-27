@@ -377,11 +377,13 @@ func incidentItem(incident *historicalIncident, status string) EventGroupItem {
 		severity = SeverityInfo
 	}
 
+	key := "incident:" + status + ":" + incident.key.source
 	sortTs := incident.startTs
 	if ended {
 		sortTs = incident.endTs
+		// An ongoing incident keeps one key: its start moves once older events leave the window.
+		key += fmt.Sprintf(":%d", incident.startTs)
 	}
-	key := fmt.Sprintf("incident:%s:%s:%d", status, incident.key.source, incident.startTs)
 	if incident.key.incidentID != 0 {
 		key += fmt.Sprintf(":%d", incident.key.incidentID)
 	}
@@ -456,10 +458,8 @@ func routineEventItem(events []groupedEvent) EventGroupItem {
 		chips = append(chips, pluralCount(cleanups, "cleanup"))
 	}
 
-	first := events[0]
-
 	return EventGroupItem{
-		Key:        fmt.Sprintf("routine:%d:%s", len(events), first.view.Timestamp.Format(time.RFC3339Nano)),
+		Key:        "routine",
 		Category:   CategoryRecorder,
 		Severity:   SeveritySuccess,
 		Title:      "Hourly recording",
@@ -467,7 +467,7 @@ func routineEventItem(events []groupedEvent) EventGroupItem {
 		StatusText: "Normal",
 		Chips:      chips,
 		Events:     groupedEventViews(events),
-		SortTs:     eventTimeValue(first.view.Timestamp),
+		SortTs:     eventTimeValue(events[0].view.Timestamp),
 		TrailLimit: 8,
 	}
 }

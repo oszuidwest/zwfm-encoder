@@ -791,7 +791,7 @@ described above.
     "activity": [],
     "routine": [
       {
-        "key": "routine:1:2026-06-21T10:02:00Z",
+        "key": "routine",
         "category": "recorder",
         "severity": "success",
         "title": "Hourly recording",
