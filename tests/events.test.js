@@ -60,11 +60,11 @@ test('the events page shows the 500 newest events and keeps opened rows when it 
     expect(urls).toHaveLength(6);
 
     // Reopening clears the list, so a failed load is retried without a new event.
-    answer = () => Response.json({ error: 'refused' }, { status: 500 });
+    answer = () => new Response('{"groups');
     app.navigate('dashboard');
     app.navigate('events');
     await settled();
-    expect(app.eventsError).toContain('refused');
+    expect(app.eventsError).toContain('The answer was cut off');
     expect(app.eventHistoryGroups.attention).toHaveLength(0);
 
     answer = page([{ type: 'stream_retry' }], false);

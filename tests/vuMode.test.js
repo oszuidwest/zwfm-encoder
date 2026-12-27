@@ -18,7 +18,6 @@ function appState(stored) {
         },
         setTimeout: (fn) => fn(),
         fetch: async () => ({ status: 200 }), // The session check before a reconnect.
-        AbortSignal: { timeout: () => undefined },
         window: {
             liveWaveform: {
                 create: () => waves[waves.push({ id: waves.length }) - 1],
