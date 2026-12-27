@@ -1621,7 +1621,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         eventTrailId(item) {
-            return `event-trail-${String(item.key || 'row').replace(/[^A-Za-z0-9_-]/g, '-')}`;
+            return `event-trail-${encodeURIComponent(item.key)}`;
         },
 
         eventToggleLabel(item) {

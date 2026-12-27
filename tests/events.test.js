@@ -74,3 +74,10 @@ test('the events page shows the 500 newest events and keeps opened rows when it 
     app.handleStatus(status);
     expect(urls).toHaveLength(8);
 });
+
+test('similar recorder names get distinct trail ids without spaces', () => {
+    const { app } = loadApp();
+    const ids = ['Studio A', 'Studio-A'].map((key) => app.eventTrailId({ key }));
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids.join('')).not.toMatch(/\s/);
+});
