@@ -14,7 +14,7 @@ function dashboard() {
             location: { assign: path => page.visited.push(path) },
             liveWaveform: { create: () => ({}), draw() {} },
         },
-        WebSocket: class { constructor() { page.sockets.push(this); } },
+        WebSocket: class { constructor() { page.sockets.push(this); } close() { this.closed = true; } },
         AbortSignal: { timeout: ms => `${ms} ms` },
         setTimeout: (callback, ms) => page.timers[page.timers.push({ callback, ms }) - 1],
         clearTimeout: (timer) => { page.timers = page.timers.filter(other => other !== timer); },
@@ -27,10 +27,9 @@ function dashboard() {
     page.app.encoder.state = 'running';
     page.app.connectWebSocket();
     // Runs the next timer. Its promise rejects when the code under test lets an error escape.
-    page.tick = async () => {
-        const { callback, ms } = page.timers.shift();
-        expect(ms).toBe(1000);
-        await callback();
+    page.tick = async (ms = 1000) => {
+        expect(page.timers.map(timer => timer.ms)).toEqual([ms]);
+        await page.timers.shift().callback();
     };
     page.drop = (respond) => {
         page.respond = respond;
@@ -116,17 +115,19 @@ test('an older configuration answer cannot replace a newer one', async () => {
     expect(page.app.streams).toEqual([{ id: 'newer' }]);
 });
 
-test('a verdict without a newer status for 10 s turns neutral until the next one, but not after the socket closed', () => {
+test('a socket without a message for 10 s, also a new one, is left for the next, and its late close does nothing', async () => {
     const page = dashboard();
-    const status = { data: JSON.stringify({ type: 'status', encoder: { state: 'running' }, ready: { level: 'ok', label: 'On air' } }) };
-    page.sockets[0].onmessage(status);
-    page.timers[0].callback();
-    expect(page.app.ready).toEqual({ level: 'pending', label: 'Status unknown', components: [] });
-    page.sockets[0].onmessage(status);
-    expect([page.timers.map(timer => timer.ms), page.app.ready.label]).toEqual([[10000], 'On air']);
-    page.sockets[0].onclose();
-    page.timers[0].callback();
-    expect(page.app.ready).toBeNull();
+    page.respond = away;
+    page.sockets[0].onmessage({ data: JSON.stringify({ type: 'status', encoder: { state: 'running' }, ready: { level: 'ok', label: 'On air' } }) });
+    const [first] = page.timers;
+    page.sockets[0].onmessage({ data: '{}' }); // Any message counts, not only a status.
+    expect([page.timers[0] === first, page.app.ready.label]).toEqual([false, 'On air']);
+    await page.tick(10000);
+    expect([page.app.encoder.state, page.app.ready, page.sockets[0].closed]).toEqual(['connecting', null, true]);
+    await page.tick();
+    page.sockets[0].onclose?.();
+    await page.tick(10000); // The new socket got no message at all.
+    expect([page.sockets.length, page.timers.map(timer => timer.ms)]).toEqual([2, [1000]]);
 });
 
 test.each([['error', 'exited', true], ['running', 'exited', true], ['disabled', 'exited', false], ['running', '', false]])('a %s stream card with error "%s" shows it: %p', (state, error, shown) => {

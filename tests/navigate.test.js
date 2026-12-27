@@ -38,7 +38,7 @@ test('the sidebar asks before it drops edits, and never reloads the open view', 
 
 test('the events view asks before it drops edits and reloads on a new event', () => {
     let answer = false;
-    const { app } = loadApp({ confirm: () => answer, setTimeout() {}, clearTimeout() {} });
+    const { app } = loadApp({ confirm: () => answer });
     let loads = 0;
     Object.assign(app, { loadConfig() {}, resetVuMeter() {}, loadEvents() { loads++; } });
 

@@ -15,8 +15,10 @@ function appState(stored) {
             constructor() {
                 sockets.push(this);
             }
+            close() {}
         },
-        setTimeout: (fn) => fn(),
+        setTimeout: (fn, ms) => ms === 1000 && fn(), // Only the reconnect delay.
+        clearTimeout() {},
         fetch: async () => ({ status: 200 }), // The session check before a reconnect.
         window: {
             liveWaveform: {
