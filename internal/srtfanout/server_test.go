@@ -255,35 +255,10 @@ func TestStartRefusesIPv4MappedWildcard(t *testing.T) {
 	}
 }
 func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
-	port := testnet.FreeUDPPort(t)
-	server, err := NewServer(Config{
-		StreamID:   "stream-1",
-		BindHost:   "127.0.0.1",
-		Port:       port,
-		Latency:    50 * time.Millisecond,
-		MaxClients: 2,
-		Logger:     testLogger(),
-	})
-	if err != nil {
-		t.Fatalf("NewServer() error = %v", err)
-	}
-	if err := server.Start(); err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
-	defer func() {
-		server.Shutdown()
-		if err := server.Wait(); err != nil {
-			t.Fatalf("Wait() error = %v", err)
-		}
-	}()
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	server, addr := startIntegrationServer(t, 2)
 	conn1 := dialSubscriber(t, addr, "read:stream-1")
-	defer func() { _ = conn1.Close() }()
 	conn2 := dialSubscriber(t, addr, "other-stream-id")
-	defer func() { _ = conn2.Close() }()
-	eventually(t, func() bool {
-		return server.ClientCount() == 2
-	}, "subscriber count to reach 2")
+	waitForClients(t, server, 2)
 	server.Write([]byte("hello subscribers"))
 	if got := readSRT(t, conn1); got != "hello subscribers" {
 		t.Fatalf("conn1 read = %q, want hello subscribers", got)
@@ -293,18 +268,9 @@ func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
 	}
 }
 func TestIntegrationCapsMessagesAtPayloadSize(t *testing.T) {
-	port := testnet.FreeUDPPort(t)
-	server, err := NewServer(Config{BindHost: "127.0.0.1", Port: port, Latency: 50 * time.Millisecond, Logger: testLogger()})
-	if err != nil {
-		t.Fatalf("NewServer() error = %v", err)
-	}
-	if err := server.Start(); err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
-	defer func() { server.Shutdown(); _ = server.Wait() }()
-	conn := dialSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), "")
-	defer func() { _ = conn.Close() }()
-	eventually(t, func() bool { return server.ClientCount() == 1 }, "subscriber count to reach 1")
+	server, addr := startIntegrationServer(t, 1)
+	conn := dialSubscriber(t, addr, "")
+	waitForClients(t, server, 1)
 
 	chunk := bytes.Repeat([]byte{0x47}, 4136)
 	server.Write(chunk)
@@ -322,13 +288,23 @@ func TestIntegrationCapsMessagesAtPayloadSize(t *testing.T) {
 	}
 }
 func TestIntegrationRejectsSubscriberOverMaxClients(t *testing.T) {
+	server, addr := startIntegrationServer(t, 1)
+	dialSubscriber(t, addr, "read:stream-1")
+	waitForClients(t, server, 1)
+	_, err := dialSubscriberErr(addr, "read:stream-1")
+	if _, rejected := errors.AsType[*srt.RejectionError](err); !rejected {
+		t.Fatalf("second subscriber error = %v, want a rejection: MaxClients is 1", err)
+	}
+}
+func startIntegrationServer(t *testing.T, maxClients int) (server *Server, addr string) {
+	t.Helper()
 	port := testnet.FreeUDPPort(t)
 	server, err := NewServer(Config{
 		StreamID:   "stream-1",
 		BindHost:   "127.0.0.1",
 		Port:       port,
 		Latency:    50 * time.Millisecond,
-		MaxClients: 1,
+		MaxClients: maxClients,
 		Logger:     testLogger(),
 	})
 	if err != nil {
@@ -337,22 +313,13 @@ func TestIntegrationRejectsSubscriberOverMaxClients(t *testing.T) {
 	if err := server.Start(); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		server.Shutdown()
 		if err := server.Wait(); err != nil {
-			t.Fatalf("Wait() error = %v", err)
+			t.Errorf("Wait() error = %v", err)
 		}
-	}()
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	conn1 := dialSubscriber(t, addr, "read:stream-1")
-	defer func() { _ = conn1.Close() }()
-	eventually(t, func() bool {
-		return server.ClientCount() == 1
-	}, "subscriber count to reach 1")
-	_, err = dialSubscriberErr(addr, "read:stream-1")
-	if _, rejected := errors.AsType[*srt.RejectionError](err); !rejected {
-		t.Fatalf("second subscriber error = %v, want a rejection: MaxClients is 1", err)
-	}
+	})
+	return server, net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 func newQueueTestServer(t *testing.T) *Server {
 	t.Helper()
@@ -383,6 +350,7 @@ func dialSubscriber(t *testing.T, addr, streamID string) srt.Conn {
 	if err != nil {
 		t.Fatalf("Dial(%s) error = %v", addr, err)
 	}
+	t.Cleanup(func() { _ = conn.Close() })
 	return conn
 }
 func dialSubscriberErr(addr, streamID string) (srt.Conn, error) {
@@ -403,16 +371,16 @@ func readSRT(t *testing.T, conn srt.Conn) string {
 	return string(buf[:n])
 }
 
-func eventually(t *testing.T, fn func() bool, desc string) {
+func waitForClients(t *testing.T, server *Server, want int64) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if fn() {
+		if server.ClientCount() == want {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s", desc)
+	t.Fatalf("ClientCount() = %d, want %d", server.ClientCount(), want)
 }
 
 type fakeRequest struct {
