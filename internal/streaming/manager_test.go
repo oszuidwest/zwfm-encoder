@@ -413,18 +413,8 @@ func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 		}
 	}()
 	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	defer func() {
-		if err := conn.Close(); err != nil {
-			t.Fatalf("subscriber Close() error = %v", err)
-		}
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for fanout.ClientCount() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("subscriber never registered with the fanout")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	defer func() { _ = conn.Close() }()
+	waitUntil(t, "the client to register", func() bool { return fanout.ClientCount() == 1 })
 	// A one-chunk queue overflows when Write outpaces the subscriber's sender.
 	chunk := make([]byte, 1316)
 	for range 100000 {

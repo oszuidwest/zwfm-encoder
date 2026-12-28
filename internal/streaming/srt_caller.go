@@ -23,7 +23,7 @@ import (
 // this value to benefit.
 const callerSRTLatency = 2 * time.Second
 
-// callerSRTConfig sets the latency for both directions; gosrt v0.15 ignores OverheadBW and MaxBW.
+// callerSRTConfig sets the latency for both directions.
 func callerSRTConfig(stream *types.Stream) srt.Config {
 	cfg := srt.DefaultConfig()
 	cfg.PayloadSize = srtfanout.PayloadSize
