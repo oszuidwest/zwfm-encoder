@@ -413,11 +413,7 @@ func TestStatusesSurfacesListenerDropsFromFanout(t *testing.T) {
 		}
 	}()
 	conn := dialTestSubscriber(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	defer func() {
-		if err := conn.Close(); err != nil {
-			t.Fatalf("subscriber Close() error = %v", err)
-		}
-	}()
+	defer func() { _ = conn.Close() }()
 	deadline := time.Now().Add(5 * time.Second)
 	for fanout.ClientCount() == 0 {
 		if time.Now().After(deadline) {

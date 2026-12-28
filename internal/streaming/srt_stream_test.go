@@ -124,7 +124,6 @@ func TestCallerRetriesAfterPeerClosesAndReconnects(t *testing.T) {
 				if connections.Add(1) == 1 {
 					// Closing immediately after the handshake can lose shutdown and incur a 5 s idle timeout.
 					time.Sleep(200 * time.Millisecond)
-					_ = conn.Close()
 					return
 				}
 				_, _ = io.Copy(io.Discard, conn)

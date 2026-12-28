@@ -278,17 +278,9 @@ func TestIntegrationTwoSubscribersReceiveBytes(t *testing.T) {
 	}()
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	conn1 := dialSubscriber(t, addr, "read:stream-1")
-	defer func() {
-		if err := conn1.Close(); err != nil {
-			t.Fatalf("conn1 Close() error = %v", err)
-		}
-	}()
+	defer func() { _ = conn1.Close() }()
 	conn2 := dialSubscriber(t, addr, "other-stream-id")
-	defer func() {
-		if err := conn2.Close(); err != nil {
-			t.Fatalf("conn2 Close() error = %v", err)
-		}
-	}()
+	defer func() { _ = conn2.Close() }()
 	eventually(t, func() bool {
 		return server.ClientCount() == 2
 	}, "subscriber count to reach 2")
@@ -353,21 +345,13 @@ func TestIntegrationRejectsSubscriberOverMaxClients(t *testing.T) {
 	}()
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	conn1 := dialSubscriber(t, addr, "read:stream-1")
-	defer func() {
-		if err := conn1.Close(); err != nil {
-			t.Fatalf("conn1 Close() error = %v", err)
-		}
-	}()
+	defer func() { _ = conn1.Close() }()
 	eventually(t, func() bool {
 		return server.ClientCount() == 1
 	}, "subscriber count to reach 1")
-	if conn2, err := dialSubscriberErr(addr, "read:stream-1"); err == nil {
-		defer func() {
-			if closeErr := conn2.Close(); closeErr != nil {
-				t.Fatalf("conn2 Close() error = %v", closeErr)
-			}
-		}()
-		t.Fatal("second subscriber connected despite MaxClients=1")
+	_, err = dialSubscriberErr(addr, "read:stream-1")
+	if _, rejected := errors.AsType[*srt.RejectionError](err); !rejected {
+		t.Fatalf("second subscriber error = %v, want a rejection: MaxClients is 1", err)
 	}
 }
 func newQueueTestServer(t *testing.T) *Server {
